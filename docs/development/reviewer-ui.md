@@ -110,6 +110,11 @@ evidence; problems that existed when the record was opened are shown but do not 
 Save errors that still name JSON paths are rewritten to step and value
 (`readableGroundingError`).
 
+**Add missing record → Start from** opens an empty draft or a full copy of a saved record
+of the chosen type, like **Record options → Duplicate as missing**. A copy gets a new
+record ID, and a copied family new step and absorber IDs
+and a label ending in "(copy)" until it is renamed.
+
 **Copy steps from** appends another family's saved steps. Each copied step targets the
 layer of this family with the same material, otherwise the layer with the same function
 at the same rank (only when both families have equally many layers of that function).

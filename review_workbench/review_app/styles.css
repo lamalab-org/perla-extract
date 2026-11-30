@@ -193,6 +193,8 @@ th,td { padding:.55rem; border-bottom:1px solid var(--line); text-align:left; } 
 .add-record-menu[open] { grid-column:1 / -1; }
 .add-record-menu .record-add { display:grid; grid-template-columns:minmax(0,1fr) auto; width:min(100%,520px); margin-top:8px; padding:8px; border:1px solid var(--line); border-radius:8px; background:white; }
 .add-record-menu .record-add select { width:100%; min-width:0; }
+.add-record-menu .record-add-source { display:grid; gap:4px; grid-column:1 / -1; font-size:.78rem; }
+.add-record-menu #new-record-kind { grid-column:1 / -1; }
 .queue-card { display:grid; gap:12px; padding:14px 0 82px; }
 .queue-heading { display:flex; justify-content:space-between; gap:14px; align-items:flex-start; }
 .queue-heading h3 { margin-bottom:.25rem; }.queue-heading p { margin:0; color:var(--muted); }

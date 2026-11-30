@@ -232,7 +232,11 @@ export function createRecordEditor({
     let suffix = 2;
     while (used.has(candidate)) candidate = `${stem}-${suffix++}`;
     draft[identifier] = candidate;
-    if (kind === "device_families") renewFamilyIdentifiers(draft, identifierMaker(draft));
+    if (kind === "device_families") {
+      renewFamilyIdentifiers(draft, identifierMaker(draft));
+      // New identifiers make an untouched copy valid: keep it recognizable until it is renamed.
+      if (draft.label) draft.label = `${draft.label} (copy)`;
+    }
     return draft;
   }
 

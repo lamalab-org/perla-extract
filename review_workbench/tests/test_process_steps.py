@@ -815,6 +815,8 @@ assert.equal(document.getElementById('citation-block').value, 'main-9');
 // A duplicated family gets new step identifiers, so that it can be saved.
 editor.open('device_families', null, bundle.ground_truth.device_families[0], 'copy');
 assert.notEqual(editor.value().processing_steps[0].step_id, 'step-1');
+assert.equal(editor.value().label, 'Control (copy)');
+assert.equal(bundle.ground_truth.device_families[0].label, 'Control');
 """
     )
 

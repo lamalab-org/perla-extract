@@ -1640,6 +1640,7 @@ function renderStageControls() {
   $("final-export-help").hidden = !state.user.can_finalize || progress.canExport;
   $("add-record").disabled = false;
   $("new-record-kind").disabled = false;
+  renderNewRecordSources();
   const recordsTab = document.querySelector('[data-tab="records"]');
   recordsTab.disabled = false;
   recordsTab.title = "Review extracted records at any time.";
@@ -1963,7 +1964,30 @@ function continueReclassification() {
   $("mutation-note-help").textContent = "Required: explain why the original record type was wrong.";
 }
 
+/** What a new record can start from: empty, or a copy of a saved record of the chosen type. */
+function renderNewRecordSources() {
+  const kind = $("new-record-kind").value;
+  const select = $("new-record-source");
+  const chosen = select.dataset.kind === kind ? select.value : "";
+  const records = (state.bundle?.ground_truth[kind] || []).map((item, index) => ({
+    id: entityId(kind, item, index), title: entityTitle(kind, item, index),
+  }));
+  select.dataset.kind = kind;
+  select.replaceChildren(
+    element("option", { text: "Empty record", properties: { value: "" } }),
+    ...records.map(({ id, title }) => element("option", {
+      text: `Copy of ${title}${title === id ? "" : ` · ${id}`}`, properties: { value: id },
+    })),
+  );
+  select.value = records.some(({ id }) => id === chosen) ? chosen : "";
+}
+
 async function addMissingRecord() {
+  const kind = $("new-record-kind").value;
+  const source = $("new-record-source").value;
+  const template = source
+    ? state.bundle.ground_truth[kind].find((item, index) => entityId(kind, item, index) === source) : null;
+  if (!leaveRecordEditor()) return;
   document.querySelector(".add-record-menu").open = false;
   const button = $("add-record");
   try {
@@ -1972,7 +1996,8 @@ async function addMissingRecord() {
       button.textContent = "Preparing…";
       await ensureStudySchema();
     }
-    recordEditor.open($("new-record-kind").value, null, null, "add");
+    recordEditor.open(kind, null, template, template ? "copy" : "add");
+    $("new-record-source").value = "";
   } catch (error) { setStatus(`Could not prepare a new record: ${error.message}`, true); }
   finally {
     button.disabled = false;
@@ -2712,6 +2737,7 @@ $("clear-citation").addEventListener("click", clearCitation);
 document.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => setTab(button.dataset.tab)));
 document.querySelectorAll(".complete-stage").forEach((button) => button.addEventListener("click", () => completeStage(button.dataset.stage)));
 $("add-record").addEventListener("click", addMissingRecord);
+$("new-record-kind").addEventListener("change", renderNewRecordSources);
 $("record-status-filter").addEventListener("change", () => { state.queueIndex = 0; state.queueKey = null; renderReviewQueue(); });
 $("record-kind-filter").addEventListener("change", () => { state.queueIndex = 0; state.queueKey = null; renderReviewQueue(); });
 $("previous-record").addEventListener("click", () => moveQueue(-1));
