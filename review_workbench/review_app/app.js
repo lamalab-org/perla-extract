@@ -5,6 +5,7 @@ import { renderRecordDetails, renderSubjectContext } from "./record-details.js";
 import { createRecordEditor } from "./record-editor.js";
 import { createJvTable } from "./jv-table.js";
 import { readableGroundingError, stepProblems } from "./process-templates.js";
+import { readableStabilityError, stabilityProblems } from "./stability-form.js";
 import { fillMaterialDatalists } from "./material-suggestions.js";
 import { createFinalizationQueue } from "/adjudication.js";
 import { schemaCompatibilityMessage, reviewProgress, recordEvidenceSection } from "/review-state.js";
@@ -2076,6 +2077,10 @@ async function saveRecord() {
           + 'In each of these steps, select its sentence in the paper and click "Use selected evidence & save step".');
       }
     }
+    if (kind === "stability_tests") {
+      const problems = stabilityProblems(value);
+      if (problems.length) throw new Error(`Not saved. ${problems.join(" ")}`);
+    }
     await reviewSession.saveRecord({ edit: recordEditor.edit, value, citation, note });
     $("record-dialog").close();
     renderStudy();
@@ -2084,7 +2089,11 @@ async function saveRecord() {
       : index == null
         ? `Added the missing ${singularCollection(kind).toLowerCase()}. Review the new record, then choose Matches source.`
         : "Correction saved for administrators. Review the updated record, then choose Matches source; undo remains available in My work & undo.");
-  } catch (error) { $("dialog-status").textContent = readableGroundingError(presentRequestError(error).message, currentRecordValue()); }
+  } catch (error) {
+    const value = currentRecordValue();
+    const message = readableGroundingError(presentRequestError(error).message, value);
+    $("dialog-status").textContent = recordEditor.edit?.kind === "stability_tests" ? readableStabilityError(message, value) : message;
+  }
 }
 
 async function removeRecord() {

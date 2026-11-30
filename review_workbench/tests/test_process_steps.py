@@ -29,6 +29,7 @@ def run_javascript(script):
         "material-suggestions.js",
         "jv-table.js",
         "record-editor.js",
+        "stability-form.js",
     ):
         imports += f"import * as {module.split('.')[0].replace('-', '_')} from {json.dumps((APP / module).as_uri())};\n"
     dom = Path(__file__).with_name("dom-fixture.mjs")
@@ -817,6 +818,99 @@ editor.open('device_families', null, bundle.ground_truth.device_families[0], 'co
 assert.notEqual(editor.value().processing_steps[0].step_id, 'step-1');
 assert.equal(editor.value().label, 'Control (copy)');
 assert.equal(bundle.ground_truth.device_families[0].label, 'Control');
+"""
+    )
+
+
+STABILITY = (
+    EDITOR
+    + """
+const F = stability_form;
+schema.properties.stability_tests = {items:{properties:{test_id:text, family_id:{anyOf:[text,{type:'null'}]}, device_id:{anyOf:[text,{type:'null'}]},
+  specimen_label:text, link_status:{enum:['explicit_device_link','explicit_family_link','stability_specimen_only','not_reported']},
+  conditions:{type:'array'}, evidence:{type:'array'},
+  checkpoints:{type:'array',minItems:1,items:{properties:{checkpoint_id:text,time:{anyOf:[{type:'object'},{type:'null'}]},
+    conditions:{type:'array',default:[]},outcomes:{type:'array',minItems:1,items:{properties:{name:text,raw_value:text,unit:text,evidence:{type:'array'}}}},evidence:{type:'array'}}}}}}};
+bundle.ground_truth.individual_devices = [{device_id:'d1', family_id:'control', label:'Champion'}];
+bundle.ground_truth.stability_tests = [];
+Object.assign(bundle.summary.record_identifiers, {individual_devices:'device_id', stability_tests:'test_id'});
+const change = (id, value) => { const node = document.getElementById(id); node.value = value; node.fire('change'); };
+"""
+)
+
+
+def test_stability_form_fills_standard_names_links_and_time_points():
+    run_javascript(
+        STABILITY
+        + """
+editor.open('stability_tests');
+assert.deepEqual(editor.value().checkpoints.map(point => [point.checkpoint_id, point.outcomes.length]), [['checkpoint-1', 0]]);
+assert.match(F.stabilityProblems(editor.value()).join(' '), /specimen label.*at least one result/);
+change('stability-subject', 'family:control');
+change('stability-type', 'storage');
+assert.equal(editor.value().specimen_label, 'Control, storage');
+assert.deepEqual([editor.value().link_status, editor.value().family_id, editor.value().device_id], ['explicit_family_link', 'control', null]);
+field('stability-condition-temperature', '20');
+field('stability-condition-encapsulation', 'without any encapsulation');
+field('stability-point-0-time', 'over 22 h');
+field('stability-point-0-pce-retention', '89');
+const value = editor.value();
+assert.deepEqual(value.conditions.map(item => [item.name, item.raw_value, item.value_number, item.unit]),
+  [['temperature', '20', 20, '°C'], ['encapsulation', 'without any encapsulation', null, null]]);
+assert.deepEqual([value.checkpoints[0].time.raw_value, value.checkpoints[0].time.value_number, value.checkpoints[0].time.unit], ['over 22 h', null, 'h']);
+assert.deepEqual(value.checkpoints[0].outcomes.map(item => [item.name, item.value_number, item.unit]), [['PCE retention', 89, '%']]);
+assert.deepEqual(F.stabilityProblems(value), []);
+// A typed label is kept; a suggested one follows the choice.
+change('stability-subject', 'device:d1');
+assert.deepEqual([editor.value().specimen_label, editor.value().link_status, editor.value().family_id, editor.value().device_id],
+  ['Champion, storage', 'explicit_device_link', 'control', 'd1']);
+field('stability-label', 'aged cells');
+change('stability-subject', 'specimen');
+assert.deepEqual([editor.value().specimen_label, editor.value().link_status, editor.value().family_id, editor.value().device_id],
+  ['aged cells', 'stability_specimen_only', null, null]);
+// Lifetimes and absolute values are further groups; an emptied value disappears.
+click('+ Time point: lifetime (T80, T90…)');
+field('stability-point-1-t80', '759');
+assert.deepEqual(editor.value().checkpoints[1].outcomes.map(item => [item.name, item.unit]), [['T80', 'h']]);
+assert.equal(editor.value().checkpoints[1].time, null);
+field('stability-point-1-t80', '');
+assert.deepEqual(editor.value().checkpoints[1].outcomes, []);
+"""
+    )
+
+
+def test_stability_form_cites_each_section_and_keeps_other_values():
+    run_javascript(
+        STABILITY
+        + """
+const old = {block_id:'main-1', quote:'old'};
+bundle.ground_truth.stability_tests.push({test_id:'s1', family_id:'control', device_id:null, specimen_label:'cells', link_status:'explicit_family_link', evidence:[old],
+  conditions:[{name:'encapsulation state', raw_value:'bare', value_number:null, unit:null, evidence:[old]}],
+  checkpoints:[{checkpoint_id:'c', time:{name:'aging time', raw_value:'10', value_number:10, unit:'h', evidence:[old]}, conditions:[],
+    outcomes:[{name:'retained initial PCE', raw_value:'90', value_number:90, unit:'%', evidence:[old]}], evidence:[old]}]});
+editor.open('stability_tests', 0);
+assert.equal(editor.changed, false, 'opening changes nothing');
+assert.ok(all().some(node => node.value === 'encapsulation state') && all().some(node => node.value === 'retained initial PCE'));
+field('stability-condition-temperature', '85');
+field('stability-condition-atmosphere', 'air');
+groundingAnswer = value => ({ok: value.raw_value !== 'air', reason:'"air" is not in the quote.', hint:''});
+document.getElementById('citation-block').value = 'main-1';
+document.getElementById('citation-quote').value = 'aged at 85 °C';
+click('Use selected evidence');
+await settle(); await settle();
+assert.deepEqual(checked.at(-1).map(item => item.raw_value), ['85', 'air'], 'cited values are not checked again');
+const value = editor.value();
+assert.deepEqual(value.conditions.map(item => item.evidence.map(e => e.quote)), [['old'], ['aged at 85 °C'], []]);
+assert.deepEqual(value.evidence.map(e => e.quote), ['aged at 85 °C', 'old']);
+assert.match(status(), /cited temperature.*Not found.*atmosphere/);
+assert.deepEqual(value.checkpoints[0].time.name, 'aging time');
+assert.equal(F.readableStabilityError('$.stability_tests[0].checkpoints[0].outcomes[0]: raw_value not found in cited evidence', value),
+  'time point 1: retained initial PCE "90" is not in its quote "old"');
+// The type is recognized from the conditions and only chooses the fields.
+assert.equal(F.stabilityTypeOf(value).id, 'heat');
+for (const [name, raw, id] of [['operating point','MPP tracking','mpp'], ['illumination','1 sun','light'], ['illumination','in the dark','storage']]) {
+  assert.equal(F.stabilityTypeOf({conditions:[{name, raw_value:raw}]}).id, id);
+}
 """
     )
 

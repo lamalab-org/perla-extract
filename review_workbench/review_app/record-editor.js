@@ -5,6 +5,7 @@ import {
   renewFamilyIdentifiers, splitPerTarget, stepCheckRequest, stepStatus, uncheckedConditions,
 } from "./process-templates.js";
 import { SUGGESTION_LISTS } from "./material-suggestions.js";
+import { createStabilityForm, prepareStabilityDraft, resetStabilityState } from "./stability-form.js";
 
 /** One record draft shared by the field controls and the raw JSON editing mode.
  * Invalid JSON never replaces the last valid draft; callers must surface the error.
@@ -196,6 +197,7 @@ export function createRecordEditor({
     if (identifier && value && typeof value === "object" && Object.hasOwn(value, identifier) && !value[identifier]) {
       value[identifier] = freshIdentifier(RECORD_ID_PREFIXES[kind] || kind, usedIdentifiers(context().bundle.ground_truth));
     }
+    if (kind === "stability_tests") prepareStabilityDraft(value);
     return value;
   }
 
@@ -251,6 +253,7 @@ export function createRecordEditor({
     groups = new Map();
     focusPath = null;
     resetStepCardState();
+    resetStabilityState();
     stepChecks = new Map();
     editedSteps = new Set();
     clearTimeout(recheck.timer);
@@ -1040,8 +1043,33 @@ export function createRecordEditor({
     [...fields].find(node => node.id?.startsWith(prefix))?.focus();
   }
 
+  /** A stability test as one form: aged devices, type of test, conditions, time points. */
+  function renderStabilityTest() {
+    const truth = context().bundle.ground_truth;
+    const identifiers = context().bundle.summary.record_identifiers;
+    const labelled = (kind, item) => item.label || item[identifiers[kind]];
+    return createStabilityForm({
+      element, test: edit.value, adding: edit.index == null,
+      families: (truth.device_families || []).map(item => ({ id: item[identifiers.device_families], label: labelled("device_families", item) })),
+      devices: (truth.individual_devices || []).map(item => ({ ...item, label: labelled("individual_devices", item) })),
+      selectedCitation, checkGrounding, say,
+      warn: (text) => { $("dialog-status").textContent = text; },
+      onChange: (rerender) => {
+        $("record-json").value = JSON.stringify(edit.value, null, 2);
+        if (rerender) renderStructuredEditor();
+      },
+    });
+  }
+
   function renderEditorContent() {
     const entries = Object.entries(edit.value).filter(([key]) => key !== "evidence");
+    if (edit.kind === "stability_tests") {
+      const identifier = context().bundle.summary.record_identifiers.stability_tests;
+      $("structured-editor").replaceChildren(
+        renderStabilityTest(), technicalFields(entries.filter(([key]) => key === identifier), []),
+      );
+      return;
+    }
     if (edit.kind !== "device_families") {
       $("structured-editor").replaceChildren(...entries.map(([key, value]) => structuredNode(key, value, [key], true)));
       return;

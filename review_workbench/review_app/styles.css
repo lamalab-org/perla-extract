@@ -416,6 +416,22 @@ button:disabled,select:disabled { cursor:not-allowed; opacity:.55; }
 .record-citation + .record-citation { padding-top:.8rem; border-top:1px solid var(--line); }
 #pending-record-action button { margin:.25rem .5rem .25rem 0; }
 
+/* Stability test form (stability-form.js). */
+.stability-form { display:grid; gap:12px; }
+.stability-form,.stability-form * { min-width:0; box-sizing:border-box; }
+.stability-section { display:grid; gap:6px; padding:10px; border:1px solid #cbd9d3; border-radius:9px; background:#f8fbf9; }
+.stability-section h3,.stability-section p { margin:0; }
+.stability-section p.muted,.stability-section span.muted { font-size:.72rem; }
+.stability-form input,.stability-form select { width:100%; }
+.stability-point { display:grid; gap:5px; padding:8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+.stability-point > button { justify-self:start; }
+.process-parameter.stability-value { grid-template-columns:minmax(110px,1fr) minmax(90px,1.5fr) 78px 16px; }
+.process-parameter.stability-other { grid-template-columns:minmax(90px,1fr) minmax(90px,1.5fr) 78px 16px 34px; }
+.stability-cited { font-weight:700; color:var(--muted); cursor:help; }
+.stability-cited[data-state="done"] { color:#1f6b42; }
+.stability-cited[data-state="pending"] { color:#c98a12; }
+.stability-cited[data-state="error"] { color:var(--danger); }
+
 /* Processing step cards (process-step-card.js). */
 .process-step-card { display:grid; gap:8px; padding:9px; border:1px solid #cbd9d3; border-radius:9px; background:#f8fbf9; }
 .process-step-head { display:grid; grid-template-columns:minmax(140px,1fr) minmax(170px,1.4fr); gap:8px; }
