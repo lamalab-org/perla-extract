@@ -2138,12 +2138,22 @@ function openJvTable() {
 
 /** Each row becomes its own performance observation; saved one after another. */
 async function saveJvTable() {
-  const { observations, citation, problems } = jvTable.collect();
+  const { device, observations, citation, problems } = jvTable.collect();
   if (problems.length) return $("jv-status").textContent = problems.join(" ");
   const button = $("save-jv");
   button.disabled = true;
   let saved = 0;
+  let deviceAdded = false;
   try {
+    if (device) {
+      $("jv-status").textContent = `Saving the device ${device.label}…`;
+      await reviewSession.saveRecord({
+        edit: { kind: "individual_devices", index: null, intent: "add", baseRevision: reviewSession.bundle.revision },
+        value: device, citation, note: "Added with the J-V table",
+      });
+      deviceAdded = true;
+      jvTable.deviceSaved(device);
+    }
     for (const observation of observations) {
       $("jv-status").textContent = `Saving row ${saved + 1} of ${observations.length}…`;
       await reviewSession.saveRecord({
@@ -2154,10 +2164,12 @@ async function saveJvTable() {
     }
     $("jv-dialog").close();
     renderStudy();
-    setStatus(`Added ${saved} performance observation${saved === 1 ? "" : "s"}. Review them, then choose Matches source.`);
+    setStatus(`Added ${deviceAdded ? `the device ${device.label} and ` : ""}${saved} performance observation${saved === 1 ? "" : "s"}. Review them, then choose Matches source.`);
   } catch (error) {
-    if (saved) { jvTable.removeSaved(saved); renderStudy(); }
-    $("jv-status").textContent = `${saved ? `Saved ${saved} row${saved === 1 ? "" : "s"}; they were removed from the table. ` : ""}Row ${saved + 1} was not saved: ${presentRequestError(error).message}`;
+    if (saved) jvTable.removeSaved(saved);
+    if (saved || deviceAdded) renderStudy();
+    if (device && !deviceAdded) { $("jv-status").textContent = `The device was not saved: ${presentRequestError(error).message}`; return; }
+    $("jv-status").textContent = `${deviceAdded ? `The device ${device.label} is saved and selected. ` : ""}${saved ? `Saved ${saved} row${saved === 1 ? "" : "s"}; they were removed from the table. ` : ""}Row ${saved + 1} was not saved: ${presentRequestError(error).message}`;
   } finally { button.disabled = false; }
 }
 

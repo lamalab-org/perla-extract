@@ -306,6 +306,13 @@ dialog::backdrop { background:#16201d99; backdrop-filter:blur(4px); }
 #record-dialog[open],#jv-dialog[open] { display:flex; flex-direction:column; min-height:0; }
 #record-dialog > .dialog-card,#jv-dialog > .dialog-card { flex:1; min-height:0; max-height:none; }
 .workspace-grid[data-view="paper"] > #record-dialog[open],.workspace-grid[data-view="paper"] > #jv-dialog[open] { display:none; }
+/* The scrolling value grid must keep its height when the dialog is taller than the panel. */
+#jv-dialog > .dialog-card { grid-auto-rows:max-content; }
+.jv-new-device:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); align-items:end; gap:8px; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--wash); }
+.jv-new-device label { display:grid; gap:4px; min-width:0; font-size:.78rem; }
+.jv-new-device input,.jv-new-device select { width:100%; min-width:0; }
+.jv-area { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,.6fr); gap:4px; grid-column:1 / -1; }
+.jv-new-device > .muted { grid-column:1 / -1; font-size:.78rem; }
 .jv-columns,.jv-presets { display:flex; flex-wrap:wrap; gap:6px 14px; }
 .jv-table { display:grid; gap:4px; overflow-x:auto; }
 .jv-row { display:grid; grid-template-columns:minmax(118px,1.3fr) minmax(104px,1.1fr) repeat(var(--jv-columns,4),minmax(58px,1fr)) 28px; align-items:end; gap:4px; min-width:min-content; }

@@ -18,7 +18,7 @@ def run_javascript(script):
         ("record-editor.js", "createRecordEditor, createDraftState"),
         (
             "jv-table.js",
-            "createJvTable, observationsFromRows, reportedNumber, valuesMissingFromQuote",
+            "createJvTable, deviceFromFields, emptyDevice, observationsFromRows, reportedNumber, valuesMissingFromQuote",
         ),
         ("record-details.js", "renderRecordDetails, renderSubjectContext"),
         ("reference-coverage.js", "renderCoverage, readCoverage"),
@@ -444,6 +444,45 @@ assert.deepEqual(valuesMissingFromQuote(result,'PCE of 20.6%'),['row 1 Voc "1.12
 """)
 
 
+def test_jv_table_can_add_the_measured_device_with_its_rows():
+    run_javascript(r"""
+const {document, element} = editorDocument();
+const bundle = {ground_truth:{individual_devices:[],performance_observations:[],
+  device_families:[{family_id:'f1',label:'Control'},{family_id:'f2',label:'Target'}]},
+  summary:{record_identifiers:{individual_devices:'device_id',device_families:'family_id',performance_observations:'observation_id'}}};
+const table = createJvTable({document,element,context:() => ({bundle}),humanLabel:value => value});
+table.open();
+const $ = id => document.getElementById(id);
+const set = (id,value,event) => { $(id).value = value; $(id).fire(event); };
+assert.equal($('jv-new-device').hidden,false,'without devices the new-device fields are open');
+set('jv-cell-0-PCE','19','input');
+$('jv-citation-block').value = 'main-3'; $('jv-citation-quote').value = 'a PCE of 19%';
+assert.match(table.collect().problems.join(' '),/Name the new device.*family.*kind of device/);
+set('jv-new-label','Target champion','input'); set('jv-new-family','f2','change'); set('jv-new-kind','champion','change');
+set('jv-new-area','0.09','input');
+assert.match(table.collect().problems.join(' '),/area "0.09" is not in the quote/);
+$('jv-citation-block').value = 'main-4'; $('jv-citation-quote').value = 'The 0.09 cm2 active area';
+descendants($('jv-new-device')).find(node => node.textContent === 'Use selected evidence for the area').fire('click');
+$('jv-citation-block').value = 'main-3'; $('jv-citation-quote').value = 'a PCE of 19%';
+const {device,observations,problems} = table.collect();
+assert.deepEqual(problems,[]);
+assert.deepEqual([device.device_id,device.family_id,device.label,device.champion_status,device.selection_basis],
+  ['device-1','f2','Target champion','yes','champion']);
+assert.deepEqual(device.reported_properties,[{name:'active area',raw_value:'0.09',value_number:0.09,unit:'cm2',
+  evidence:[{block_id:'main-4',quote:'The 0.09 cm2 active area'}]}]);
+assert.equal(observations[0].device_id,'device-1');
+// A saved device stays selected with its rows, so a retry does not add it again.
+bundle.ground_truth.individual_devices.push(device);
+table.deviceSaved(device);
+assert.equal($('jv-new-device').hidden,true);
+assert.equal(table.collect().device,null);
+assert.equal(table.collect().observations[0].device_id,'device-1');
+// The two champion fields always agree, and a new ID never repeats a saved one.
+const other = deviceFromFields({...emptyDevice(),label:'x',family:'f1',kind:'representative'},{},['device-1']).device;
+assert.deepEqual([other.device_id,other.champion_status,other.selection_basis],['device-2','not_reported','representative']);
+""")
+
+
 def test_jv_table_collects_rows_for_one_device():
     run_javascript("""
 const {document, element} = editorDocument();
@@ -453,7 +492,7 @@ const table = createJvTable({document,element,context:() => ({bundle}),humanLabe
 table.open();
 assert.equal(document.getElementById('jv-dialog').open,true);
 assert.equal(document.getElementById('jv-dialog').modal,false);
-assert.deepEqual(document.getElementById('jv-device').children.map(option => option.value),['','cell']);
+assert.deepEqual(document.getElementById('jv-device').children.map(option => option.value),['','cell','\\u0000new']);
 assert.equal(table.changed,false);
 const cell = (row,name,value) => { const node = document.getElementById(`jv-cell-${row}-${name}`); node.value = value; node.fire('input'); };
 cell(0,'PCE','20.6'); cell(0,'Voc','1.12');

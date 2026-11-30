@@ -251,8 +251,9 @@
         <dialog id="jv-dialog">
           <form method="dialog" class="dialog-card">
             <div class="dialog-heading"><div><span class="eyebrow">Performance observations</span><h2>Add J–V results</h2></div><button id="close-jv" type="button" aria-label="Close">×</button></div>
-            <p class="callout">One row per measurement of the chosen device, e.g. reverse and forward scan. Type each value exactly as printed; empty cells are left out. Every row is saved as its own performance observation, citing the quote below.</p>
+            <p class="callout">One row per measurement of the chosen device, e.g. reverse and forward scan. Choose “+ New device…” to add the device with its rows. Type each value exactly as printed; empty cells are left out. Every row is saved as its own performance observation, citing the quote below.</p>
             <label>Device <select id="jv-device" aria-label="Measured device"></select></label>
+            <div id="jv-new-device" class="jv-new-device" hidden></div>
             <div id="jv-columns" class="jv-columns"></div>
             <div id="jv-table" class="jv-table"></div>
             <div id="jv-presets" class="jv-presets"></div>

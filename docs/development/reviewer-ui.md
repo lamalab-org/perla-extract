@@ -39,7 +39,7 @@ scientific record. Production operation and imports are described in the
 | --- | --- | --- |
 | Scientific field types and relationship constraints | `src/perla_extract/study_extraction/models.py` | The stored scientific contract changes |
 | Field controls, draft, JSON mode, schema defaults, stack editor | `review_workbench/review_app/record-editor.js` | A field needs a different control or editing behavior |
-| Quick entry of J-V, stabilized, certified and EQE results as one row per performance observation | `review_workbench/review_app/jv-table.js` | Rows need other metrics, units or measurement types |
+| Quick entry of J-V, stabilized, certified and EQE results as one row per performance observation, optionally with a new individual device | `review_workbench/review_app/jv-table.js` | Rows need other metrics, units or measurement types |
 | Processing-step categories, their methods and parameters (names the scorer and NOMAD export recognize), copying steps between families | `review_workbench/review_app/process-templates.js` | A category, method or parameter is added or renamed, or layer matching for copies changes |
 | The typed card of one processing step in the family editor | `review_workbench/review_app/process-step-card.js` | Step editing behaves differently |
 | A step's solution (solvents, solutes, ratios as printed) stored as materials plus `<A:B> volume/molar ratio` conditions | `review_workbench/review_app/process-solution.js` | How a solution is written to or read from a step changes |
