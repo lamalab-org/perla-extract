@@ -24,6 +24,8 @@ export function normalizedCitation(value) {
   return result;
 }
 
+const MINIMUM_LINE = 20;
+
 /** Indexes of the page text lines that together contain the quote; empty if absent. */
 export function citationLineIndexes(lines, quote) {
   const needle = normalizedCitation(quote);
@@ -36,7 +38,13 @@ export function citationLineIndexes(lines, quote) {
     for (let position = 0; position < normalized.length; position += 1) owners.push(index);
   });
   const start = haystack.indexOf(needle);
-  return start < 0 ? [] : [...new Set(owners.slice(start, start + needle.length))];
+  if (start >= 0) return [...new Set(owners.slice(start, start + needle.length))];
+  // Parsers join hyphenated words and lose symbols, so a long quote may differ from the
+  // page in a few characters. Show the whole lines of the page it does contain.
+  return lines.flatMap((line, index) => {
+    const part = normalizedCitation(line.text).replace(/-$/, "");
+    return part.length >= MINIMUM_LINE && needle.includes(part) ? [index] : [];
+  });
 }
 
 /** Paper identifiers are DOIs with "/" written as "--" (10.1021--acsaem.1c00413). */
@@ -108,38 +116,93 @@ function maker(document) {
   };
 }
 
+/** Every citation number of a block, in order of first use. */
+export function blockCitations(block) {
+  const segments = block.kind === "table" ? block.rows.flat(2) : block.kind === "details"
+    ? block.blocks.flatMap(item => blockCitations(item).map(number => ({ citations: [number] })))
+    : block.segments || [];
+  return [...new Set(segments.flatMap(segment => segment.citations || []))];
+}
+
 /**
  * Render one block of one candidate.
  *
- * Citations become buttons carrying their reference number; ``onCite`` receives the
- * reference so the page can open and highlight its quote.
+ * Cited text is clickable: it opens its quote in the paper, and clicking again shows
+ * the next one. A single marker at the end of the row lists all its quotes, so
+ * reference numbers do not interrupt reading. ``onCite`` receives the reference.
  */
-export function renderBlock(document, block, { label, references, onCite = () => {} }) {
+export function renderBlock(document, block, options) {
+  const { label, references, onCite = () => {}, onToggle = () => {} } = options;
   const make = maker(document);
-  const write = (node, segments) => {
+  const describe = reference => `${sourceName(reference.source)}${reference.page ? `, p. ${reference.page}` : ""}: “${reference.quote}”`;
+  const citable = (node, numbers) => {
+    const cited = numbers.map(number => references.get(number)).filter(Boolean);
+    if (!cited.length) return node;
+    let next = 0;
+    const open = event => {
+      event?.preventDefault?.();
+      onCite(cited[next], label, node);
+      next = (next + 1) % cited.length;
+    };
+    node.className = `${node.className} cited`.trim();
+    node.title = cited.map(describe).join("\n");
+    node.dataset.references = numbers.join(" ");
+    node.tabIndex = 0;
+    node.setAttribute("role", "button");
+    node.addEventListener("click", open);
+    node.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") open(event); });
+    return node;
+  };
+  const write = (node, segments, inherited = []) => {
     for (const segment of segments || []) {
-      node.append(document.createTextNode(segment.text));
-      if (!segment.citations?.length) continue;
-      const cite = make("sup", "citation");
-      segment.citations.forEach((number, index) => {
-        const reference = references.get(number);
-        const button = make("button", "cite", String(number));
-        button.type = "button";
-        button.dataset.reference = String(number);
-        button.title = reference ? `${sourceName(reference.source)}${reference.page ? `, p. ${reference.page}` : ""}: “${reference.quote}”` : "";
-        button.setAttribute("aria-label", `Reference ${number} of extraction ${label}`);
-        button.addEventListener("click", () => reference && onCite(reference, label));
-        cite.append(index === 0 ? document.createTextNode("[") : document.createTextNode(","), button);
-      });
-      cite.append(document.createTextNode("]"));
-      node.append(cite);
+      const numbers = segment.citations?.length ? segment.citations : inherited;
+      node.append(numbers.length ? citable(make("span", "", segment.text), numbers) : document.createTextNode(segment.text));
     }
     return node;
   };
-  if (block.kind === "heading") return write(make("h4", "block-heading"), block.segments);
+  // The marker and its list of quotes; the list is filled when it is first opened.
+  const marked = (node, numbers) => {
+    if (!numbers.length) return [node];
+    const marker = make("button", "quotes", `❝${numbers.length}`);
+    marker.type = "button";
+    marker.title = `Show the ${numbers.length === 1 ? "quote" : `${numbers.length} quotes`} of this row`;
+    marker.setAttribute("aria-expanded", "false");
+    const list = make("ul", "quote-list");
+    list.hidden = true;
+    marker.addEventListener("click", () => {
+      if (!list.children.length) {
+        for (const number of numbers) {
+          const reference = references.get(number);
+          if (!reference) continue;
+          const button = make("button", "reference", `[${number}] ${describe(reference)}`);
+          button.type = "button";
+          button.dataset.reference = String(number);
+          button.addEventListener("click", () => onCite(reference, label));
+          const item = make("li", "");
+          item.append(button);
+          list.append(item);
+        }
+      }
+      list.hidden = !list.hidden;
+      marker.setAttribute("aria-expanded", String(!list.hidden));
+    });
+    node.append(document.createTextNode(" "), marker);
+    return [node, list];
+  };
+
+  if (block.kind === "details") {
+    const node = make("details", "block-details");
+    node.dataset.details = block.key;
+    const values = `${block.count} value${block.count === 1 ? "" : "s"}`;
+    node.append(make("summary", "", `${block.label} (${values})`));
+    for (const item of block.blocks) node.append(renderBlock(document, item, options));
+    node.addEventListener("toggle", () => onToggle(block.key, node.open));
+    return node;
+  }
+  const wrap = make("div", "block");
   if (block.kind === "table") {
-    const wrap = make("div", "block-table");
-    if (block.label) wrap.append(make("strong", "block-label", block.label));
+    const title = make("p", "block-text");
+    title.append(make("strong", "block-label", block.label || ""));
     const table = make("table", "");
     const head = make("tr", "");
     for (const column of block.columns) head.append(make("th", "", column));
@@ -148,16 +211,21 @@ export function renderBlock(document, block, { label, references, onCite = () =>
     const body = make("tbody", "");
     for (const row of block.rows) {
       const line = make("tr", "");
-      row.forEach((cell, index) => line.append(write(make(index ? "td" : "th", ""), cell)));
+      // A cell without quotes of its own is supported by the quotes of its row.
+      const own = [...new Set(row[0].flatMap(segment => segment.citations || []))];
+      row.forEach((cell, index) => line.append(write(make(index ? "td" : "th", ""), cell, cell[0]?.text === "–" ? [] : own)));
       body.append(line);
     }
     table.append(thead, body);
-    wrap.append(table);
+    const scroller = make("div", "block-table");
+    scroller.append(table);
+    wrap.append(...marked(title, blockCitations(block)), scroller);
     return wrap;
   }
-  const paragraph = make("p", "block-text");
-  if (block.label) paragraph.append(make("strong", "block-label", block.label), document.createTextNode(" "));
-  return write(paragraph, block.segments);
+  const node = make(block.kind === "heading" ? "h4" : "p", block.kind === "heading" ? "block-heading" : "block-text");
+  if (block.label) node.append(make("strong", "block-label", block.label), document.createTextNode(" "));
+  wrap.append(...marked(write(node, block.segments), blockCitations(block)));
+  return wrap;
 }
 
 /** The numbered reference list of one candidate. */

@@ -16,8 +16,9 @@ layout. The renderer is deterministic and blind:
   same whether they came from a parser block of the reviewed document or of a run.
 
 Text is shortened only by rules that keep every value: conditions shared by a whole
-group are written once, and a quantity name is left out when its unit implies it
-("spin speed of 3000 rpm" becomes "3000 rpm").
+group are written once, a quantity name is left out when its unit implies it ("spin
+speed of 3000 rpm" becomes "3000 rpm"), a family is written as its differences from a
+similar earlier family, and secondary details are collapsed but never dropped.
 """
 
 from __future__ import annotations
@@ -25,7 +26,9 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from statistics import median
 from typing import Annotated, Any, Literal
 
@@ -92,6 +95,8 @@ MIN_COLUMNS = 2
 MAX_COLUMNS = 8
 MIN_FILL = 0.6
 MAX_CELL = 24
+# A family is written as differences when it shares this much with an earlier one.
+MIN_SIMILARITY = 0.5
 
 
 class PaperInfo(BaseModel):
@@ -171,7 +176,20 @@ class TableBlock(BaseModel):
     rows: list[list[list[Segment]]]
 
 
-Block = Annotated[HeadingBlock | TextBlock | TableBlock, Field(discriminator="kind")]
+class DetailsBlock(BaseModel):
+    """Secondary content, collapsed until a reader opens it."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["details"] = "details"
+    key: str
+    label: str
+    count: int = Field(ge=0)
+    blocks: list[Annotated[TextBlock | TableBlock, Field(discriminator="kind")]]
+
+
+Block = Annotated[
+    HeadingBlock | TextBlock | TableBlock | DetailsBlock, Field(discriminator="kind")
+]
 
 
 class ViewSection(BaseModel):
@@ -389,6 +407,7 @@ class _Row:
     evidence: list[dict[str, Any]] = field(default_factory=list)
     extra: list[dict[str, Any]] = field(default_factory=list)
     extra_lead: str = ""
+    short: str = ""
 
 
 @dataclass
@@ -398,6 +417,7 @@ class _Group:
     rows: list[_Row] = field(default_factory=list)
     shared: list[dict[str, Any]] = field(default_factory=list)
     minimum_columns: int = MIN_COLUMNS
+    short: str = ""
 
 
 @dataclass(frozen=True)
@@ -508,8 +528,25 @@ def _write_row(line: _Line, row: _Row, values: list[dict[str, Any]]) -> None:
     line.record(row.evidence)
 
 
-def _write_group(writer: _Writer, group: _Group, table: _Table | None) -> list[Block]:
-    blocks: list[Block] = []
+class _Names:
+    """Write a device's full name once per subhead and its number afterwards."""
+
+    def __init__(self, seen: set[str] | None = None) -> None:
+        self.seen = set(seen or ())
+
+    def __call__(self, name: str, short: str) -> str:
+        if not short:
+            return name
+        if short in self.seen:
+            return short
+        self.seen.add(short)
+        return name
+
+
+def _write_group(
+    writer: _Writer, group: _Group, table: _Table | None, names: _Names
+) -> list[TextBlock | TableBlock]:
+    blocks: list[TextBlock | TableBlock] = []
     if group.shared and (table is not None or not group.rows):
         line = _Line(writer)
         _write_values(line, group.shared)
@@ -529,7 +566,8 @@ def _write_group(writer: _Writer, group: _Group, table: _Table | None) -> list[B
             if row.name == previous:
                 line.add(";")
             else:
-                line.add(f"{'. ' if previous is not None else ''}{row.name}")
+                name = names(row.name, row.short)
+                line.add(f"{'. ' if previous is not None else ''}{name}")
                 line.add(
                     "" if not (row.values or row.note) else ":" if not row.note else ","
                 )
@@ -566,7 +604,8 @@ def _write_group(writer: _Writer, group: _Group, table: _Table | None) -> list[B
         common = set.intersection(*cited) if cited else set()
         everywhere = set().union(*cited) if cited else set()
         common |= set(writer.cite(row.evidence)) - everywhere
-        written = [[Segment(text=row.name, citations=sorted(common))]]
+        name = names(row.name, row.short)
+        written = [[Segment(text=name, citations=sorted(common))]]
         if table.notes:
             written.append([Segment(text=row.note or "–")])
         for key in columns:
@@ -581,7 +620,8 @@ def _write_group(writer: _Writer, group: _Group, table: _Table | None) -> list[B
         rows.append(written)
         if rest or row.conditions or row.extra:
             separator = "; " if left.segments else ""
-            left.add(f"{separator}{row.name}{f', {row.note}' if row.note else ''}:")
+            named = f"{row.short or row.name}{f', {row.note}' if row.note else ''}"
+            left.add(f"{separator}{named}:")
             _write_row(
                 left,
                 _Row(
@@ -713,6 +753,148 @@ def _write_step(line: _Line, step: dict[str, Any], targets: str) -> None:
         lead = ", "
 
 
+def _plain(write: Callable[[_Line], None]) -> str:
+    """What ``write`` would show, without numbering any reference."""
+
+    line = _Line(_Writer([]))
+    write(line)
+    return "".join(segment.text for segment in line.build()).casefold()
+
+
+def _evidence_of(step: dict[str, Any]) -> list[dict[str, Any]]:
+    values = step.get("conditions") or []
+    return [
+        *(step.get("evidence") or []),
+        *(citation for value in values for citation in value.get("evidence") or []),
+    ]
+
+
+_Step = tuple[dict[str, Any], str]
+
+
+def _write_steps(line: _Line, steps: list[_Step]) -> None:
+    for index, (step, targets) in enumerate(steps):
+        line.add(" → " if index else "")
+        _write_step(line, step, targets)
+
+
+def _write_field_changes(line: _Line, old: _Step, new: _Step, base: str) -> bool:
+    """Write only the changed materials and conditions of one operation.
+
+    Returns False, without writing, when the steps cannot be compared field by field.
+    """
+
+    def conditions(step: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {_column_key(v.get("name")): v for v in step.get("conditions") or []}
+
+    before, after = old[0], new[0]
+    if (
+        _squashed(before.get("operation")) != _squashed(after.get("operation"))
+        or old[1].casefold() != new[1].casefold()
+        or len(conditions(before)) != len(before.get("conditions") or [])
+        or len(conditions(after)) != len(after.get("conditions") or [])
+    ):
+        return False
+    parts: list[tuple[str, list[dict[str, Any]]]] = []
+    materials = [
+        [_compact(str(item)) for item in step.get("materials") or []]
+        for step in (before, after)
+    ]
+    folded = [{item.casefold() for item in side} for side in materials]
+    parts += [
+        (f"with {item}", after.get("evidence") or [])
+        for item in materials[1]
+        if item.casefold() not in folded[0]
+    ]
+    parts += [
+        (f"without {item}", after.get("evidence") or [])
+        for item in materials[0]
+        if item.casefold() not in folded[1]
+    ]
+    old_values, new_values = conditions(before), conditions(after)
+    for key, value in new_values.items():
+        shown = f"{_metric(value.get('name'))} {_quantity(value)}"
+        previous = old_values.get(key)
+        if previous is None:
+            parts.append((f"with {shown}", value.get("evidence") or []))
+        elif _same(previous) != _same(value):
+            parts.append(
+                (
+                    f"{shown} ({base}: {_quantity(previous)})",
+                    value.get("evidence") or [],
+                )
+            )
+    parts += [
+        (f"without {_metric(value.get('name'))}", after.get("evidence") or [])
+        for key, value in old_values.items()
+        if key not in new_values
+    ]
+    if not parts:
+        return False
+    line.add(f"{after.get('operation')}: ")
+    for index, (text, evidence) in enumerate(parts):
+        line.add(f"{', ' if index else ''}{text}", evidence)
+    return True
+
+
+def _write_changes(line: _Line, old: list[_Step], new: list[_Step], base: str) -> None:
+    """Write how the steps of a row differ from the same row of an earlier family.
+
+    Steps that are the same are not repeated. When no step is the same and the steps
+    cannot be compared field by field, the row is written out.
+    """
+
+    def text(step: _Step) -> str:
+        return _plain(lambda target: _write_step(target, *step))
+
+    def quoted(steps: list[_Step]) -> str:
+        return ", ".join(f"“{step.get('operation')}”" for step, _ in steps)
+
+    matcher = SequenceMatcher(
+        None, [text(step) for step in old], [text(step) for step in new], autojunk=False
+    )
+    changes = [code for code in matcher.get_opcodes() if code[0] != "equal"]
+    probe = _Line(_Writer([]))
+    if len(changes) == len(matcher.get_opcodes()) and not (
+        len(old) == len(new)
+        and all(_write_field_changes(probe, a, b, base) for a, b in zip(old, new))
+    ):
+        _write_steps(line, new)
+        return
+    line.add(f"as {base}, except ")
+    for index, (kind, a, b, c, d) in enumerate(changes):
+        line.add("; " if index else "")
+        removed, added = old[a:b], new[c:d]
+        if kind == "delete":
+            line.add(f"without {quoted(removed)}")
+        elif kind == "insert":
+            line.add("with ")
+            _write_steps(line, added)
+        elif len(removed) == len(added):
+            for position, (before, after) in enumerate(zip(removed, added)):
+                line.add("; " if position else "")
+                if not _write_field_changes(line, before, after, base):
+                    line.add(f"{quoted([before])} replaced by ")
+                    _write_steps(line, [after])
+        else:
+            line.add(f"{quoted(removed)} replaced by ")
+            _write_steps(line, added)
+
+
+@dataclass
+class _LayerRow:
+    """The steps of one layer, or the general steps, of one family."""
+
+    place: str
+    label: str
+    steps: list[_Step]
+
+    @property
+    def key(self) -> str:
+        between = self.place.startswith("between-")
+        return f"between:{self.label.casefold()}" if between else self.place
+
+
 def _layer_keys(layers: list[dict[str, Any]]) -> dict[str, str]:
     """Keys that place the same kind of layer side by side in A and B."""
 
@@ -764,10 +946,12 @@ class _Candidate:
             ),
         )
         self.device = {device["device_id"]: device for device in self.devices}
+        self.short = {d["device_id"]: f"D{i}" for i, d in enumerate(self.devices, 1)}
         self.rank = {d["device_id"]: i for i, d in enumerate(self.devices)}
         self.areas = self._shared_properties(area=True)
         self.properties = self._shared_properties(area=False)
         self.test_evidence: dict[str, list[dict[str, Any]]] = {}
+        self.bases = self._base_families()
         self.by_key = {group.key: group for group in self._groups()}
 
     @staticmethod
@@ -812,7 +996,8 @@ class _Candidate:
         if device.get("champion_status") == "yes":
             details.append("champion")
         shown = ", ".join(detail for detail in details if detail)
-        return f"{device.get('label')}{f' ({shown})' if shown else ''}"
+        number = self.short[device["device_id"]]
+        return f"{number} {device.get('label')}{f' ({shown})' if shown else ''}"
 
     def _treatment(self, subjects: list[dict[str, Any]]) -> tuple[str, list[dict]]:
         values: list[dict[str, Any]] = []
@@ -891,6 +1076,7 @@ class _Candidate:
             direction = item.get("scan_direction")
             row = _Row(
                 name=self._device_name(device) if device else "Unnamed device",
+                short=self.short[device["device_id"]] if device else "",
                 values=[],
                 note=(
                     str(direction)
@@ -908,6 +1094,7 @@ class _Candidate:
                 qualitative.rows.append(
                     _Row(
                         name=row.name,
+                        short=row.short,
                         values=worded,
                         note=row.note,
                         conditions=[] if row.values else list(row.conditions),
@@ -1050,6 +1237,7 @@ class _Candidate:
                 _Group(
                     key=f"test:{place}-{counts[place]}",
                     label=name,
+                    short=self.short[device["device_id"]] if device else "",
                     rows=rows,
                     shared=header.conditions,
                     minimum_columns=1,
@@ -1064,69 +1252,252 @@ class _Candidate:
         variant = f" ({family['variant']})" if family.get("variant") else ""
         return f"F{number} “{family.get('label')}”{variant}"
 
+    def _base_families(self) -> dict[int, int]:
+        """The most similar earlier, fully written family of each family, if any."""
+
+        def content(family: dict[str, Any]) -> set[str]:
+            layers = {self._layer(layer) for layer in family.get("layers") or []}
+            steps = {
+                f"{row.key}: {_plain(lambda line, s=step: _write_step(line, *s))}"
+                for row in self._layer_rows(family)[0]
+                for step in row.steps
+            }
+            absorbers = {
+                _plain(lambda line, a=item: self._absorber(line, family, a))
+                for item in family.get("absorbers") or []
+            }
+            return {item.casefold() for item in layers | steps | absorbers}
+
+        contents = [content(family) for family in self.families]
+        bases: dict[int, int] = {}
+        for number in range(2, len(contents) + 1):
+            mine = contents[number - 1]
+            best, similarity = 0, 0.0
+            for earlier in range(1, number):
+                union = mine | contents[earlier - 1]
+                if earlier in bases or not union:
+                    continue
+                share = len(mine & contents[earlier - 1]) / len(union)
+                if share > similarity:
+                    best, similarity = earlier, share
+            if best and similarity >= MIN_SIMILARITY:
+                bases[number] = best
+        return bases
+
+    @staticmethod
+    def _layer(layer: dict[str, Any]) -> str:
+        role = layer.get("role")
+        shown = ROLES.get(str(role), str(role)) if _reported(role) else ""
+        return f"{layer.get('material')}{f' ({shown})' if shown else ''}"
+
+    @staticmethod
+    def _structure(family: dict[str, Any]) -> str:
+        polarity = family.get("polarity")
+        parts = (polarity if _reported(polarity) else None, family.get("architecture"))
+        return "; ".join(str(part) for part in parts if part)
+
+    def _stack(
+        self, line: _Line, family: dict[str, Any], base: dict[str, Any] | None, of: str
+    ) -> None:
+        layers = _sequence_order(family.get("layers") or [])
+        names = [self._layer(layer) for layer in layers]
+        earlier = [
+            self._layer(layer)
+            for layer in _sequence_order((base or {}).get("layers") or [])
+        ]
+        structure = self._structure(family)
+        if base is None or not names:
+            for index, layer in enumerate(layers):
+                line.add(
+                    f"{' | ' if index else ''}{names[index]}", layer.get("evidence")
+                )
+            if not layers:
+                line.add("No layers reported")
+            line.add(f". {structure}" if structure else "")
+            return
+        line.add(
+            f"as {of}",
+            [citation for layer in layers for citation in layer.get("evidence") or []],
+        )
+        matcher = SequenceMatcher(
+            None,
+            [name.casefold() for name in earlier],
+            [name.casefold() for name in names],
+            autojunk=False,
+        )
+        for kind, a, b, c, d in matcher.get_opcodes():
+            old, new = " | ".join(earlier[a:b]), " | ".join(names[c:d])
+            if kind == "delete":
+                line.add(f", without {old}")
+            elif kind == "insert":
+                after = f" after {names[c - 1]}" if c else " first"
+                line.add(f", with {new}{after}")
+            elif kind == "replace":
+                line.add(f", with {new} instead of {old}")
+        if structure.casefold() != self._structure(base).casefold():
+            line.add(f". {structure or 'architecture not reported'}")
+
+    def _absorber(
+        self, line: _Line, family: dict[str, Any], absorber: dict[str, Any]
+    ) -> None:
+        names = {
+            layer["layer_id"]: str(layer.get("material"))
+            for layer in family.get("layers") or []
+        }
+        formula = absorber.get("formula")
+        if formula:
+            line.add(_quantity(formula), formula.get("evidence"))
+        label = absorber.get("label")
+        place = names.get(absorber.get("layer_id"), "")
+        generic = {"", _squashed(place), _squashed(_quantity(formula or {}))}
+        if _squashed(label) not in generic or not formula:
+            line.add(f"{' ' if formula else ''}“{label}”")
+        if place and (not formula or _squashed(place) != _squashed(_quantity(formula))):
+            line.add(f" in {place}")
+        _write_values(line, absorber.get("properties") or [], "; ")
+        line.record(absorber.get("evidence"))
+
+    def _absorbers(self, line: _Line, family: dict[str, Any]) -> None:
+        for index, absorber in enumerate(self._sorted_absorbers(family)):
+            line.add(". " if index else "")
+            self._absorber(line, family, absorber)
+
+    @staticmethod
+    def _sorted_absorbers(family: dict[str, Any]) -> list[dict[str, Any]]:
+        return sorted(
+            family.get("absorbers") or [],
+            key=lambda item: _natural(
+                (item.get("formula") or {}).get("raw_value"), item.get("label")
+            ),
+        )
+
+    def _compositions(
+        self, family: dict[str, Any]
+    ) -> list[tuple[str, int, Callable[[_Line], None]]]:
+        """Each detailed material: its name, its number of values, and its writer."""
+
+        result: list[tuple[str, int, Callable[[_Line], None]]] = []
+        for absorber in self._sorted_absorbers(family):
+            items = absorber.get("constituents") or []
+            formula = absorber.get("formula")
+            name = _quantity(formula) if formula else str(absorber.get("label"))
+
+            def write_absorber(line: _Line, name=name, items=items) -> None:
+                line.add(name)
+                self._constituents(line, items, ": ")
+
+            if items:
+                result.append((f"absorber {name}", len(items), write_absorber))
+        for layer in _sequence_order(family.get("layers") or []):
+            items = layer.get("constituents") or []
+            values = layer.get("reported_properties") or []
+            form = layer.get("material_form_raw")
+            count = len(items) + len(values) + bool(form)
+
+            def write_layer(
+                line: _Line, layer=layer, items=items, values=values, form=form
+            ) -> None:
+                line.add(f"{layer.get('material')} layer")
+                line.add(f", “{form}”" if form else "")
+                self._constituents(line, items, ": ")
+                _write_values(line, values, "; ")
+
+            if count:
+                result.append((str(layer.get("material")), count, write_layer))
+        return result
+
+    def _composition_details(
+        self, key: str, family: dict[str, Any], base: dict[str, Any] | None, of: str
+    ) -> list[Block]:
+        mine = self._compositions(family)
+        blocks: list[TextBlock | TableBlock] = []
+        count = sum(number for _, number, _ in mine)
+        written = family.get("full_stack_raw")
+        if written:
+            count += 1
+            blocks.append(
+                TextBlock(
+                    key=f"{key}:written",
+                    label="Stack in the paper",
+                    segments=[Segment(text=f"“{written}”")],
+                )
+            )
+        earlier = {
+            name.casefold(): _plain(write)
+            for name, _, write in (self._compositions(base) if base else [])
+        }
+        here = {name.casefold() for name, _, _ in mine}
+        materials = {
+            str(layer.get("material")).casefold()
+            for layer in family.get("layers") or []
+        }
+        # "Otherwise as F1" must not claim details this family does not report.
+        comparable = not any(
+            name not in here and (name in materials or name.startswith("absorber "))
+            for name in earlier
+        )
+        line = _Line(self.writer)
+        same = []
+        for name, _, write in mine:
+            if comparable and earlier.get(name.casefold()) == _plain(write):
+                same.append((name, write))
+                continue
+            line.add(". " if line.segments else "")
+            write(line)
+        if same:
+            line.add(". Otherwise as " if line.segments else "as ")
+            line.add(f"{of}: ")
+            for index, (name, _) in enumerate(same):
+                line.add(f"{', ' if index else ''}{name}")
+        if line.segments:
+            blocks.append(
+                TextBlock(
+                    key=f"{key}:composition",
+                    label="Composition",
+                    segments=line.build(),
+                )
+            )
+        if not blocks:
+            return []
+        return [
+            DetailsBlock(
+                key=f"{key}:details",
+                label="Composition and layer details",
+                count=count,
+                blocks=blocks,
+            )
+        ]
+
     def devices_section(self, tables: dict[str, _Table | None]) -> list[Block]:
         blocks: list[Block] = []
+        names = _Names()
         for number, family in enumerate(self.families, 1):
             key = f"family-{number}"
+            base_number = self.bases.get(number)
+            base = self.families[base_number - 1] if base_number else None
+            of = f"F{base_number}"
             heading = _Line(self.writer)
             heading.add(self._family_head(number, family), family.get("evidence"))
             blocks.append(HeadingBlock(key=key, segments=heading.build()))
-            layers = _sequence_order(family.get("layers") or [])
-            names = {layer["layer_id"]: str(layer.get("material")) for layer in layers}
             stack = _Line(self.writer)
-            for index, layer in enumerate(layers):
-                role = layer.get("role")
-                shown = ROLES.get(str(role), str(role)) if _reported(role) else ""
-                stack.add(
-                    f"{' | ' if index else ''}{layer.get('material')}"
-                    f"{f' ({shown})' if shown else ''}",
-                    layer.get("evidence"),
-                )
-            if not layers:
-                stack.add("No layers reported")
-            polarity = family.get("polarity")
-            details = [
-                str(part)
-                for part in (
-                    polarity if _reported(polarity) else None,
-                    family.get("architecture"),
-                )
-                if part
-            ]
-            if details:
-                stack.add(f". {'; '.join(details)}")
-            written = family.get("full_stack_raw")
-            if written and _squashed(written) != _squashed("".join(names.values())):
-                stack.add(f". In the paper: “{written}”")
+            self._stack(stack, family, base, of)
             blocks.append(
                 TextBlock(key=f"{key}:stack", label="Stack", segments=stack.build())
             )
             absorbers = _Line(self.writer)
-            for index, absorber in enumerate(
-                sorted(
-                    family.get("absorbers") or [],
-                    key=lambda item: _natural(
-                        (item.get("formula") or {}).get("raw_value"), item.get("label")
-                    ),
-                )
+            if family.get("absorbers") and (
+                base
+                and _plain(lambda line: self._absorbers(line, base))
+                == _plain(lambda line: self._absorbers(line, family))
             ):
-                formula = absorber.get("formula")
-                if index:
-                    absorbers.add(". ")
-                if formula:
-                    absorbers.add(_quantity(formula), formula.get("evidence"))
-                label = absorber.get("label")
-                place = names.get(absorber.get("layer_id"), "")
-                generic = {"", _squashed(place), _squashed(_quantity(formula or {}))}
-                if _squashed(label) not in generic or not formula:
-                    absorbers.add(f"{' ' if formula else ''}“{label}”")
-                if place and (
-                    not formula or _squashed(place) != _squashed(_quantity(formula))
-                ):
-                    absorbers.add(f" in {place}")
-                self._constituents(absorbers, absorber.get("constituents") or [], ": ")
-                _write_values(absorbers, absorber.get("properties") or [], "; ")
-                absorbers.record(absorber.get("evidence"))
+                evidence = [
+                    citation
+                    for item in family["absorbers"]
+                    for citation in item.get("evidence") or []
+                ]
+                absorbers.add(f"as {of}", evidence)
+            else:
+                self._absorbers(absorbers, family)
             if absorbers.segments:
                 blocks.append(
                     TextBlock(
@@ -1135,33 +1506,9 @@ class _Candidate:
                         segments=absorbers.build(),
                     )
                 )
-            details_line = _Line(self.writer)
-            for layer in layers:
-                if not (
-                    layer.get("constituents")
-                    or layer.get("reported_properties")
-                    or layer.get("material_form_raw")
-                ):
-                    continue
-                details_line.add(
-                    f"{'. ' if details_line.segments else ''}{layer.get('material')}"
-                )
-                if layer.get("material_form_raw"):
-                    details_line.add(f", “{layer['material_form_raw']}”")
-                self._constituents(details_line, layer.get("constituents") or [], ": ")
-                _write_values(
-                    details_line, layer.get("reported_properties") or [], "; "
-                )
-            if details_line.segments:
-                blocks.append(
-                    TextBlock(
-                        key=f"{key}:layers",
-                        label="Layer details",
-                        segments=details_line.build(),
-                    )
-                )
-            blocks += self._group(f"family-{number}:devices", tables)
-        blocks += self._group("devices:none", tables)
+            blocks += self._composition_details(key, family, base, of)
+            blocks += self._group(f"family-{number}:devices", tables, names)
+        blocks += self._group("devices:none", tables, names)
         if self.properties:
             line = _Line(self.writer)
             _write_values(line, self.properties)
@@ -1192,6 +1539,97 @@ class _Candidate:
         places = [p for family in self.families for _, p in _step_places(family)]
         return sum(place is not None for place in places), len(places)
 
+    def _layer_rows(self, family: dict[str, Any]) -> tuple[list[_LayerRow], bool]:
+        """Steps per layer in stack order, and whether that changes their sequence."""
+
+        steps = _step_places(family)
+        layers = _sequence_order(family.get("layers") or [])
+        names = {layer["layer_id"]: str(layer.get("material")) for layer in layers}
+        keys = _layer_keys(layers)
+
+        def others(step: dict[str, Any], place: str | None) -> str:
+            if place is None:
+                return ""
+            return ", ".join(
+                names[target]
+                for target in step.get("target_layer_ids") or []
+                if target in names and target != place
+            )
+
+        rows = []
+        for layer in layers:
+            layer_id = layer["layer_id"]
+            made = [(s, others(s, place)) for s, place in steps if place == layer_id]
+            covered = any(
+                layer_id in (step.get("target_layer_ids") or [])
+                for step, place in steps
+                if place is not None
+            )
+            if made or not covered:
+                rows.append(_LayerRow(keys[layer_id], names[layer_id], made))
+        general = [(step, "") for step, place in steps if place is None]
+        if general:
+            rows.append(_LayerRow("general", "General", general))
+        position = {id(step): index for index, (step, _) in enumerate(steps)}
+        reading = [position[id(step)] for row in rows for step, _ in row.steps]
+        return rows, reading != sorted(reading)
+
+    def _family_changes(
+        self, key: str, rows: list[_LayerRow], base: list[_LayerRow], of: str
+    ) -> list[Block]:
+        """One family's rows as differences from an earlier family's rows."""
+
+        earlier = {row.key: row for row in base}
+
+        def texts(row: _LayerRow) -> list[str]:
+            return [_plain(lambda line, s=s: _write_step(line, *s)) for s in row.steps]
+
+        same, changed = [], []
+        for row in rows:
+            match = earlier.pop(row.key, None)
+            if (
+                match
+                and match.label.casefold() == row.label.casefold()
+                and texts(match) == texts(row)
+            ):
+                same.append(row)
+            else:
+                changed.append((row, match))
+        blocks: list[Block] = []
+        if same:
+            line = _Line(self.writer)
+            for index, row in enumerate(same):
+                evidence = [c for step, _ in row.steps for c in _evidence_of(step)]
+                line.add(f"{', ' if index else ''}{row.label}", evidence)
+            blocks.append(
+                TextBlock(key=f"{key}:same", label=f"As {of}", segments=line.build())
+            )
+        missing = [row.label for row in earlier.values() if row.steps]
+        if missing:
+            blocks.append(
+                TextBlock(
+                    key=f"{key}:without",
+                    label="Without",
+                    segments=[Segment(text=f"{', '.join(missing)} ({of})")],
+                )
+            )
+        for row, match in changed:
+            line = _Line(self.writer)
+            if not row.steps:
+                line.add("no own steps reported")
+            elif match and match.label.casefold() == row.label.casefold():
+                _write_changes(line, match.steps, row.steps, of)
+            else:
+                _write_steps(line, row.steps)
+                if match:
+                    line.add(f" (instead of {match.label} in {of})")
+            blocks.append(
+                TextBlock(
+                    key=f"{key}:{row.place}", label=row.label, segments=line.build()
+                )
+            )
+        return blocks
+
     def fabrication_section(self, by_layer: bool) -> list[Block]:
         blocks: list[Block] = []
         for number, family in enumerate(self.families, 1):
@@ -1211,22 +1649,14 @@ class _Candidate:
                     )
                 )
                 continue
-            layers = _sequence_order(family.get("layers") or [])
-            names = {layer["layer_id"]: str(layer.get("material")) for layer in layers}
-            positions = {id(step): i for i, (step, _) in enumerate(steps, 1)}
-
-            def write(line: _Line, step: dict[str, Any], place: str | None) -> None:
-                others = [
-                    names[target]
-                    for target in step.get("target_layer_ids") or []
-                    if target in names and target != place
-                ]
-                _write_step(line, step, ", ".join(others) if place else "")
-
             if not by_layer:
+                names = {
+                    layer["layer_id"]: str(layer.get("material"))
+                    for layer in family.get("layers") or []
+                }
                 for position, (step, _) in enumerate(steps, 1):
                     line = _Line(self.writer)
-                    write(line, step, None)
+                    _write_step(line, step, "")
                     targets = [
                         names[t]
                         for t in step.get("target_layer_ids") or []
@@ -1242,45 +1672,50 @@ class _Candidate:
                         )
                     )
                 continue
-            keys = _layer_keys(layers)
-            owners = {place: layer_id for layer_id, place in keys.items()}
-            rows: list[tuple[str, str, list[dict[str, Any]]]] = []
-            for layer in layers:
-                made = [step for step, place in steps if place == layer["layer_id"]]
-                covered = any(
-                    layer["layer_id"] in (step.get("target_layer_ids") or [])
-                    for step, place in steps
-                    if place is not None
-                )
-                if made or not covered:
-                    rows.append(
-                        (keys[layer["layer_id"]], names[layer["layer_id"]], made)
-                    )
-            general = [step for step, place in steps if place is None]
-            if general:
-                rows.append(("general", "General", general))
-            reading = [positions[id(step)] for _, _, made in rows for step in made]
-            numbered = reading != sorted(reading)
-            for place, label, made in rows:
+            rows, numbered = self._layer_rows(family)
+            base = self.bases.get(number)
+            if base:
+                base_rows, base_numbered = self._layer_rows(self.families[base - 1])
+                # Differences leave out sequence numbers, so both must read in order.
+                if not numbered and not base_numbered and base_rows:
+                    blocks += self._family_changes(key, rows, base_rows, f"F{base}")
+                    continue
+            positions = {id(step): i for i, (step, _) in enumerate(steps, 1)}
+            for row in rows:
                 line = _Line(self.writer)
-                if not made:
+                if not row.steps:
                     line.add("no own steps reported")
-                for index, step in enumerate(made):
+                for index, (step, targets) in enumerate(row.steps):
                     line.add(" → " if index else "")
                     if numbered:
                         line.add(f"({positions[id(step)]}) ")
-                    write(line, step, owners.get(place))
+                    _write_step(line, step, targets)
                 blocks.append(
-                    TextBlock(key=f"{key}:{place}", label=label, segments=line.build())
+                    TextBlock(
+                        key=f"{key}:{row.place}", label=row.label, segments=line.build()
+                    )
                 )
         return blocks
 
-    def _group(self, key: str, tables: dict[str, _Table | None]) -> list[Block]:
+    def _group(
+        self, key: str, tables: dict[str, _Table | None], names: _Names
+    ) -> list[TextBlock | TableBlock]:
         group = self.by_key.get(key)
-        return _write_group(self.writer, group, tables.get(key)) if group else []
+        if group is None:
+            return []
+        return _write_group(self.writer, group, tables.get(key), names)
+
+    @staticmethod
+    def _collapse(
+        key: str, label: str, count: int, blocks: list[TextBlock | TableBlock]
+    ) -> list[Block]:
+        if not blocks:
+            return []
+        return [DetailsBlock(key=key, label=label, count=count, blocks=blocks)]
 
     def metrics_section(self, tables: dict[str, _Table | None]) -> list[Block]:
         blocks: list[Block] = []
+        names = _Names()
         if self.areas:
             line = _Line(self.writer)
             _write_values(line, self.areas)
@@ -1288,18 +1723,85 @@ class _Candidate:
                 TextBlock(key="areas", label="All devices", segments=line.build())
             )
         for kind in [*METRIC_TYPES, "other", "not_reported"]:
-            blocks += self._group(f"measurement:{kind}", tables)
-        return blocks + self._group("populations", tables)
+            key = f"measurement:{kind}"
+            written = self._group(key, tables, names)
+            blocks += [block for block in written if not block.key.endswith(":also")]
+            also = [block for block in written if block.key.endswith(":also")]
+            table = tables.get(key)
+            if also and table:
+                shown = {name.casefold() for name in table.names}
+                count = sum(
+                    len(row.conditions)
+                    + len(row.extra)
+                    + sum(
+                        _column_key(value.get("name")) not in shown
+                        for value in row.values
+                    )
+                    for row in self.by_key[key].rows
+                )
+                blocks += self._collapse(
+                    f"{key}:details", "Further values", count, also
+                )
+        return blocks + self._group("populations", tables, names)
 
     def characterization_section(self, tables: dict[str, _Table | None]) -> list[Block]:
-        blocks = self._group("measurement:eqe_integrated_current", tables)
-        for key in sorted(self.by_key):
-            if key.startswith("curve:"):
-                blocks += self._group(key, tables)
-        return blocks + self._group("qualitative", tables)
+        names = _Names()
+        blocks: list[Block] = []
+        conditions: list[TextBlock | TableBlock] = []
+        count = 0
+        curves = sorted(key for key in self.by_key if key.startswith("curve:"))
+        for key in ["measurement:eqe_integrated_current", *curves]:
+            group = self.by_key.get(key)
+            if group is None:
+                continue
+            # How it was measured is secondary here; what was measured stays visible.
+            visible = [replace(row, conditions=[]) for row in group.rows]
+            blocks += _write_group(
+                self.writer,
+                replace(group, rows=visible, shared=[]),
+                tables.get(key),
+                names,
+            )
+            details = [
+                _Row(name="", values=[], conditions=group.shared),
+                *group.rows,
+            ]
+            line = _Line(self.writer)
+            for row in details:
+                if not row.conditions:
+                    continue
+                line.add("; " if line.segments else "")
+                _write_values(
+                    line,
+                    row.conditions,
+                    f"{row.short or row.name}: " if row.name else "",
+                )
+                count += len(row.conditions)
+            if line.segments:
+                measured = sorted(
+                    {_metric(v["name"]) for r in group.rows for v in r.values}
+                )
+                conditions.append(
+                    TextBlock(
+                        key=f"{key}:conditions",
+                        label=", ".join(measured),
+                        segments=line.build(),
+                    )
+                )
+        blocks += self._collapse("methods", "Measurement conditions", count, conditions)
+        qualitative = self.by_key.get("qualitative")
+        if qualitative:
+            blocks += self._collapse(
+                "findings",
+                "Findings without a value",
+                sum(len(row.values) for row in qualitative.rows),
+                self._group("qualitative", tables, _Names()),
+            )
+        return blocks
 
     def stability_section(self, tables: dict[str, _Table | None]) -> list[Block]:
-        blocks: list[Block] = self._group("tests", tables)
+        names = _Names()
+        blocks: list[Block] = [*self._group("tests", tables, names)]
         for key, group in self.by_key.items():
             if not key.startswith("test:"):
                 continue
@@ -1318,12 +1820,14 @@ class _Candidate:
             line.record(evidence)
             blocks.append(
                 TextBlock(
-                    key=f"{key}:conditions", label=group.label, segments=line.build()
+                    key=f"{key}:conditions",
+                    label=names(group.label, group.short),
+                    segments=line.build(),
                 )
             )
             if table is not None:
                 rows = _Group(key=key, label="", rows=group.rows)
-                blocks += _write_group(self.writer, rows, table)
+                blocks += _write_group(self.writer, rows, table, names)
         return blocks
 
     def intro(self, paper: PaperInfo) -> str:

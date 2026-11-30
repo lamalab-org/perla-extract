@@ -184,7 +184,7 @@ async function openComparison(id) {
   renderComparison();
   renderDecision();
   renderList();
-  setCitationStatus("Click a citation in A or B to see its quote in the paper.");
+  setCitationStatus("Click underlined text in A or B to see its quote in the paper. Click again for its next quote.");
   await showPage("main", 1);
 }
 
@@ -196,12 +196,12 @@ function element(tag, className, text) {
 }
 
 /** One row with the same block of A and B; a missing block stays visible. */
-function comparisonRow(nodes, kind = "") {
+function comparisonRow(nodes, kind = "", missing = "–") {
   const row = element("div", `comparison-row ${kind}`.trim());
   for (const label of LABELS) {
     const cell = element("div", "comparison-cell prose");
     cell.dataset.label = label;
-    cell.append(nodes[label] || element("p", "muted not-reported", "–"));
+    cell.append(nodes[label] || element("p", "muted not-reported", missing));
     row.append(cell);
   }
   return row;
@@ -210,18 +210,16 @@ function comparisonRow(nodes, kind = "") {
 function renderComparison() {
   const prose = Object.fromEntries(LABELS.map((label) => [label, state.current.candidates[label].prose]));
   const options = Object.fromEntries(LABELS.map((label) => [label, {
-    label, onCite: showCitation,
+    label, onCite: showCitation, onToggle: toggleDetails,
     references: new Map((prose[label].references || []).map((reference) => [reference.number, reference])),
   }]));
   const sides = Object.fromEntries(LABELS.map((label) => [label, sectionsOf(prose[label])]));
   state.sections = sides.A;
-  const intro = comparisonRow(Object.fromEntries(LABELS.map((label) => {
-    const cell = element("div");
-    cell.append(element("strong", "candidate-title", `Extraction ${label}`));
-    if (prose[label].intro) cell.append(element("p", "", prose[label].intro));
-    return [label, cell];
-  })));
+  const titles = comparisonRow(Object.fromEntries(LABELS.map((label) => [label, element("strong", "candidate-title", `Extraction ${label}`)])));
+  $("comparison-titles").replaceChildren(...titles.childNodes);
+  const intro = comparisonRow(Object.fromEntries(LABELS.map((label) => [label, element("p", "", prose[label].intro || "")])));
   $("comparison-intro").replaceChildren(...intro.childNodes);
+  $("comparison-intro").hidden = !prose.A.intro;
 
   $("subheads").replaceChildren(...sides.A.map((section, index) => {
     const node = element("section", "subhead");
@@ -234,7 +232,7 @@ function renderComparison() {
     for (const row of rows) {
       node.append(comparisonRow(Object.fromEntries(LABELS.map((label) => [
         label, row[label] && renderBlock(document, row[label], options[label]),
-      ])), (row.A || row.B).kind === "heading" ? "heading-row" : ""));
+      ])), (row.A || row.B).kind === "heading" ? "heading-row" : "", (row.A || row.B).kind === "details" ? `${(row.A || row.B).label} (none)` : "–"));
     }
     if (state.current.voted_subheads.includes(section.key)) node.append(voteBar(section));
     return node;
@@ -252,10 +250,22 @@ function renderComparison() {
   $("comparison-scroll").scrollTop = 0;
 }
 
+/** Open or close a collapsed part on both sides, and remember that it was opened. */
+function toggleDetails(key, open) {
+  for (const node of document.querySelectorAll("#subheads [data-details]")) {
+    if (node.dataset.details !== key) continue;
+    node.open = open;
+    const subhead = node.closest("[data-subhead]").dataset.subhead;
+    if (!open || state.current.preference || !state.current.voted_subheads.includes(subhead)) continue;
+    const opened = (vote(subhead).opened_details ||= []);
+    if (!opened.includes(key)) { opened.push(key); saveDraft(); }
+  }
+}
+
 // ---- Votes per subhead ----
 
 function vote(key) {
-  state.votes[key] ||= { choice: null, comment: "", active_seconds: 0 };
+  state.votes[key] ||= { choice: null, comment: "", active_seconds: 0, opened_details: [] };
   return state.votes[key];
 }
 
@@ -395,9 +405,10 @@ async function showPage(source, page) {
   }
 }
 
-function showCitation(reference, label) {
-  document.querySelectorAll(".cite[aria-current], .reference[aria-current]").forEach((node) => node.removeAttribute("aria-current"));
-  document.querySelectorAll(`[data-label="${label}"] [data-reference="${reference.number}"]`).forEach((node) => node.setAttribute("aria-current", "true"));
+function showCitation(reference, label, node = null) {
+  document.querySelectorAll(".cited[aria-current], .reference[aria-current]").forEach((node) => node.removeAttribute("aria-current"));
+  document.querySelectorAll(`[data-label="${label}"] [data-reference="${reference.number}"]`).forEach((item) => item.setAttribute("aria-current", "true"));
+  node?.setAttribute("aria-current", "true");
   state.activeCitation = { ...reference, label };
   if (!reference.source || !reference.page) {
     $("paper-panel").classList.remove("citation-active");

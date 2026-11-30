@@ -153,8 +153,9 @@ one deterministic renderer (`review_workbench/study_prose.py`) under five subhea
 5. **Stability**: conditions and outcomes of each aging test.
 
 The same layer, table or test shares a row in A and B, and a missing one stays visible
-as "–". Every value carries numbered citations, combined where neighbouring values
-cite the same quotes. Clicking one opens the cited page and highlights the quote.
+as "–". Cited text is underlined: clicking it opens and highlights its quote in the
+paper, and clicking again opens the next quote. One marker per row (❝3) lists all its
+quotes.
 
 **Table or text.** A group of records is a table when either candidate has at least
 three records, at least two properties occur in half of a candidate's records, the
@@ -165,6 +166,18 @@ candidates and gives both the same format and columns.
 **Shorter text.** Conditions shared by a whole group are written once. A quantity name
 is left out when its unit implies it (`3000 rpm for 30 s`), unless two values would then
 read the same. Units are written once. Characters a parser could not read stay visible.
+Devices are numbered (D1, D2, …) and named in full once per subhead.
+
+**Differences between families.** A family that shares at least half of its layers,
+absorbers and steps with an earlier, fully written family is written as its differences
+from it ("As F1: FTO, SnO2"; "Without: passivation layer"; "as F1, except annealing:
+temperature 150 °C (F1: 100 °C)"). Families whose steps do not follow the layer order,
+or have no layers, are written in full in the fabrication workflow.
+
+**Collapsed parts.** The stack as written in the paper, compositions and layer details,
+values that do not fit a table's columns, measurement conditions of other
+characterization, and findings without a value are collapsed, with the number of values
+they contain. They open on both sides together. Nothing is removed.
 
 ### Votes
 
@@ -172,8 +185,8 @@ Each subhead is voted on with **A is better**, **B is better**, **Equal** or **C
 judge**, and an optional comment. The overall choice between A and B unlocks after all
 subheads are voted, is not calculated from them, and needs a justification of at least
 ten characters. Everything is submitted together and cannot be changed afterwards;
-until then, votes are kept as a draft in the browser. The active time per subhead is
-recorded.
+until then, votes are kept as a draft in the browser. The active time per subhead
+and the collapsed parts a reviewer opened are recorded.
 
 Comparisons created before subheads existed keep their frozen prose and single vote.
 

@@ -32,7 +32,7 @@ def run_javascript(script: str) -> None:
     module = (APP / "simple-view.js").as_uri()
     imports = (
         "import assert from 'node:assert/strict';\n"
-        "import { alignBlocks, citationLineIndexes, doiFromPaperId, missingVotes, "
+        "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, missingVotes, "
         "paperFromCrossref, renderBlock, renderReferences, sectionsOf } from "
         f"{json.dumps(module)};\n"
     )
@@ -44,31 +44,101 @@ def run_javascript(script: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_blocks_render_text_tables_citations_and_references():
-    run_javascript("""
+OPTIONS = """
 const prose = {references: [
   {number: 1, source: 'main', page: 2, quote: 'planar devices'},
   {number: 2, source: null, page: null, quote: 'lost quote'},
 ]};
-const cited = [];
+const cited = [], toggled = [];
 const options = {label: 'B', references: new Map(prose.references.map(item => [item.number, item])),
-  onCite: (reference, label) => cited.push([reference.number, label])};
+  onCite: (reference, label) => cited.push([reference.number, label]),
+  onToggle: (key, open) => toggled.push([key, open])};
+const of = (node, name) => all(node).filter(n => (n.className || '').split(' ').includes(name));
+"""
+
+
+def test_cited_text_opens_its_quotes_one_after_the_other():
+    run_javascript(
+        OPTIONS
+        + """
 const text = renderBlock(fakeDocument, {kind: 'text', key: 't', label: 'Stack',
   segments: [{text: 'FTO | SnO2', citations: [1, 2]}, {text: ', planar', citations: []}]}, options);
-assert.equal(text.textContent, 'Stack FTO | SnO2[1,2], planar');
-const buttons = all(text).filter(n => n.className === 'cite');
-assert.deepEqual(buttons.map(n => n.dataset.reference), ['1', '2']);
-assert.equal(buttons[0].title, 'Main paper, p. 2: “planar devices”');
-buttons[0].click();
-const table = renderBlock(fakeDocument, {kind: 'table', key: 'j', label: null, columns: ['', 'PCE (%)'],
-  rows: [[[{text: 'Cell 1', citations: []}], [{text: '20', citations: [1]}]]]}, options);
-assert.deepEqual(all(table).filter(n => n.tag === 'th' || n.tag === 'td').map(n => n.textContent), ['', 'PCE (%)', 'Cell 1', '20[1]']);
-assert.equal(renderBlock(fakeDocument, {kind: 'heading', key: 'f', segments: [{text: 'F1', citations: []}]}, options).tag, 'h4');
-const listed = all(renderReferences(fakeDocument, prose, options)).filter(n => n.className === 'reference');
+assert.equal(text.textContent, 'Stack FTO | SnO2, planar ❝2');
+const [span] = of(text, 'cited');
+assert.equal(span.textContent, 'FTO | SnO2');
+assert.equal(span.title, 'Main paper, p. 2: “planar devices”\\nUnknown source: “lost quote”');
+span.click(); span.click(); span.click();
+assert.deepEqual(cited, [[1, 'B'], [2, 'B'], [1, 'B']]);
+"""
+    )
+
+
+def test_one_marker_per_row_lists_all_its_quotes():
+    run_javascript(
+        OPTIONS
+        + """
+const text = renderBlock(fakeDocument, {kind: 'text', key: 't', label: null,
+  segments: [{text: 'a', citations: [1]}, {text: 'b', citations: [2]}, {text: 'c', citations: [1]}]}, options);
+const markers = of(text, 'quotes');
+assert.deepEqual(markers.map(n => n.textContent), ['❝2']);
+const [list] = of(text, 'quote-list');
+assert.equal(list.hidden, true);
+markers[0].click();
+assert.equal(list.hidden, false);
+const quotes = of(list, 'reference');
+assert.equal(quotes.length, 2);
+quotes[1].click();
+assert.deepEqual(cited, [[2, 'B']]);
+markers[0].click();
+assert.equal(list.hidden, true);
+assert.equal(of(renderBlock(fakeDocument, {kind: 'text', key: 'u', segments: [{text: 'x', citations: []}]}, options), 'quotes').length, 0);
+"""
+    )
+
+
+def test_table_cells_without_quotes_use_those_of_their_row():
+    run_javascript(
+        OPTIONS
+        + """
+const block = {kind: 'table', key: 'j', label: 'J–V', columns: ['', 'PCE (%)', 'FF (%)', 'Voc'],
+  rows: [[[{text: 'D1', citations: [1]}], [{text: '20', citations: [2]}], [{text: '75', citations: []}], [{text: '–', citations: []}]]]};
+const table = renderBlock(fakeDocument, block, options);
+assert.deepEqual(all(table).filter(n => n.tag === 'th' || n.tag === 'td').map(n => n.textContent),
+  ['', 'PCE (%)', 'FF (%)', 'Voc', 'D1', '20', '75', '–']);
+assert.deepEqual(of(table, 'cited').map(n => [n.textContent, n.dataset.references]), [['D1', '1'], ['20', '2'], ['75', '1']]);
+assert.deepEqual(blockCitations(block), [1, 2]);
+"""
+    )
+
+
+def test_details_are_collapsed_with_their_number_of_values():
+    run_javascript(
+        OPTIONS
+        + """
+const block = {kind: 'details', key: 'family-1:details', label: 'Composition', count: 1,
+  blocks: [{kind: 'text', key: 'c', label: null, segments: [{text: 'PbI2', citations: [1]}]}]};
+const node = renderBlock(fakeDocument, block, options);
+assert.equal(node.tag, 'details');
+assert.ok(!node.open);
+assert.equal(node.children[0].textContent, 'Composition (1 value)');
+assert.deepEqual(blockCitations(block), [1]);
+node.open = true;
+node.listeners.toggle();
+assert.deepEqual(toggled, [['family-1:details', true]]);
+"""
+    )
+
+
+def test_references_of_one_candidate_are_listed():
+    run_javascript(
+        OPTIONS
+        + """
+const listed = of(renderReferences(fakeDocument, prose, options), 'reference');
 assert.equal(listed[1].textContent, '[2] Source block not foundlost quote');
 listed[1].click();
-assert.deepEqual(cited, [[1, 'B'], [2, 'B']]);
-""")
+assert.deepEqual(cited, [[2, 'B']]);
+"""
+    )
 
 
 def test_blocks_with_the_same_key_share_a_row_and_gaps_stay_visible():
@@ -100,6 +170,8 @@ const lines = [{text: 'The champion device reached'}, {text: 'a PCE of 24.1 %, w
 assert.deepEqual(citationLineIndexes(lines, 'champion device reached a PCE of 24.1%'), [0, 1]);
 assert.deepEqual(citationLineIndexes(lines, 'not on this page'), []);
 assert.deepEqual(citationLineIndexes(lines, ''), []);
+const page = [{text: 'The cross-'}, {text: 'sectional images of the stack are more'}, {text: 'visual and show 5 mA cm−2 in the film'}, {text: 'which is an unrelated sentence here.'}];
+assert.deepEqual(citationLineIndexes(page, 'The crosssectional images of the stack are more visual and show 5 mAcm\ufffd 2 in the film'), [1]);
 """)
 
 

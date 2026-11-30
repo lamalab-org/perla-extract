@@ -122,6 +122,8 @@ class SubheadVote(BaseModel):
     choice: Vote
     comment: str = Field(default="", max_length=5000)
     active_seconds: int = Field(default=0, ge=0)
+    # Collapsed parts the reviewer opened, so votes on the visible text alone are known.
+    opened_details: list[str] = Field(default_factory=list, max_length=200)
 
 
 class SimplePreference(BaseModel):

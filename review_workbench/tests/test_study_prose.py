@@ -4,6 +4,9 @@ from perla_extract.study_extraction.models import EvidenceBlock
 from review_workbench.study_prose import (
     SUBHEADS,
     PaperInfo,
+    _Line,
+    _write_changes,
+    _Writer,
     authors_phrase,
     render_pair,
 )
@@ -290,7 +293,7 @@ def test_devices_show_the_stack_in_order_and_cite_it_once():
         "FTO (transparent electrode) | SnO2 (ETL) | perovskite (absorber)[1]. "
         "n-i-p; planar"
     )
-    assert text(view, "devices", "family-1:devices") == "Champion (champion)[2]."
+    assert text(view, "devices", "family-1:devices") == "D1 Champion (champion)[2]."
     assert text(view, "devices", "family-2") == (
         "F2 “Control cell” (without passivation)[1]"
     )
@@ -414,7 +417,7 @@ def test_units_are_written_once_and_unreadable_characters_stay_visible():
 def test_few_measurements_are_text_and_many_are_a_table_with_shared_conditions():
     few = render(study())
     assert text(few, "metrics", "measurement:jv_scan") == (
-        "Champion (F1, champion), reverse: PCE 23.1% (spectrum AM1.5G[2])."
+        "D1 Champion (F1, champion), reverse: PCE 23.1% (spectrum AM1.5G[2])."
     )
 
     payload = with_devices(study(), "20.5", "19.5", "18.5")
@@ -424,8 +427,8 @@ def test_few_measurements_are_text_and_many_are_a_table_with_shared_conditions()
     assert text(many, "metrics", "measurement:jv_scan:shared") == "spectrum AM1.5G[2]"
     assert table.columns == ["", "", "PCE (%)", "Voc (V)"]
     assert [[written(cell) for cell in row] for row in table.rows[:2]] == [
-        ["Champion (F1, champion)[2]", "reverse", "23.1", "–"],
-        ["Cell 9 (F1)", "reverse", "20.5[2]", "1.1[3]"],
+        ["D1 Champion (F1, champion)[2]", "reverse", "23.1", "–"],
+        ["D2 Cell 9 (F1)", "reverse", "20.5[2]", "1.1[3]"],
     ]
 
 
@@ -457,7 +460,13 @@ def test_measurements_with_different_values_stay_text():
     assert block(render(payload), "metrics", "measurement:jv_scan").kind == "text"
 
 
-def test_findings_without_a_value_are_kept_apart_from_metrics():
+def details(view, section: str, key: str):
+    return {
+        item.key: written(item.segments) for item in block(view, section, key).blocks
+    }
+
+
+def test_findings_without_a_value_are_collapsed():
     payload = study()
     payload["performance_observations"][0]["metrics"].append(
         value("hysteresis", "negligible", None, TABLE)
@@ -466,9 +475,189 @@ def test_findings_without_a_value_are_kept_apart_from_metrics():
     view = render(payload)
 
     assert "hysteresis" not in text(view, "metrics", "measurement:jv_scan")
-    assert text(view, "characterization", "qualitative") == (
-        "Champion (F1, champion), reverse: hysteresis negligible[2]."
+    assert block(view, "characterization", "findings").count == 1
+    assert details(view, "characterization", "findings") == {
+        "qualitative": "D1 Champion (F1, champion), reverse: hysteresis negligible[2]."
+    }
+
+
+def test_measurement_conditions_of_other_characterization_are_collapsed():
+    payload = study()
+    payload["performance_observations"][0].update(
+        measurement_type="other",
+        scan_direction="not_applicable",
+        measurement_conditions=[value("bias", "1.1", "V", TABLE)],
+        metrics=[value("Rs", "38", "Ω", TABLE)],
     )
+
+    view = render(payload)
+
+    assert text(view, "characterization", "curve:rs") == (
+        "D1 Champion (F1, champion): Rs 38 Ω[2]."
+    )
+    assert block(view, "characterization", "methods").count == 1
+    assert details(view, "characterization", "methods") == {
+        "curve:rs:conditions": "D1: bias 1.1 V[2]"
+    }
+
+
+def test_devices_are_named_in_full_once_per_subhead():
+    payload = study()
+    again = {
+        **payload["performance_observations"][0],
+        "observation_id": "x-forward",
+        "scan_direction": "forward",
+        "metrics": [value("PCE", "22.5", "%", TABLE)],
+    }
+    payload["performance_observations"].append(again)
+    payload["performance_observations"].append(
+        {
+            **again,
+            "observation_id": "x-stable",
+            "measurement_type": "stabilized_power_output",
+            "scan_direction": "not_applicable",
+        }
+    )
+    payload["stability_tests"] = [stability_test()]
+
+    view = render(payload)
+
+    assert text(view, "metrics", "measurement:jv_scan").startswith(
+        "D1 Champion (F1, champion), forward: PCE 22.5%"
+    )
+    assert text(view, "metrics", "measurement:stabilized_power_output").startswith(
+        "D1: PCE 22.5%"
+    )
+    assert block(view, "stability", "test:F1-1:conditions").label == (
+        "D1 Champion (F1, champion)"
+    )
+
+
+def similar_families(**changes) -> dict:
+    """A full family and one without its passivation layer, else the same steps."""
+
+    payload = study()
+    first = payload["device_families"][0]
+    first["layers"].append(layer("x-l4", 4, "back_electrode", "Au"))
+    first["processing_steps"] = [
+        step(1, "cleaning", ["x-l1"], materials=["acetone"]),
+        step(2, "sputtering", ["x-l2"]),
+        step(
+            3,
+            "spin coating",
+            ["x-l3"],
+            materials=["precursor"],
+            conditions=[value("spin speed", "4000", "rpm", FILM)],
+        ),
+        step(4, "evaporation", ["x-l4"]),
+    ]
+    second = json.loads(json.dumps(first).replace('"x-', '"y-'))
+    second.update(family_id="y-family", label="Second cell")
+    payload["device_families"][1] = second
+    second["processing_steps"][2].update(changes)
+    return payload
+
+
+def test_a_similar_family_is_written_as_differences():
+    payload = similar_families(
+        conditions=[
+            value("spin speed", "5000", "rpm", FILM),
+            value("spin duration", "20", "s", FILM),
+        ],
+        materials=["precursor", "additive"],
+    )
+    second = payload["device_families"][1]
+    second["layers"] = second["layers"][:3]
+    second["processing_steps"] = second["processing_steps"][:3]
+    # Families are ordered by their stack, so the shorter one is the base here.
+    payload["device_families"].reverse()
+    view = render(payload)
+
+    assert text(view, "devices", "family-2:stack") == (
+        "as F1[1], with Au (back electrode) after perovskite (absorber)"
+    )
+    assert keys(view, "fabrication")[-4:] == [
+        "family-2",
+        "family-2:same",
+        "family-2:absorber-1",
+        "family-2:back_electrode-1",
+    ]
+    assert block(view, "fabrication", "family-2:same").label == "As F1"
+    assert text(view, "fabrication", "family-2:same") == "FTO, SnO2[3]"
+    assert text(view, "fabrication", "family-2:absorber-1") == (
+        "as F1, except spin coating: without additive, spin speed 4000 rpm "
+        "(F1: 5000 rpm), without spin duration[3]"
+    )
+
+
+def test_a_missing_layer_is_named_and_a_replaced_step_is_written():
+    payload = similar_families(operation="blade coating")
+    first, second = payload["device_families"]
+    first["label"], second["label"] = "A cell", "B cell"
+    second["layers"][-1]["material"] = "Cu"
+    view = render(payload)
+
+    assert text(view, "devices", "family-2:stack").endswith(
+        "with Cu (back electrode) instead of Au (back electrode)"
+    )
+    assert text(view, "fabrication", "family-2:absorber-1").startswith(
+        "blade coating: precursor; spin 4000 rpm"
+    )
+    assert text(view, "fabrication", "family-2:back_electrode-1") == (
+        "evaporation[3] (instead of Au in F1)"
+    )
+
+
+def test_a_dissimilar_family_is_written_in_full():
+    payload = study()
+    payload["device_families"][1]["processing_steps"] = [step(1, "printing", ["x-c1"])]
+
+    view = render(payload)
+
+    assert text(view, "devices", "family-2:stack") == "ITO (transparent electrode)[1]"
+    assert text(view, "fabrication", "family-2:transparent_electrode-1") == (
+        "printing[3]"
+    )
+
+
+def test_changed_steps_show_only_what_changed():
+    old = step(
+        1,
+        "annealing",
+        [],
+        materials=["nitrogen"],
+        conditions=[
+            value("temperature", "100", "°C", FILM),
+            value("duration", "10", "min", FILM),
+        ],
+    )
+    new = step(
+        1,
+        "annealing",
+        [],
+        materials=["air"],
+        conditions=[
+            value("temperature", "150", "°C", FILM),
+            value("humidity", "30", "%", FILM),
+        ],
+    )
+    kept = step(2, "cooling", [])
+
+    def changes(before: list[dict], after: list[dict]) -> str:
+        line = _Line(_Writer(BLOCKS))
+        _write_changes(line, [(s, "") for s in before], [(s, "") for s in after], "F1")
+        return "".join(segment.text for segment in line.build())
+
+    assert changes([old, kept], [new, kept]) == (
+        "as F1, except annealing: with air, without nitrogen, temperature 150 °C "
+        "(F1: 100 °C), with humidity 30%, without duration"
+    )
+    assert changes([old, kept], [old]) == "as F1, except without “cooling”"
+    assert changes([old], [old, kept]) == "as F1, except with cooling"
+    assert changes([old, kept], [old, step(2, "storage", [])]) == (
+        "as F1, except “cooling” replaced by storage"
+    )
+    assert changes([kept], [step(2, "storage", [])]) == "storage"
 
 
 def test_populations_name_their_family_statistic_and_sample():
@@ -490,7 +679,7 @@ def test_stability_is_a_sentence_per_test_or_a_table_of_checkpoints():
     view = render(payload)
 
     assert block(view, "stability", "test:F1-1:conditions").label == (
-        "Champion (F1, champion)"
+        "D1 Champion (F1, champion)"
     )
     assert text(view, "stability", "test:F1-1:conditions") == (
         "temperature 85 °C[2]; after 1000 h: retained PCE 90%[2,3]"
@@ -537,9 +726,13 @@ def test_absorbers_show_formula_constituents_and_properties():
     ]
 
     assert text(render(payload), "devices", "family-1:absorber") == (
-        "Cs0.05FA0.95PbI3[1] “main absorber” in perovskite: PbI2 (precursor; "
-        "1.5 M)[2]; band gap 1.53 eV[3]"
+        "Cs0.05FA0.95PbI3[1] “main absorber” in perovskite; band gap 1.53 eV[2]"
     )
+    collapsed = block(render(payload), "devices", "family-1:details")
+    assert (collapsed.label, collapsed.count) == ("Composition and layer details", 1)
+    assert details(render(payload), "devices", "family-1:details") == {
+        "family-1:composition": "Cs0.05FA0.95PbI3: PbI2 (precursor; 1.5 M)[3]"
+    }
 
 
 def test_rendering_is_blind_to_identifiers_order_notes_and_candidate_metadata():

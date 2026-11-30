@@ -38,10 +38,11 @@
 .comparison-cell { min-width:0; padding:5px 14px; background:white; border-left:1px solid var(--line); border-right:1px solid var(--line); }
 .comparison-cell[data-label="B"] { border-left:0; }
 .candidate-title { font-size:.95rem; }
-#comparison-intro { position:sticky; top:0; z-index:2; border:1px solid var(--line); border-width:1px 0; }
-#comparison-intro .comparison-cell { background:var(--wash); }
+#comparison-titles { position:sticky; top:0; z-index:2; border:1px solid var(--line); border-width:1px 0; }
+#comparison-titles .comparison-cell { background:var(--wash); }
+#comparison-intro[hidden] { display:none; }
 #comparison-intro p { margin:2px 0 0; font-size:.82rem; line-height:1.4; }
-.subhead { margin-top:12px; border:1px solid var(--line); border-width:1px 0; border-radius:10px; scroll-margin-top:84px; }
+.subhead { margin-top:12px; border:1px solid var(--line); border-width:1px 0; border-radius:10px; scroll-margin-top:42px; }
 .subhead > h3,.overall > h3 { margin:0; padding:8px 14px; border:1px solid var(--line); border-width:0 1px 1px; background:var(--brand-soft); color:var(--brand); font-size:.95rem; white-space:pre-wrap; }
 .subhead .comparison-row + .comparison-row .comparison-cell { border-top:1px dotted var(--line); }
 .heading-row .comparison-cell { background:var(--wash); }
@@ -55,7 +56,6 @@
 .block-table th,.block-table td { padding:3px 6px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
 .block-table tbody th { max-width:15em; text-align:left; white-space:normal; font-weight:500; color:var(--ink); }
 .block-table thead th { color:var(--muted); font-weight:700; }
-.not-reported { text-align:center; }
 
 .vote-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin:0; padding:8px 14px; border:1px solid var(--line); border-radius:0 0 10px 10px; background:#f4f8f6; }
 .vote-comment { flex:1 1 180px; min-width:0; }
@@ -66,9 +66,17 @@
 .overall fieldset:disabled,.vote-bar:disabled { opacity:.65; }
 .comparison-references { margin-top:12px; }
 .comparison-references summary { cursor:pointer; padding:6px 14px; font-weight:700; }
-.citation { font-size:.72em; line-height:0; white-space:nowrap; color:var(--muted); }
-.cite { padding:0 .1em; border:0; border-radius:3px; background:transparent; color:var(--brand); font:inherit; font-weight:700; text-decoration:underline; text-underline-offset:2px; }
-.cite:hover,.cite[aria-current="true"] { background:#ffd84d66; color:var(--ink); }
+.cited { cursor:pointer; text-decoration:underline dotted #b9c4bf; text-underline-offset:3px; border-radius:3px; }
+.cited:hover,.cited:focus-visible { background:var(--brand-soft); text-decoration-color:var(--brand); }
+.cited[aria-current="true"] { background:#ffd84d66; }
+.quotes { padding:0 .35em; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--muted); font-size:.72rem; font-weight:400; line-height:1.35; vertical-align:1px; }
+.quotes:hover,.quotes[aria-expanded="true"] { border-color:var(--brand); color:var(--brand); }
+.quote-list { margin:4px 0; padding:0; list-style:none; font-size:.8rem; }
+.quote-list li { margin-bottom:3px; }
+.block-details > summary { cursor:pointer; color:var(--muted); font-size:.84rem; }
+.block-details[open] > summary { color:var(--brand); }
+.block-details > .block { margin-top:4px; padding-left:10px; border-left:2px solid var(--line); }
+.not-reported { font-size:.84rem; }
 .prose-references ol { margin:0; padding-left:0; list-style:none; font-size:.85rem; }
 .prose-references li { margin-bottom:.35rem; }
 .reference { display:block; width:100%; padding:.4rem .55rem; text-align:left; border-radius:7px; line-height:1.45; }

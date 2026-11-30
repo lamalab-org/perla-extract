@@ -146,7 +146,8 @@ def segments_of(prose: dict) -> str:
     return " ".join(
         segment["text"]
         for section in prose["sections"]
-        for block in section["blocks"]
+        for outer in section["blocks"]
+        for block in (outer["blocks"] if outer["kind"] == "details" else [outer])
         for segment in (
             [item for row in block["rows"] for cell in row for item in cell]
             if block["kind"] == "table"
@@ -249,12 +250,14 @@ def test_every_subhead_needs_a_vote_of_its_own(app):
     with pytest.raises(ValueError):
         app.simple_comparisons.save("simple-1", "ada", invalid)
 
-    saved = app.simple_comparisons.save(
-        "simple-1", "ada", answer("A", "Better overall.", metrics="B")
-    )
+    complete = answer("A", "Better overall.", metrics="B")
+    complete["subheads"]["devices"]["opened_details"] = ["family-1:details"]
+    saved = app.simple_comparisons.save("simple-1", "ada", complete)
     assert saved["choice"] == "A"
     assert saved["subheads"]["metrics"]["choice"] == "B"
     assert saved["subheads"]["metrics"]["active_seconds"] == 3
+    assert saved["subheads"]["devices"]["opened_details"] == ["family-1:details"]
+    assert saved["subheads"]["metrics"]["opened_details"] == []
 
 
 def test_comparisons_frozen_before_subheads_keep_their_single_vote(app):
