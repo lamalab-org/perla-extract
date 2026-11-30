@@ -11,6 +11,7 @@ import pytest
 from review_workbench.server import (
     REVISION_CONFLICT_RESPONSE,
     ReviewApplication,
+    blocks_running_on,
     make_handler,
     review_app_asset,
 )
@@ -245,6 +246,10 @@ def test_evidence_search_returns_source_and_page(tmp_path, empty_study, document
     )
     assert [item["block_id"] for item in on_page] == ["supplement_p3_table_1"]
     assert app.evidence_blocks("calibration", "10.0000--example", "", "main", 3) == []
+    following = app.evidence_blocks(
+        "calibration", "10.0000--example", "", "supplement", 4
+    )
+    assert [item["block_id"] for item in following] == ["supplement_p3_table_1"]
     assert app.evidence_block(
         "calibration", "10.0000--example", "supplement_p3_table_1"
     )["page"] == 3
@@ -393,3 +398,19 @@ def test_grounding_check_attaches_the_unit_when_the_paper_prints_them_together()
     # The spelling returned is accepted by the save validation.
     saved = {"raw_value": "1.45M", "unit": "M", "evidence": [{"block_id": "b", "quote": text}]}
     assert any(reported_value_support(saved, {"b": block}, True))
+
+
+def test_blocks_running_on_skip_notices_captions_and_typography():
+    def block(text, kind="text"):
+        return {"kind": kind, "text": text}
+
+    cut = block("We first introduced the ionic liquid, and its film after treatment (denoted as With-")
+    caption = block("Figure 1. Patterns of the pristine film and of the film after its treatment.")
+    cited = block("Deterioration of the surface and of the charge transport was reported before. [21]")
+    notice = block("1864564x, Downloaded from a library on a date; see the terms, Commons License")
+    copy = block("Typography-preserving source fragments", "typography")
+
+    assert blocks_running_on([cited, cut, caption, notice, copy]) == [cut, notice]
+    assert blocks_running_on([cited, caption, copy]) == [caption]
+    assert blocks_running_on([block("400.0 nm"), cut]) == [cut]
+    assert blocks_running_on([]) == []

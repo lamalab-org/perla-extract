@@ -127,6 +127,30 @@ def _same_pdf_page(left: fitz.Page, right: fitz.Page) -> bool:
     )
 
 
+def blocks_running_on(page_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The blocks of a page whose text may continue on the next page.
+
+    That is the page's last block (parsers merge text across the page break into it) and,
+    when a caption or download notice follows it, the last paragraph that ends without
+    closing its sentence. Typography copies repeat the page's text and are left out.
+    """
+
+    blocks = [block for block in page_blocks if block.get("kind") != "typography"]
+    if not blocks:
+        return []
+    *earlier, last = blocks
+    unfinished = [
+        block
+        for block in earlier
+        if block.get("kind") == "text"
+        and len(str(block.get("text", ""))) >= 60
+        and not re.search(
+            r"[.!?:][\"'”’)\]]*\s*(\[[\d,\s–-]+\])?$", str(block["text"]).rstrip()
+        )
+    ]
+    return [*unfinished[-1:], last]
+
+
 class ReviewApplication:
     """Keep HTTP concerns outside the review-state and scientific-validation logic.
 
@@ -768,6 +792,7 @@ class ReviewApplication:
         """Search source blocks for evidence selection, optionally on one viewed page.
 
         ``source`` and ``page`` are those of the PDF view, not of the parsed document.
+        A page's blocks are preceded by those that may run on from the page before it.
         """
 
         payload = self.store.load_document(split, paper_id)
@@ -782,11 +807,15 @@ class ReviewApplication:
             for block in blocks
         ]
         if source is not None and page is not None:
-            blocks = [
-                block
-                for block in blocks
-                if block.get("source") == source and block.get("page") == page
-            ]
+            previous, current = (
+                [
+                    block
+                    for block in blocks
+                    if block.get("source") == source and block.get("page") == number
+                ]
+                for number in (page - 1, page)
+            )
+            blocks = [*blocks_running_on(previous), *current]
         query = query.strip().lower()
         if query:
             blocks = [

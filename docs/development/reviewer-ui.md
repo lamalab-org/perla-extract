@@ -101,7 +101,8 @@ one step per layer.
 
 **Finding evidence.** The evidence search in the record editor and the J-V panel covers the
 page shown in the paper view (`source` and `page` of `GET /api/evidence/{split}/{paper_id}`),
-and a shown list follows the view to another page. **Show all blocks** searches every page.
+and a shown list follows the view to another page. Blocks that may run on from the page
+before it come first (`blocks_running_on` in `server.py`). **Show all blocks** searches every page.
 
 **Evidence per step.** A step is confirmed only with **Use selected evidence & save step**:
 the selected sentence is sent with the step's uncited (or failed) values to

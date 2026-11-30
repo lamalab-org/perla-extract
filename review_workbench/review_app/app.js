@@ -2129,16 +2129,18 @@ async function searchEvidence(prefix = "") {
   try {
     const payload = await request(`/api/evidence/${state.split}/${encodeURIComponent(paperId)}?q=${encodeURIComponent($(`${prefix}evidence-query`).value)}${scope}`);
     if (search !== evidenceSearches[prefix] || paperId !== state.paperId) return;
+    const runsOn = block => Boolean(scope) && block.page !== page;
+    const runningOn = payload.blocks.some(runsOn);
     const count = `${payload.blocks.length} block${payload.blocks.length === 1 ? "" : "s"}`;
     const where = scope ? `on ${source === "main" ? "main paper" : "supplement"} page ${page}` : "in all pages";
     const summary = element("p", { className: "muted", text: payload.blocks.length || !scope
-      ? `${count} ${where}`
+      ? `${count} ${where}${runningOn ? `, including the end of page ${page - 1}` : ""}`
       : `No blocks found ${where}. Turn to another page or tick “Show all blocks”.` });
     const results = payload.blocks.map((block) => element("button", {
       className: "evidence-result",
       properties: { type: "button" },
-      events: { click: () => chooseEvidence(block, prefix) },
-    }, [element("span", { text: `${block.source} · p.${block.page}` }), block.text]));
+      events: { click: () => chooseEvidence(block, prefix, !runsOn(block)) },
+    }, [element("span", { text: `${block.source} · p.${block.page}${runsOn(block) ? " · end of previous page" : ""}` }), block.text]));
     $(`${prefix}evidence-results`).dataset.scope = scope;
     $(`${prefix}evidence-results`).replaceChildren(summary, ...results);
     $(`${prefix}evidence-results`).scrollTop = 0;
@@ -2154,10 +2156,11 @@ function refreshEvidenceLists() {
   }
 }
 
-function chooseEvidence(block, prefix = "") {
+/** A block running on from the previous page is chosen without leaving the page in view. */
+function chooseEvidence(block, prefix = "", showPage = true) {
   $(`${prefix}citation-block`).value = block.block_id;
   $(`${prefix}citation-quote`).value = block.text.slice(0, 1600);
-  if (state.bundle.sources.includes(block.source)) {
+  if (showPage && state.bundle.sources.includes(block.source)) {
     state.source = block.source;
     state.page = block.page;
     $("pdf-source").value = state.source;
