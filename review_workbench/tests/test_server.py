@@ -240,6 +240,11 @@ def test_evidence_search_returns_source_and_page(tmp_path, empty_study, document
     assert app.evidence_blocks("calibration", "10.0000--example", "main_p1")[0][
         "block_id"
     ] == "main_p1_text_1"
+    on_page = app.evidence_blocks(
+        "calibration", "10.0000--example", "", "supplement", 3
+    )
+    assert [item["block_id"] for item in on_page] == ["supplement_p3_table_1"]
+    assert app.evidence_blocks("calibration", "10.0000--example", "", "main", 3) == []
     assert app.evidence_block(
         "calibration", "10.0000--example", "supplement_p3_table_1"
     )["page"] == 3

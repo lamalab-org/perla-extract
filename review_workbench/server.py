@@ -758,9 +758,17 @@ class ReviewApplication:
         return self._with_sources(bundle)
 
     def evidence_blocks(
-        self, split: str, paper_id: str, query: str = ""
+        self,
+        split: str,
+        paper_id: str,
+        query: str = "",
+        source: str | None = None,
+        page: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Return a bounded source-block search for evidence selection in the UI."""
+        """Search source blocks for evidence selection, optionally on one viewed page.
+
+        ``source`` and ``page`` are those of the PDF view, not of the parsed document.
+        """
 
         payload = self.store.load_document(split, paper_id)
         if payload is None:
@@ -773,6 +781,12 @@ class ReviewApplication:
             )
             for block in blocks
         ]
+        if source is not None and page is not None:
+            blocks = [
+                block
+                for block in blocks
+                if block.get("source") == source and block.get("page") == page
+            ]
         query = query.strip().lower()
         if query:
             blocks = [
@@ -781,7 +795,7 @@ class ReviewApplication:
                 if query in str(block.get("text", "")).lower()
                 or query in str(block.get("block_id", "")).lower()
             ]
-        return blocks[:100]
+        return blocks
 
     def evidence_block(
         self, split: str, paper_id: str, block_id: str
@@ -1245,10 +1259,15 @@ def make_handler(application: ReviewApplication, authenticator=None):
                     )
                     return
                 if parts[:2] == ["api", "evidence"] and len(parts) == 4:
+                    page = query.get("page", [None])[0]
                     self.send_json(
                         {
                             "blocks": application.evidence_blocks(
-                                parts[2], parts[3], query.get("q", [""])[0]
+                                parts[2],
+                                parts[3],
+                                query.get("q", [""])[0],
+                                query.get("source", [None])[0],
+                                int(page) if page else None,
                             )
                         }
                     )

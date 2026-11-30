@@ -556,3 +556,16 @@ def test_record_editor_sits_over_the_review_column_and_guards_unsaved_work():
     selection = source[source.index("async function selectPaper") :]
     assert selection.index("leaveRecordEditor()") < selection.index("api.paper(")
     assert '$("close-record").addEventListener("click", leaveRecordEditor)' in source
+
+
+def test_evidence_search_covers_the_shown_page_unless_all_blocks_are_requested():
+    html = (APP / "index.html").read_text(encoding="utf-8")
+    source = (APP / "app.js").read_text(encoding="utf-8")
+
+    for prefix in ("", "jv-"):
+        assert f'id="{prefix}evidence-all" type="checkbox" />' in html
+    scope = source.split("const evidenceScope")[1].split(";\n", 1)[0]
+    assert "evidence-all" in scope and "&page=${state.page}" in scope
+    # Turning the page updates a list that is already shown.
+    render = source.split("async function renderPdf")[1].split("\nasync function ", 1)[0]
+    assert "refreshEvidenceLists();" in render

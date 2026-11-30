@@ -376,7 +376,10 @@ dialog::backdrop { background:#16201d99; backdrop-filter:blur(4px); }
 .device-related-editor > .editor-group > .editor-fields { grid-template-columns:1fr; }
 .editor-fields textarea { min-height:78px; }.evidence-search { border-top:1px solid var(--line); padding-top:9px; }.evidence-search summary { cursor:pointer; color:var(--brand); font-size:.82rem; }
 .evidence-picker { display:grid; grid-template-columns:1fr auto; align-items:end; gap:8px; }
-#evidence-results { display:grid; gap:5px; max-height:220px; overflow:auto; }
+.evidence-results { display:grid; gap:5px; max-height:220px; overflow:auto; }
+.evidence-results > p { margin:0; }
+.evidence-scope { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.evidence-scope input { width:auto; }
 .evidence-result { text-align:left; font-size:.75rem; line-height:1.35; }.evidence-result span { display:block; color:var(--brand); font-weight:700; margin-bottom:.2rem; }
 .muted { color:var(--muted); font-size:.82rem; }
 button:disabled,select:disabled { cursor:not-allowed; opacity:.55; }

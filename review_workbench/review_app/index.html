@@ -237,7 +237,8 @@
                 <label>Find evidence<input id="evidence-query" type="search" placeholder="Search extracted evidence…" /></label>
                 <button id="search-evidence" type="button">Search</button>
               </div>
-              <div id="evidence-results"></div>
+              <label class="evidence-scope"><input id="evidence-all" type="checkbox" /> Show all blocks <span>Otherwise only blocks on the page shown in the paper view.</span></label>
+              <div id="evidence-results" class="evidence-results"></div>
               <label class="technical-evidence-field">Evidence block ID <span>Internal link to the highlighted source passage.</span><input id="citation-block" /></label>
               <label>Exact quote <span>Trim this to the smallest passage that supports the correction.</span><textarea id="citation-quote" rows="3"></textarea></label>
             </details>
@@ -262,7 +263,8 @@
                 <label>Find evidence<input id="jv-evidence-query" type="search" placeholder="Search extracted evidence…" /></label>
                 <button id="jv-search-evidence" type="button">Search</button>
               </div>
-              <div id="jv-evidence-results"></div>
+              <label class="evidence-scope"><input id="jv-evidence-all" type="checkbox" /> Show all blocks <span>Otherwise only blocks on the page shown in the paper view.</span></label>
+              <div id="jv-evidence-results" class="evidence-results"></div>
               <label class="technical-evidence-field">Evidence block ID <span>Internal link to the highlighted source passage.</span><input id="jv-citation-block" /></label>
               <label>Exact quote <span>Must contain every value in the rows, e.g. the table or sentence they come from.</span><textarea id="jv-citation-quote" rows="4"></textarea></label>
             </details>

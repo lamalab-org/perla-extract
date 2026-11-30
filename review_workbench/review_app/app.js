@@ -1704,6 +1704,7 @@ async function renderPdf() {
     image.src = loadedPage.objectUrl;
     if (loadedPage.pageCount) state.pageCount = loadedPage.pageCount;
     state.pdfDisplayed = { paperId, source, page, pageCount: state.pageCount };
+    refreshEvidenceLists();
     $("page-number").value = page;
     $("page-number").max = state.pageCount;
     $("page-count").textContent = `/ ${state.pageCount}`;
@@ -2107,16 +2108,41 @@ async function removeRecord() {
 // The record editor uses the plain ids; the J-V panel the same ids with a "jv-" prefix.
 const evidenceStatus = prefix => (prefix ? `${prefix}status` : "dialog-status");
 
+/** Evidence search covers the page shown in the paper view unless "Show all blocks" is ticked. */
+const evidenceScope = prefix => ($(`${prefix}evidence-all`).checked || !state.source
+  ? "" : `&source=${encodeURIComponent(state.source)}&page=${state.page}`);
+const evidenceSearches = { "": 0, "jv-": 0 };
+
 async function searchEvidence(prefix = "") {
+  const search = ++evidenceSearches[prefix];
+  const { paperId, source, page } = state;
+  const scope = evidenceScope(prefix);
   try {
-    const payload = await request(`/api/evidence/${state.split}/${encodeURIComponent(state.paperId)}?q=${encodeURIComponent($(`${prefix}evidence-query`).value)}`);
+    const payload = await request(`/api/evidence/${state.split}/${encodeURIComponent(paperId)}?q=${encodeURIComponent($(`${prefix}evidence-query`).value)}${scope}`);
+    if (search !== evidenceSearches[prefix] || paperId !== state.paperId) return;
+    const count = `${payload.blocks.length} block${payload.blocks.length === 1 ? "" : "s"}`;
+    const where = scope ? `on ${source === "main" ? "main paper" : "supplement"} page ${page}` : "in all pages";
+    const summary = element("p", { className: "muted", text: payload.blocks.length || !scope
+      ? `${count} ${where}`
+      : `No blocks found ${where}. Turn to another page or tick “Show all blocks”.` });
     const results = payload.blocks.map((block) => element("button", {
       className: "evidence-result",
       properties: { type: "button" },
       events: { click: () => chooseEvidence(block, prefix) },
     }, [element("span", { text: `${block.source} · p.${block.page}` }), block.text]));
-    $(`${prefix}evidence-results`).replaceChildren(...(results.length ? results : [element("p", { className: "muted", text: "No evidence blocks found." })]));
-  } catch (error) { $(evidenceStatus(prefix)).textContent = error.message; }
+    $(`${prefix}evidence-results`).dataset.scope = scope;
+    $(`${prefix}evidence-results`).replaceChildren(summary, ...results);
+    $(`${prefix}evidence-results`).scrollTop = 0;
+  } catch (error) { if (search === evidenceSearches[prefix]) $(evidenceStatus(prefix)).textContent = error.message; }
+}
+
+/** A list that is already shown follows the paper view to another page. Choosing a block
+ * on the same page leaves the list and its scroll position alone. */
+function refreshEvidenceLists() {
+  for (const prefix of Object.keys(evidenceSearches)) {
+    const list = $(`${prefix}evidence-results`);
+    if (list.childElementCount && list.dataset.scope !== evidenceScope(prefix)) searchEvidence(prefix);
+  }
 }
 
 function chooseEvidence(block, prefix = "") {
@@ -2778,6 +2804,9 @@ $("search-evidence").addEventListener("click", () => searchEvidence());
 $("evidence-query").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); searchEvidence(); } });
 $("jv-search-evidence").addEventListener("click", () => searchEvidence("jv-"));
 $("jv-evidence-query").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); searchEvidence("jv-"); } });
+for (const prefix of ["", "jv-"]) {
+  $(`${prefix}evidence-all`).addEventListener("change", () => searchEvidence(prefix));
+}
 $("add-jv-table").addEventListener("click", openJvTable);
 $("save-jv").addEventListener("click", saveJvTable);
 $("close-jv").addEventListener("click", leaveRecordEditor);
