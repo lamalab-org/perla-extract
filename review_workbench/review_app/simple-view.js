@@ -59,75 +59,112 @@ export function paperFromCrossref(message) {
   };
 }
 
-/** Where a pane is scrolled to: the section at its top and how far into it. */
-export function scrollAnchor(sections, scrollTop) {
-  if (!sections.length) return null;
-  let current = sections[0];
-  for (const section of sections) if (section.top <= scrollTop + 1) current = section;
-  const fraction = current.height > 0 ? (scrollTop - current.top) / current.height : 0;
-  return { key: current.key, fraction: Math.min(1, Math.max(0, fraction)) };
+/**
+ * Rows of one subhead: blocks of A and B with the same key share a row.
+ *
+ * The order of A is kept and blocks only B has follow the block they follow in B, so
+ * one layer, table or test always stands next to its counterpart.
+ */
+export function alignBlocks(first, second) {
+  const a = new Map(first.map(block => [block.key, block]));
+  const b = new Map(second.map(block => [block.key, block]));
+  const order = first.map(block => block.key);
+  let previous = null;
+  for (const { key } of second) {
+    if (!a.has(key)) order.splice(previous == null ? 0 : order.indexOf(previous) + 1, 0, key);
+    previous = key;
+  }
+  return order.map(key => ({ key, A: a.get(key) || null, B: b.get(key) || null }));
 }
 
-/** The scroll position that shows the same section and fraction in another pane. */
-export function scrollTarget(sections, anchor) {
-  const section = anchor && sections.find(item => item.key === anchor.key);
-  if (!section) return null;
-  return section.top + anchor.fraction * section.height;
+/** Comparisons frozen before subheads existed, as sections without votes. */
+export function sectionsOf(prose) {
+  if (prose.format) return prose.sections;
+  return (prose.sections || []).map(section => ({
+    key: section.key,
+    title: section.title,
+    blocks: (section.paragraphs || []).map((paragraph, index) => ({
+      kind: "text", key: `${section.key}-${index}`, label: null, segments: paragraph.segments,
+    })),
+  }));
+}
+
+/** Titles of the subheads that still need a vote. */
+export function missingVotes(sections, voted, votes) {
+  return sections.filter(section => voted.includes(section.key) && !votes[section.key]?.choice)
+    .map(section => section.title);
 }
 
 function citationLabel(numbers) {
   return `[${numbers.join(",")}]`;
 }
 
-/**
- * Render one candidate's prose.
- *
- * Citations become buttons carrying their reference number; ``onCite`` receives the
- * reference so the page can open and highlight its quote. Section elements carry
- * ``data-section`` so both panes can be aligned while scrolling.
- */
-export function renderProse(document, prose, { label, onCite = () => {} } = {}) {
-  const make = (tag, className, text) => {
+function maker(document) {
+  return (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text != null) node.textContent = text;
     return node;
   };
-  const references = new Map((prose.references || []).map(reference => [reference.number, reference]));
-  const article = make("article", "prose");
-  article.setAttribute("aria-label", `Extraction ${label}`);
+}
 
-  for (const section of prose.sections || []) {
-    const element = make("section", "prose-section");
-    element.dataset.section = section.key;
-    element.append(make("h3", "", section.title));
-    for (const paragraph of section.paragraphs || []) {
-      const node = make("p", "");
-      for (const segment of paragraph.segments || []) {
-        node.append(document.createTextNode(segment.text));
-        if (!segment.citations?.length) continue;
-        const cite = make("sup", "citation");
-        segment.citations.forEach((number, index) => {
-          const reference = references.get(number);
-          const button = make("button", "cite", String(number));
-          button.type = "button";
-          button.dataset.reference = String(number);
-          button.title = reference ? `${sourceName(reference.source)}${reference.page ? `, p. ${reference.page}` : ""}: “${reference.quote}”` : "";
-          button.setAttribute("aria-label", `Reference ${number} of extraction ${label}`);
-          button.addEventListener("click", () => reference && onCite(reference, label));
-          cite.append(index === 0 ? document.createTextNode("[") : document.createTextNode(","), button);
-        });
-        cite.append(document.createTextNode("]"));
-        node.append(cite);
-      }
-      element.append(node);
+/**
+ * Render one block of one candidate.
+ *
+ * Citations become buttons carrying their reference number; ``onCite`` receives the
+ * reference so the page can open and highlight its quote.
+ */
+export function renderBlock(document, block, { label, references, onCite = () => {} }) {
+  const make = maker(document);
+  const write = (node, segments) => {
+    for (const segment of segments || []) {
+      node.append(document.createTextNode(segment.text));
+      if (!segment.citations?.length) continue;
+      const cite = make("sup", "citation");
+      segment.citations.forEach((number, index) => {
+        const reference = references.get(number);
+        const button = make("button", "cite", String(number));
+        button.type = "button";
+        button.dataset.reference = String(number);
+        button.title = reference ? `${sourceName(reference.source)}${reference.page ? `, p. ${reference.page}` : ""}: “${reference.quote}”` : "";
+        button.setAttribute("aria-label", `Reference ${number} of extraction ${label}`);
+        button.addEventListener("click", () => reference && onCite(reference, label));
+        cite.append(index === 0 ? document.createTextNode("[") : document.createTextNode(","), button);
+      });
+      cite.append(document.createTextNode("]"));
+      node.append(cite);
     }
-    article.append(element);
+    return node;
+  };
+  if (block.kind === "heading") return write(make("h4", "block-heading"), block.segments);
+  if (block.kind === "table") {
+    const wrap = make("div", "block-table");
+    if (block.label) wrap.append(make("strong", "block-label", block.label));
+    const table = make("table", "");
+    const head = make("tr", "");
+    for (const column of block.columns) head.append(make("th", "", column));
+    const thead = make("thead", "");
+    thead.append(head);
+    const body = make("tbody", "");
+    for (const row of block.rows) {
+      const line = make("tr", "");
+      row.forEach((cell, index) => line.append(write(make(index ? "td" : "th", ""), cell)));
+      body.append(line);
+    }
+    table.append(thead, body);
+    wrap.append(table);
+    return wrap;
   }
+  const paragraph = make("p", "block-text");
+  if (block.label) paragraph.append(make("strong", "block-label", block.label), document.createTextNode(" "));
+  return write(paragraph, block.segments);
+}
 
-  const list = make("section", "prose-section prose-references");
-  list.dataset.section = "references";
-  list.append(make("h3", "", "References"));
+/** The numbered reference list of one candidate. */
+export function renderReferences(document, prose, { label, onCite = () => {} }) {
+  const make = maker(document);
+  const list = make("section", "prose-references");
+  list.append(make("h4", "block-heading", `References of ${label}`));
   if (!(prose.references || []).length) list.append(make("p", "muted", "No citations."));
   const ordered = make("ol", "");
   for (const reference of prose.references || []) {
@@ -147,6 +184,5 @@ export function renderProse(document, prose, { label, onCite = () => {} } = {}) 
     ordered.append(item);
   }
   list.append(ordered);
-  article.append(list);
-  return article;
+  return list;
 }

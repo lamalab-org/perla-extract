@@ -2,11 +2,10 @@ import json
 
 from perla_extract.study_extraction.models import EvidenceBlock
 from review_workbench.study_prose import (
-    EMPTY,
-    SECTIONS,
+    SUBHEADS,
     PaperInfo,
     authors_phrase,
-    render_prose,
+    render_pair,
 )
 
 BLOCKS = [
@@ -145,19 +144,34 @@ def study(prefix: str = "x") -> dict:
     }
 
 
-def plain(document) -> str:
-    return "\n".join(
-        "".join(
-            segment.text
-            + (
-                f"[{','.join(map(str, segment.citations))}]"
-                if segment.citations
-                else ""
-            )
-            for segment in paragraph.segments
-        )
-        for section in document.sections
-        for paragraph in section.paragraphs
+def written(segments) -> str:
+    return "".join(
+        segment.text
+        + (f"[{','.join(map(str, segment.citations))}]" if segment.citations else "")
+        for segment in segments
+    )
+
+
+def render(payload: dict, other: dict | None = None):
+    """The view of ``payload`` next to ``other`` (or next to itself)."""
+
+    return render_pair(payload, BLOCKS, other or payload, BLOCKS, PAPER)[0]
+
+
+def block(view, section: str, key: str):
+    blocks = next(item.blocks for item in view.sections if item.key == section)
+    return next(item for item in blocks if item.key == key)
+
+
+def text(view, section: str, key: str) -> str:
+    return written(block(view, section, key).segments)
+
+
+def keys(view, section: str) -> list[str]:
+    return next(
+        [item.key for item in part.blocks]
+        for part in view.sections
+        if part.key == section
     )
 
 
@@ -207,22 +221,58 @@ def stability_test() -> dict:
     }
 
 
-def test_every_section_is_present_in_a_fixed_order(empty_study):
-    document = render_prose(empty_study, BLOCKS)
-
-    assert [section.key for section in document.sections] == [k for k, _ in SECTIONS]
-    texts = {
-        section.key: [p.segments[0].text for p in section.paragraphs]
-        for section in document.sections
+def step(sequence: int, operation: str, layers: list[str], **changes) -> dict:
+    return {
+        "step_id": f"step-{sequence}",
+        "sequence": sequence,
+        "operation": operation,
+        "target_layer_ids": layers,
+        "materials": [],
+        "conditions": [],
+        "evidence": FILM,
+        **changes,
     }
-    assert texts["study"] == [
-        "The authors describe the fabrication of no device families. They "
-        "characterize no individual devices and no device populations, and report "
-        "no stability tests."
-    ]
-    for key in ("devices", "results", "stability"):
-        assert texts[key] == [EMPTY[key]]
-    assert document.references == []
+
+
+def with_devices(payload: dict, *values: str) -> dict:
+    """Add further devices, each with one scan of two metrics."""
+
+    for index, raw in enumerate(values):
+        device = f"extra-{index}"
+        payload["individual_devices"].append(
+            {
+                **payload["individual_devices"][0],
+                "device_id": device,
+                "label": f"Cell {index + 9}",
+                "champion_status": "no",
+                "selection_basis": "other",
+            }
+        )
+        payload["performance_observations"].append(
+            {
+                **payload["performance_observations"][0],
+                "observation_id": f"extra-observation-{index}",
+                "device_id": device,
+                "metrics": [
+                    value("PCE", raw, "%", TABLE),
+                    value("Voc", "1.1", "V", FILM),
+                ],
+            }
+        )
+    return payload
+
+
+def test_every_subhead_is_present_in_a_fixed_order(empty_study):
+    view = render(empty_study)
+
+    assert [(part.key, part.title) for part in view.sections] == SUBHEADS
+    assert all(part.blocks == [] for part in view.sections)
+    assert view.references == []
+    assert view.intro == (
+        "Lovelace et al., “A synthetic perovskite study” (Synthetic Letters, 2026): "
+        "0 device families, 0 individual devices, 0 measurements, 0 device "
+        "populations, 0 stability tests."
+    )
 
 
 def test_authors_are_named_as_in_a_scientific_citation():
@@ -232,67 +282,240 @@ def test_authors_are_named_as_in_a_scientific_citation():
     assert authors_phrase(PAPER.authors) == "Lovelace et al."
 
 
-def test_study_opens_with_the_publication_and_what_the_authors_did():
-    text = plain(render_prose(study(), BLOCKS, PAPER))
+def test_devices_show_the_stack_in_order_and_cite_it_once():
+    view = render(study())
 
-    assert text.startswith(
-        "Lovelace et al. in “A synthetic perovskite study” (Synthetic Letters, 2026) "
-        "describe the fabrication of two device families. They characterize one "
-        "individual device and no device populations, and report no stability tests."
+    assert text(view, "devices", "family-1") == "F1 “Reference cell”[1]"
+    assert text(view, "devices", "family-1:stack") == (
+        "FTO (transparent electrode) | SnO2 (ETL) | perovskite (absorber)[1]. "
+        "n-i-p; planar"
+    )
+    assert text(view, "devices", "family-1:devices") == "Champion (champion)[2]."
+    assert text(view, "devices", "family-2") == (
+        "F2 “Control cell” (without passivation)[1]"
     )
 
 
-def test_families_read_as_fabrication_steps_and_architecture():
-    text = plain(render_prose(study(), BLOCKS, PAPER))
+def test_fabrication_has_one_row_per_layer_and_implied_names_are_left_out():
+    payload = study()
+    family = payload["device_families"][0]
+    family["processing_steps"] = [
+        step(
+            1,
+            "spin coating",
+            ["x-l3"],
+            materials=["perovskite precursor", "DMSO"],
+            conditions=[
+                value("spin speed", "4000", "rpm", FILM),
+                value("spin duration", "30", "s", FILM),
+                value("DMSO volume", "50", "µL", FILM),
+                value("solvent ratio", "4:1", None, FILM),
+            ],
+        ),
+        step(
+            2,
+            "annealing",
+            ["x-l3"],
+            conditions=[
+                value("annealing temperature", "150", "°C", FILM),
+                value("annealing duration", "10", "min", FILM),
+            ],
+        ),
+        step(3, "cleaning", ["x-l1", "x-l2", "x-l3"]),
+    ]
+    view = render(payload)
 
+    assert keys(view, "fabrication")[:5] == [
+        "family-1",
+        "family-1:transparent_electrode-1",
+        "family-1:electron_transport_layer-1",
+        "family-1:absorber-1",
+        "family-1:general",
+    ]
+    assert block(view, "fabrication", "family-1:absorber-1").label == "perovskite"
+    assert text(view, "fabrication", "family-1:absorber-1") == (
+        "spin coating: perovskite precursor, DMSO (50 µL); 4000 rpm for 30 s, "
+        "solvent ratio 4:1 → annealing: 150 °C for 10 min[3]"
+    )
+    assert text(view, "fabrication", "family-1:electron_transport_layer-1") == (
+        "no own steps reported"
+    )
+    assert text(view, "fabrication", "family-1:general") == "cleaning[3]"
+    assert text(view, "fabrication", "family-2:steps") == (
+        "No fabrication steps reported."
+    )
+
+
+def test_steps_are_numbered_only_when_the_layer_order_changes_their_sequence():
+    payload = study()
+    payload["device_families"][0]["processing_steps"] = [
+        step(1, "coating", ["x-l3"]),
+        step(2, "sputtering", ["x-l1"]),
+    ]
+
+    view = render(payload)
+
+    assert text(view, "fabrication", "family-1:absorber-1") == "(1) coating[3]"
     assert (
-        "Family 1, called “Reference cell”[1], is fabricated in the following way: "
-        "(1) spin coating of perovskite precursor for the perovskite layer[2], with "
-        "spin speed of 4000 rpm[2] and spin duration of 30 s[2]. The fabricated "
-        "devices have the architecture FTO (transparent electrode)[1] | SnO2 "
-        "(electron-transport layer)[1] | perovskite (absorber)[1] (n-i-p; planar)."
-    ) in text
-    assert (
-        "Family 2, called “Control cell” (without passivation)[1], has no reported "
-        "fabrication steps."
-    ) in text
+        text(view, "fabrication", "family-1:transparent_electrode-1")
+        == "(2) sputtering[3]"
+    )
 
 
-def test_results_compare_populations_and_name_champion_devices():
+def test_steps_without_layers_are_listed_in_order():
+    payload = study()
+    payload["device_families"][0]["processing_steps"] = [
+        step(1, "cleaning", []),
+        step(2, "coating", []),
+    ]
+
+    view = render(payload)
+
+    assert keys(view, "fabrication")[:3] == [
+        "family-1",
+        "family-1:step-1",
+        "family-1:step-2",
+    ]
+
+
+def test_values_that_would_read_the_same_keep_their_names():
+    payload = study()
+    payload["device_families"][0]["processing_steps"] = [
+        step(
+            1,
+            "spin coating",
+            ["x-l3"],
+            conditions=[
+                value("duration", "30", "s", FILM),
+                value("spin time", "40", "s", FILM),
+            ],
+        )
+    ]
+
+    assert text(render(payload), "fabrication", "family-1:absorber-1") == (
+        "spin coating: duration 30 s, spin time 40 s[3]"
+    )
+
+
+def test_units_are_written_once_and_unreadable_characters_stay_visible():
+    payload = study()
+    payload["performance_observations"][0]["metrics"] = [
+        value("Jsc", "21.5 mA cm 2", "mA cm−2", TABLE),
+        value("area", "0.1 cm 2", "cm2", TABLE),
+        value("Voc", "1.1V", "V", TABLE),
+        value("rate", "20 mVs\ufffd 1", "mV s−1", TABLE),
+    ]
+
+    assert "Jsc 21.5 mA cm−2, area 0.1 cm2, Voc 1.1 V, rate 20 mVs\ufffd 1 (" in text(
+        render(payload), "metrics", "measurement:jv_scan"
+    )
+
+
+def test_few_measurements_are_text_and_many_are_a_table_with_shared_conditions():
+    few = render(study())
+    assert text(few, "metrics", "measurement:jv_scan") == (
+        "Champion (F1, champion), reverse: PCE 23.1% (spectrum AM1.5G[2])."
+    )
+
+    payload = with_devices(study(), "20.5", "19.5", "18.5")
+    many = render(payload)
+    table = block(many, "metrics", "measurement:jv_scan")
+
+    assert text(many, "metrics", "measurement:jv_scan:shared") == "spectrum AM1.5G[2]"
+    assert table.columns == ["", "", "PCE (%)", "Voc (V)"]
+    assert [[written(cell) for cell in row] for row in table.rows[:2]] == [
+        ["Champion (F1, champion)[2]", "reverse", "23.1", "–"],
+        ["Cell 9 (F1)", "reverse", "20.5[2]", "1.1[3]"],
+    ]
+
+
+def test_both_candidates_get_the_same_format_whichever_comes_first():
+    few = study()
+    many = with_devices(study(), "20.5", "19.5", "18.5")
+
+    a, b = render_pair(few, BLOCKS, many, BLOCKS, PAPER)
+    swapped_b, swapped_a = render_pair(many, BLOCKS, few, BLOCKS, PAPER)
+
+    assert (a, b) == (swapped_a, swapped_b)
+    tables = [block(view, "metrics", "measurement:jv_scan") for view in (a, b)]
+    assert [table.kind for table in tables] == ["table", "table"]
+    assert tables[0].columns == ["", "", "PCE (%)", "Voc"]
+
+
+def test_measurements_with_different_values_stay_text():
+    payload = study()
+    for index, name in enumerate(("Rs", "lifetime", "band gap")):
+        with_devices(payload, "20")
+        payload["individual_devices"][-1]["device_id"] = f"d-{index}"
+        payload["performance_observations"][-1].update(
+            observation_id=f"o-{index}",
+            device_id=f"d-{index}",
+            measurement_type="jv_scan",
+            metrics=[value(name, "5", None, TABLE)],
+        )
+
+    assert block(render(payload), "metrics", "measurement:jv_scan").kind == "text"
+
+
+def test_findings_without_a_value_are_kept_apart_from_metrics():
+    payload = study()
+    payload["performance_observations"][0]["metrics"].append(
+        value("hysteresis", "negligible", None, TABLE)
+    )
+
+    view = render(payload)
+
+    assert "hysteresis" not in text(view, "metrics", "measurement:jv_scan")
+    assert text(view, "characterization", "qualitative") == (
+        "Champion (F1, champion), reverse: hysteresis negligible[2]."
+    )
+
+
+def test_populations_name_their_family_statistic_and_sample():
     payload = study()
     payload["population_statistics"] = [
         population("x-p2", "x-other", "Control batch", "19.2"),
         population("x-p1", "x-family", "Reference batch", "21.8"),
     ]
 
-    text = plain(render_prose(payload, BLOCKS, PAPER))
-
-    assert (
-        "Lovelace et al. report a median PCE of 21.8%[3] for family 1 (“Reference "
-        "batch”, n = 20, reverse J–V scan), as compared to 19.2%[3] for family 2 "
-        "(“Control batch”, n = 20, reverse J–V scan)."
-    ) in text
-    assert (
-        "What concerns champion devices, the authors measured PCE of 23.1%[3] "
-        "(reverse J–V scan under spectrum of AM1.5G[3]) for the champion device "
-        "“Champion” of family 1."
-    ) in text
+    assert text(render(payload), "metrics", "populations") == (
+        "Reference batch (F1, median, n = 20, J–V scan, reverse): PCE 21.8%. "
+        "Control batch (F2, median, n = 20, J–V scan, reverse): PCE 19.2%[2]."
+    )
 
 
-def test_stability_reports_what_each_test_yielded():
+def test_stability_is_a_sentence_per_test_or_a_table_of_checkpoints():
     payload = study()
     payload["stability_tests"] = [stability_test()]
+    view = render(payload)
 
-    text = plain(render_prose(payload, BLOCKS, PAPER))
+    assert block(view, "stability", "test:F1-1:conditions").label == (
+        "Champion (F1, champion)"
+    )
+    assert text(view, "stability", "test:F1-1:conditions") == (
+        "temperature 85 °C[2]; after 1000 h: retained PCE 90%[2,3]"
+    )
 
-    assert (
-        "Stability investigations yielded the following. The champion device "
-        "“Champion” of family 1[3] was aged with temperature of 85 °C[3]. After "
-        "1000 h[2,3], the authors observed retained PCE of 90%[3]."
-    ) in text
+    point = payload["stability_tests"][0]["checkpoints"][0]
+    payload["stability_tests"][0]["checkpoints"] = [
+        {
+            **point,
+            "checkpoint_id": f"point-{hours}",
+            "time": {**value("time", str(hours), "h", TABLE), "value_number": hours},
+        }
+        for hours in (1000, 24, 500)
+    ]
+    table = block(render(payload), "stability", "test:F1-1")
+
+    assert table.columns == ["", "retained PCE (%)"]
+    assert [row[0][0].text for row in table.rows] == [
+        "After 24 h",
+        "After 500 h",
+        "After 1000 h",
+    ]
 
 
-def test_absorbers_and_constituents_read_as_sentences():
+def test_absorbers_show_formula_constituents_and_properties():
     payload = study()
     payload["device_families"][0]["absorbers"] = [
         {
@@ -313,13 +536,10 @@ def test_absorbers_and_constituents_read_as_sentences():
         }
     ]
 
-    text = plain(render_prose(payload, BLOCKS, PAPER))
-
-    assert (
-        "The absorber “main absorber” in the perovskite layer[1] has the formula "
-        "Cs0.05FA0.95PbI3[1], contains PbI2 as precursor (1.5 M)[2]; it has a band "
-        "gap of 1.53 eV[3]."
-    ) in text
+    assert text(render(payload), "devices", "family-1:absorber") == (
+        "Cs0.05FA0.95PbI3[1] “main absorber” in perovskite: PbI2 (precursor; "
+        "1.5 M)[2]; band gap 1.53 eV[3]"
+    )
 
 
 def test_rendering_is_blind_to_identifiers_order_notes_and_candidate_metadata():
@@ -334,8 +554,7 @@ def test_rendering_is_blind_to_identifiers_order_notes_and_candidate_metadata():
             "device_id"
         ]
 
-    a = render_prose(first, BLOCKS, PAPER)
-    b = render_prose(second, BLOCKS, PAPER)
+    a, b = render_pair(first, BLOCKS, second, BLOCKS, PAPER)
 
     assert a == b
     rendered = json.dumps(a.model_dump(mode="json"))
@@ -356,12 +575,12 @@ def test_references_are_numbered_by_first_use_and_merged_by_page_and_quote():
     )
     payload["individual_devices"][0]["evidence"] = cite("missing_block", "a lost quote")
 
-    document = render_prose(payload, BLOCKS)
+    document = render(payload)
 
     assert [(r.number, r.source, r.page) for r in document.references] == [
         (1, "main", 2),
-        (2, "main", 3),
-        (3, "supplement", 1),
-        (4, None, None),
+        (2, None, None),
+        (3, "main", 3),
+        (4, "supplement", 1),
     ]
-    assert document.references[3].quote == "a lost quote"
+    assert document.references[1].quote == "a lost quote"

@@ -131,31 +131,51 @@ truth establishes the complete denominator. The export does not perform a paired
 
 ## Simplified A/B: ground truth against an extractor
 
-The **Simplified A/B** page (`/simple-compare`) asks one question instead of claim-level
-judgments: which of two extractions of the same paper is the better one? It is meant
-for quick, larger-scale preference checks, for example between the finalized workbench
-ground truth and a new extractor run. It does not measure atomic precision; use the
-blinded extractor study above when that is the question.
+The **Simplified A/B** page (`/simple-compare`) asks which of two extractions of the
+same paper is better, subhead by subhead and then overall. It is meant for quick,
+larger-scale preference checks, for example between the finalized workbench ground
+truth and a new extractor run. It does not measure atomic precision; use the blinded
+extractor study above when that is the question.
 
 ### What reviewers see
 
 The paper is shown on top, rendered from the same PDF and supporting information as
-the ground-truth review. Below it, extractions A and B appear side by side as prose
-written by one deterministic template (`review_workbench/study_prose.py`):
+the ground-truth review. Below it, both extractions stand side by side, written by
+one deterministic renderer (`review_workbench/study_prose.py`) under five subheads:
 
-1. **Study**: who published what, and how many device families, devices, populations
-   and stability tests the extraction contains.
-2. **Investigated devices**: each family's fabrication steps with their conditions,
-   its layer stack, layers, absorbers and constituents.
-3. **Results of characterization**: population statistics compared across families
-   (for example a median PCE per family), then champion and further devices.
-4. **Stability**: what each aging test yielded at each checkpoint.
+1. **Investigated devices**: families, layer stacks, absorbers and devices.
+2. **Fabrication workflow**: one row per layer in stack order. Steps without a layer,
+   or covering most layers, are listed under "General". When few steps name a layer,
+   the steps are numbered instead.
+3. **Device metrics**: J–V scans, stabilized and certified output, populations.
+4. **Other characterization**: EQE, impedance and other measurements, and findings
+   reported in words without a value.
+5. **Stability**: conditions and outcomes of each aging test.
 
-Every value carries numbered citations. Clicking one opens the cited page and
-highlights the quoted lines; each column ends with its reference list. Scrolling one
-column scrolls the other to the same section and relative position, which can be
-switched off. The reviewer chooses **A is better** or **B is better** and must justify
-the choice in at least ten characters. A submitted choice cannot be changed.
+The same layer, table or test shares a row in A and B, and a missing one stays visible
+as "–". Every value carries numbered citations, combined where neighbouring values
+cite the same quotes. Clicking one opens the cited page and highlights the quote.
+
+**Table or text.** A group of records is a table when either candidate has at least
+three records, at least two properties occur in half of a candidate's records, the
+cells are short, and at least 60% of the cells are filled. Otherwise it is text. A
+stability test becomes a table from three checkpoints on. The rule looks at both
+candidates and gives both the same format and columns.
+
+**Shorter text.** Conditions shared by a whole group are written once. A quantity name
+is left out when its unit implies it (`3000 rpm for 30 s`), unless two values would then
+read the same. Units are written once. Characters a parser could not read stay visible.
+
+### Votes
+
+Each subhead is voted on with **A is better**, **B is better**, **Equal** or **Cannot
+judge**, and an optional comment. The overall choice between A and B unlocks after all
+subheads are voted, is not calculated from them, and needs a justification of at least
+ten characters. Everything is submitted together and cannot be changed afterwards;
+until then, votes are kept as a draft in the browser. The active time per subhead is
+recorded.
+
+Comparisons created before subheads existed keep their frozen prose and single vote.
 
 ### Blinding
 
@@ -165,7 +185,7 @@ the choice in at least ten characters. A submitted choice cannot be changed.
 - Title, authors, journal and year come from the comparison itself and are identical
   above A and B, even when only one extraction recorded them.
 - The A/B mapping is randomized from a seed; only the seed's SHA-256 is stored.
-- Reviewers receive only the rendered prose and its hash, never the native payloads.
+- Reviewers receive only the rendered text and its hash, never the native payloads.
   Origins are revealed only through the administrator export, and only after every
   assigned reviewer has submitted.
 
@@ -185,8 +205,9 @@ Administrators use **Create comparison** on the page. A comparison needs:
 
 Both candidates are validated against the current study schema, rendered, hashed and
 frozen. `GET /api/simple-comparison-export/<comparison_id>` (or **Download results**)
-returns the origins, the hashes of the native payloads, documents and prose, each
-reviewer's choice, justification and active time, and the number of choices per origin.
+returns the origins, the hashes of the native payloads, documents and rendered texts,
+each reviewer's votes, comments, justification and active times, and the number of
+votes per origin for every subhead and overall.
 
 ### Try it locally
 

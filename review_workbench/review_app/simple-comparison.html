@@ -42,13 +42,13 @@
     <main class="simple-shell">
       <aside class="simple-list-panel">
         <h2>Assigned papers</h2>
-        <p class="muted">Read both extractions against the paper and choose the better one. Their origins stay hidden.</p>
+        <p class="muted">Compare both extractions with the paper, vote on every subhead, then choose the better one overall. Their origins stay hidden.</p>
         <div id="comparison-list" class="paper-list"></div>
       </aside>
 
       <section id="simple-empty" class="empty-state">
         <h2>Choose an assigned paper</h2>
-        <p>Both extractions are written as prose by the same template. Click a citation to see its quote in the paper.</p>
+        <p>Both extractions are written by the same template. Click a citation to see its quote in the paper.</p>
       </section>
 
       <section id="simple-workspace" class="simple-workspace" hidden>
@@ -73,39 +73,39 @@
         <div id="splitter" class="simple-splitter" role="separator" aria-orientation="horizontal"
              aria-label="Resize the paper and the extractions" tabindex="0"></div>
 
-        <section class="simple-candidates" aria-label="Extractions">
-          <div class="candidate-tabs" role="tablist">
-            <button type="button" role="tab" data-show="A" aria-selected="true">Extraction A</button>
-            <button type="button" role="tab" data-show="B" aria-selected="false">Extraction B</button>
-          </div>
-          <div id="candidate-columns" class="candidate-columns" data-show="A">
-            <section class="candidate-column" data-label="A">
-              <h2 class="candidate-title">Extraction A</h2>
-              <div id="prose-A" class="candidate-scroll" tabindex="0"></div>
-            </section>
-            <section class="candidate-column" data-label="B">
-              <h2 class="candidate-title">Extraction B</h2>
-              <div id="prose-B" class="candidate-scroll" tabindex="0"></div>
-            </section>
-          </div>
-        </section>
-
-        <form id="decision" class="simple-decision">
-          <fieldset id="decision-fields">
-            <legend class="visually-hidden">Your decision</legend>
-            <strong id="decision-question" class="decision-question">Which extraction is better?</strong>
-            <div class="decision-choices" role="radiogroup" aria-labelledby="decision-question">
-              <label><input type="radio" name="choice" value="A" required /> A is better</label>
-              <label><input type="radio" name="choice" value="B" /> B is better</label>
+        <form id="decision" class="simple-candidates" aria-label="Extractions">
+          <div class="comparison-bar">
+            <div class="candidate-tabs" role="tablist">
+              <button type="button" role="tab" data-show="A" aria-selected="true">Extraction A</button>
+              <button type="button" role="tab" data-show="B" aria-selected="false">Extraction B</button>
             </div>
-            <label class="decision-justification">Justification
-              <textarea id="justification" rows="2" minlength="10" required
-                        placeholder="Why is this extraction better? For example: missing families, wrong values, unsupported claims…"></textarea>
-            </label>
-            <button id="submit-choice" type="submit" class="primary">Submit choice</button>
-          </fieldset>
-          <label class="link-scrolling"><input id="link-scrolling" type="checkbox" checked /> Scroll A and B together</label>
-          <p id="decision-status" role="status"></p>
+            <nav id="subhead-nav" class="subhead-nav" aria-label="Subheads"></nav>
+            <span id="vote-progress" class="pill" role="status"></span>
+          </div>
+          <div id="comparison-scroll" class="comparison-scroll" data-show="A" tabindex="0">
+            <div id="comparison-intro" class="comparison-row"></div>
+            <div id="subheads"></div>
+
+            <section id="overall" class="overall" aria-labelledby="overall-title">
+              <h3 id="overall-title">Overall evaluation</h3>
+              <p id="overall-hint" class="muted"></p>
+              <fieldset id="decision-fields">
+                <legend class="visually-hidden">Your overall decision</legend>
+                <strong id="decision-question" class="decision-question">Which extraction is better overall?</strong>
+                <div class="decision-choices" role="radiogroup" aria-labelledby="decision-question">
+                  <label><input type="radio" name="choice" value="A" required /> A is better</label>
+                  <label><input type="radio" name="choice" value="B" /> B is better</label>
+                </div>
+                <label class="decision-justification">Justification
+                  <textarea id="justification" rows="2" minlength="10" required
+                            placeholder="Why is this extraction better? For example: missing families, wrong values, unsupported claims…"></textarea>
+                </label>
+                <button id="submit-choice" type="submit" class="primary">Submit all votes</button>
+              </fieldset>
+              <p id="decision-status" role="status"></p>
+            </section>
+            <details class="comparison-references"><summary>References</summary><div id="references" class="comparison-row"></div></details>
+          </div>
         </form>
       </section>
     </main>

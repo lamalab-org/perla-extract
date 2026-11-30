@@ -1,15 +1,16 @@
 """Simplified A/B comparison: workbench ground truth against an extractor output.
 
-A reviewer reads both candidates as cited prose under the paper and chooses the
-better extraction with a written justification. This is a quick overall preference;
-it complements, and never replaces, the claim-level expert comparison in
-``expert_comparison``. Like that study, it is blind and auditable:
+A reviewer reads both candidates side by side under the paper, votes on every
+subhead, and finally chooses the better extraction overall with a written
+justification. These are quick preferences; they complement, and never replace, the
+claim-level expert comparison in ``expert_comparison``. Like that study, it is blind
+and auditable:
 
-* both candidates are rendered by the same deterministic renderer, with publication
-  metadata shared by the comparison, and are frozen with their hashes at creation;
+* both candidates are rendered together by one deterministic renderer, with
+  publication metadata shared by the comparison, and are frozen with their hashes;
 * the A/B mapping is randomized from a seed whose hash alone is stored;
-* reviewers see only the rendered prose, never the native payloads or origins; and
-* a submitted choice is immutable, and origins are revealed only to administrators
+* reviewers see only the rendered text, never the native payloads or origins; and
+* submitted votes are immutable, and origins are revealed only to administrators
   after every assigned reviewer has submitted.
 """
 
@@ -26,11 +27,19 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from perla_extract.study_extraction.artifacts import write_json_exclusive
 from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
-from review_workbench.study_prose import PaperInfo, ProseDocument, render_prose
+from review_workbench.study_prose import (
+    SUBHEADS,
+    PaperInfo,
+    ProseDocument,
+    StudyView,
+    ViewKey,
+    render_pair,
+)
 
 IDENTIFIER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 Label = Literal["A", "B"]
 Origin = Literal["ground_truth", "extractor_seed", "extractor_run"]
+Vote = Literal["A", "B", "equal", "cannot_judge"]
 Split = Literal["calibration", "dev", "test"]
 MINIMUM_JUSTIFICATION = 10
 # The first two path parts of every route this study answers.
@@ -47,14 +56,14 @@ def _digest(value: object) -> str:
 
 
 class SimpleCandidate(BaseModel):
-    """One frozen candidate: its native payload for audit, its prose for review."""
+    """One frozen candidate: its native payload for audit, its text for review."""
 
     model_config = ConfigDict(extra="forbid")
     origin: Origin
     native_payload: dict[str, Any]
     native_sha256: str
     document_sha256: str
-    prose: ProseDocument
+    prose: StudyView | ProseDocument
     prose_sha256: str
 
     @model_validator(mode="after")
@@ -70,7 +79,8 @@ class SimpleComparisonSource(BaseModel):
     """Freeze the paper, both candidates, and the reviewers before anyone reviews."""
 
     model_config = ConfigDict(extra="forbid")
-    format_version: Literal[1] = 1
+    # Version 1 has one prose per candidate and no votes per subhead.
+    format_version: Literal[1, 2] = 1
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
     paper_id: str = Field(pattern=IDENTIFIER_PATTERN)
     split: Split
@@ -91,16 +101,37 @@ class SimpleComparisonSource(BaseModel):
             raise ValueError("exactly one candidate must be the ground truth")
         if len(set(self.reviewer_ids)) != len(self.reviewer_ids):
             raise ValueError("reviewers must be unique")
+        if any(
+            isinstance(candidate.prose, StudyView) != (self.format_version == 2)
+            for candidate in self.candidates.values()
+        ):
+            raise ValueError("the rendered text does not match the format version")
         return self
+
+    @property
+    def voted_subheads(self) -> list[ViewKey]:
+        """Subheads that need a vote before the overall choice."""
+
+        return [key for key, _ in SUBHEADS] if self.format_version == 2 else []
+
+
+class SubheadVote(BaseModel):
+    """What a reviewer preferred for one subhead; a comment is optional."""
+
+    model_config = ConfigDict(extra="forbid")
+    choice: Vote
+    comment: str = Field(default="", max_length=5000)
+    active_seconds: int = Field(default=0, ge=0)
 
 
 class SimplePreference(BaseModel):
-    """One reviewer's immutable choice, bound to the two texts they were shown."""
+    """One reviewer's immutable votes, bound to the two texts they were shown."""
 
     model_config = ConfigDict(extra="forbid")
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
     reviewer_id: str = Field(min_length=1, max_length=200)
     candidate_hashes: dict[Label, str]
+    subheads: dict[ViewKey, SubheadVote] = Field(default_factory=dict)
     choice: Label
     justification: str = Field(max_length=5000)
     active_seconds: int = Field(default=0, ge=0)
@@ -185,30 +216,44 @@ class LocalSimpleComparisonStorage:
             ) from error
 
 
-def candidate(
-    origin: Origin,
-    extraction: dict[str, Any],
-    blocks: list[EvidenceBlock],
-    paper: PaperInfo,
-) -> SimpleCandidate:
-    """Validate one extraction against the current schema and render its prose."""
+class CandidateInput(BaseModel):
+    """One extraction and the evidence blocks its citations refer to."""
 
-    try:
-        StudyExtraction.model_validate(extraction)
-    except ValueError as error:
-        raise ValueError(
-            f"the {origin.replace('_', ' ')} does not match the current study schema; "
-            "use an extraction made with the current schema"
-        ) from error
-    prose = render_prose(extraction, blocks, paper)
-    return SimpleCandidate(
-        origin=origin,
-        native_payload=extraction,
-        native_sha256=_digest(extraction),
-        document_sha256=_digest([block.model_dump(mode="json") for block in blocks]),
-        prose=prose,
-        prose_sha256=_digest(prose.model_dump(mode="json")),
+    origin: Origin
+    extraction: dict[str, Any]
+    blocks: list[EvidenceBlock]
+
+
+def candidates(
+    first: CandidateInput, second: CandidateInput, paper: PaperInfo
+) -> tuple[SimpleCandidate, SimpleCandidate]:
+    """Validate two extractions against the current schema and render them together."""
+
+    for item in (first, second):
+        try:
+            StudyExtraction.model_validate(item.extraction)
+        except ValueError as error:
+            raise ValueError(
+                f"the {item.origin.replace('_', ' ')} does not match the current study "
+                "schema; use an extraction made with the current schema"
+            ) from error
+    views = render_pair(
+        first.extraction, first.blocks, second.extraction, second.blocks, paper
     )
+
+    def frozen(item: CandidateInput, view: StudyView) -> SimpleCandidate:
+        return SimpleCandidate(
+            origin=item.origin,
+            native_payload=item.extraction,
+            native_sha256=_digest(item.extraction),
+            document_sha256=_digest(
+                [block.model_dump(mode="json") for block in item.blocks]
+            ),
+            prose=view,
+            prose_sha256=_digest(view.model_dump(mode="json")),
+        )
+
+    return frozen(first, views[0]), frozen(second, views[1])
 
 
 def build_simple_comparison(
@@ -231,6 +276,7 @@ def build_simple_comparison(
     labels: list[Label] = ["A", "B"]
     random.Random(f"{randomization_seed}:{comparison_id}").shuffle(labels)
     return SimpleComparisonSource(
+        format_version=2,
         comparison_id=comparison_id,
         paper_id=paper_id,
         split=split,
@@ -295,7 +341,7 @@ class SimpleComparisonService:
         return result
 
     def open(self, comparison_id: str, reviewer_id: str) -> dict[str, Any]:
-        """Return the blinded view: paper, prose of A and B, and any own submission."""
+        """Return the blinded view: paper, text of A and B, and any own submission."""
 
         source = self.storage.load_source(comparison_id)
         self._require_assigned(source, reviewer_id)
@@ -313,13 +359,14 @@ class SimpleComparisonService:
                 }
                 for label, item in sorted(source.candidates.items())
             },
+            "voted_subheads": source.voted_subheads,
             "preference": preference.model_dump(mode="json") if preference else None,
         }
 
     def save(
         self, comparison_id: str, reviewer_id: str, payload: object
     ) -> dict[str, Any]:
-        """Store one choice with its justification; it cannot be changed afterwards."""
+        """Store all votes of one reviewer; they cannot be changed afterwards."""
 
         if not isinstance(payload, dict):
             raise ValueError("the choice must be a JSON object")
@@ -333,8 +380,19 @@ class SimpleComparisonService:
         }
         if shown is not None and shown != expected:
             raise ValueError("the comparison changed since you opened it; reload it")
+        votes = payload.get("subheads") or {}
+        if not isinstance(votes, dict):
+            raise ValueError("the subhead votes must be a JSON object")
+        titles = dict(SUBHEADS)
+        missing = [titles[key] for key in source.voted_subheads if key not in votes]
+        if missing:
+            raise ValueError(f"vote on every subhead first: {', '.join(missing)}")
+        unexpected = sorted(set(votes) - set(source.voted_subheads))
+        if unexpected:
+            raise ValueError(f"unexpected subhead votes: {', '.join(unexpected)}")
         preference = SimplePreference.model_validate(
             {
+                "subheads": votes,
                 "choice": payload.get("choice"),
                 "justification": str(payload.get("justification") or ""),
                 "active_seconds": int(payload.get("active_seconds") or 0),
@@ -365,6 +423,13 @@ class SimpleComparisonService:
         preferred = {origin: 0 for origin in origins.values()}
         for item in submitted:
             preferred[origins[item.choice]] += 1
+        by_subhead: dict[str, dict[str, int]] = {}
+        for key in source.voted_subheads:
+            counts = dict.fromkeys([*origins.values(), "equal", "cannot_judge"], 0)
+            for item in submitted:
+                vote = item.subheads[key].choice
+                counts[origins.get(vote, vote)] += 1  # type: ignore[call-overload]
+            by_subhead[key] = counts
         return {
             "comparison_id": comparison_id,
             "paper_id": source.paper_id,
@@ -383,8 +448,16 @@ class SimpleComparisonService:
                 for label, item in source.candidates.items()
             },
             "preferred_by_origin": preferred,
+            "subhead_votes_by_origin": by_subhead,
             "preferences": [
-                {**item.model_dump(mode="json"), "chosen_origin": origins[item.choice]}
+                {
+                    **item.model_dump(mode="json"),
+                    "chosen_origin": origins[item.choice],
+                    "subhead_origins": {
+                        key: origins.get(vote.choice, vote.choice)  # type: ignore[call-overload]
+                        for key, vote in item.subheads.items()
+                    },
+                }
                 for item in submitted
             ],
         }
@@ -459,13 +532,18 @@ def create_from_workbench(
     else:
         raise ValueError('extractor kind must be "seed" or "run"')
 
+    truth_candidate, extractor_candidate = candidates(
+        CandidateInput(origin="ground_truth", extraction=truth, blocks=truth_blocks),
+        CandidateInput(origin=origin, extraction=extraction, blocks=extractor_blocks),
+        paper,
+    )
     return build_simple_comparison(
         comparison_id=str(payload["comparison_id"]),
         paper_id=paper_id,
         split=split,  # type: ignore[arg-type]
         paper=paper,
-        ground_truth=candidate("ground_truth", truth, truth_blocks, paper),
-        extractor=candidate(origin, extraction, extractor_blocks, paper),
+        ground_truth=truth_candidate,
+        extractor=extractor_candidate,
         ground_truth_revision=revision.revision,
         reviewer_ids=[str(reviewer) for reviewer in reviewers],
         randomization_seed=str(payload["randomization_seed"]),

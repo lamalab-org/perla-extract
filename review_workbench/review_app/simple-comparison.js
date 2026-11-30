@@ -1,17 +1,19 @@
 import {
-  citationLineIndexes, doiFromPaperId, paperFromCrossref, renderProse, scrollAnchor,
-  scrollTarget, sourceName,
+  alignBlocks, citationLineIndexes, doiFromPaperId, missingVotes, paperFromCrossref,
+  renderBlock, renderReferences, sectionsOf, sourceName,
 } from "./simple-view.js";
 
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = "review-token";
 const PAPER_HEIGHT_KEY = "simple-comparison-paper-height";
+const DRAFT_KEY = "simple-comparison-draft";
 const LABELS = ["A", "B"];
+const VOTES = [["A", "A is better"], ["B", "B is better"], ["equal", "Equal"], ["cannot_judge", "Cannot judge"]];
 const state = {
   authMode: "local", clerk: null, clerkListenerAdded: false, starting: false, user: null,
   comparisons: [], current: null, source: "main", page: 1, pageCount: 1, pdfUrl: null,
   pageLines: null, activeCitation: null, activeSeconds: 0, lastTick: Date.now(),
-  scrollLock: null, pageRequest: 0,
+  pageRequest: 0, votes: {}, sections: [],
 };
 
 // ---- Transport and sign-in (same contract as the other review pages) ----
@@ -167,7 +169,6 @@ async function openComparison(id) {
     state.current = await requestJson(`/api/simple-comparisons/${encodeURIComponent(id)}`);
   } catch (error) { setStatus(error.message, "error"); return; }
   state.activeCitation = null;
-  state.activeSeconds = 0;
   state.lastTick = Date.now();
   $("simple-empty").hidden = true;
   $("simple-workspace").hidden = false;
@@ -179,31 +180,168 @@ async function openComparison(id) {
     option.textContent = sourceName(source);
     return option;
   }));
-  for (const label of LABELS) {
-    const pane = $(`prose-${label}`);
-    pane.replaceChildren(renderProse(document, state.current.candidates[label].prose, { label, onCite: showCitation }));
-    pane.scrollTop = 0;
-  }
+  restoreDraft();
+  renderComparison();
   renderDecision();
   renderList();
   setCitationStatus("Click a citation in A or B to see its quote in the paper.");
   await showPage("main", 1);
 }
 
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+/** One row with the same block of A and B; a missing block stays visible. */
+function comparisonRow(nodes, kind = "") {
+  const row = element("div", `comparison-row ${kind}`.trim());
+  for (const label of LABELS) {
+    const cell = element("div", "comparison-cell prose");
+    cell.dataset.label = label;
+    cell.append(nodes[label] || element("p", "muted not-reported", "–"));
+    row.append(cell);
+  }
+  return row;
+}
+
+function renderComparison() {
+  const prose = Object.fromEntries(LABELS.map((label) => [label, state.current.candidates[label].prose]));
+  const options = Object.fromEntries(LABELS.map((label) => [label, {
+    label, onCite: showCitation,
+    references: new Map((prose[label].references || []).map((reference) => [reference.number, reference])),
+  }]));
+  const sides = Object.fromEntries(LABELS.map((label) => [label, sectionsOf(prose[label])]));
+  state.sections = sides.A;
+  const intro = comparisonRow(Object.fromEntries(LABELS.map((label) => {
+    const cell = element("div");
+    cell.append(element("strong", "candidate-title", `Extraction ${label}`));
+    if (prose[label].intro) cell.append(element("p", "", prose[label].intro));
+    return [label, cell];
+  })));
+  $("comparison-intro").replaceChildren(...intro.childNodes);
+
+  $("subheads").replaceChildren(...sides.A.map((section, index) => {
+    const node = element("section", "subhead");
+    node.id = `subhead-${section.key}`;
+    node.dataset.subhead = section.key;
+    node.append(element("h3", "", `${index + 1}  ${section.title}`));
+    const other = sides.B.find((item) => item.key === section.key)?.blocks || [];
+    const rows = alignBlocks(section.blocks, other);
+    if (!rows.length) node.append(comparisonRow({}));
+    for (const row of rows) {
+      node.append(comparisonRow(Object.fromEntries(LABELS.map((label) => [
+        label, row[label] && renderBlock(document, row[label], options[label]),
+      ])), (row.A || row.B).kind === "heading" ? "heading-row" : ""));
+    }
+    if (state.current.voted_subheads.includes(section.key)) node.append(voteBar(section));
+    return node;
+  }));
+  $("references").replaceChildren(...comparisonRow(Object.fromEntries(LABELS.map((label) => [
+    label, renderReferences(document, prose[label], options[label]),
+  ]))).childNodes);
+  $("subhead-nav").replaceChildren(...sides.A.map((section, index) => {
+    const button = element("button", "", `${index + 1} ${section.title}`);
+    button.type = "button";
+    button.dataset.subhead = section.key;
+    button.onclick = () => $(`subhead-${section.key}`).scrollIntoView({ block: "start", behavior: "smooth" });
+    return button;
+  }));
+  $("comparison-scroll").scrollTop = 0;
+}
+
+// ---- Votes per subhead ----
+
+function vote(key) {
+  state.votes[key] ||= { choice: null, comment: "", active_seconds: 0 };
+  return state.votes[key];
+}
+
+function voteBar(section) {
+  const bar = element("fieldset", "vote-bar");
+  bar.disabled = Boolean(state.current.preference);
+  bar.append(element("legend", "visually-hidden", `Your vote on ${section.title}`));
+  const choices = element("div", "decision-choices");
+  for (const [value, text] of VOTES) {
+    const label = element("label");
+    const input = element("input");
+    input.type = "radio";
+    input.name = `vote-${section.key}`;
+    input.value = value;
+    input.checked = vote(section.key).choice === value;
+    input.onchange = () => { vote(section.key).choice = value; saveDraft(); renderProgress(); };
+    label.append(input, document.createTextNode(` ${text}`));
+    choices.append(label);
+  }
+  const comment = element("input", "vote-comment");
+  comment.type = "text";
+  comment.maxLength = 5000;
+  comment.placeholder = "Comment (optional)";
+  comment.setAttribute("aria-label", `Comment on ${section.title}`);
+  comment.value = vote(section.key).comment;
+  comment.oninput = () => { vote(section.key).comment = comment.value; saveDraft(); };
+  // Enter in a comment must not submit all votes.
+  comment.onkeydown = (event) => { if (event.key === "Enter") event.preventDefault(); };
+  bar.append(element("strong", "decision-question", section.title), choices, comment);
+  return bar;
+}
+
+const draftKey = () => `${DRAFT_KEY}:${state.user.id}:${state.current.comparison_id}`;
+
+/** Unsent votes stay in this browser, bound to the texts they were given for. */
+function saveDraft() {
+  if (!state.current || state.current.preference) return;
+  try {
+    localStorage.setItem(draftKey(), JSON.stringify({
+      hashes: LABELS.map((label) => state.current.candidates[label].prose_sha256),
+      votes: state.votes, activeSeconds: state.activeSeconds,
+      choice: document.querySelector('input[name="choice"]:checked')?.value || null,
+      justification: $("justification").value,
+    }));
+  } catch { /* storage is optional */ }
+}
+
+function restoreDraft() {
+  state.votes = {};
+  state.activeSeconds = 0;
+  state.draft = null;
+  const submitted = state.current.preference;
+  if (submitted) { state.votes = structuredClone(submitted.subheads || {}); return; }
+  try {
+    const draft = JSON.parse(localStorage.getItem(draftKey()) || "null");
+    const hashes = LABELS.map((label) => state.current.candidates[label].prose_sha256);
+    if (!draft || String(draft.hashes) !== String(hashes)) return;
+    state.votes = draft.votes || {};
+    state.activeSeconds = draft.activeSeconds || 0;
+    state.draft = draft;
+  } catch { /* storage is optional */ }
+}
+
+function renderProgress() {
+  const voted = state.current.voted_subheads;
+  const missing = missingVotes(state.sections, voted, state.votes);
+  const done = Boolean(state.current.preference);
+  $("vote-progress").hidden = !voted.length;
+  $("vote-progress").textContent = `${voted.length - missing.length} of ${voted.length} voted`;
+  $("decision-fields").disabled = done || missing.length > 0;
+  $("overall-hint").textContent = missing.length && !done
+    ? `Vote on these subheads first: ${missing.join(", ")}.`
+    : voted.length ? "Your overall choice is independent of the votes above." : "";
+  document.querySelectorAll("#subhead-nav button").forEach((button) => {
+    button.classList.toggle("voted", Boolean(state.votes[button.dataset.subhead]?.choice));
+  });
+}
+
 function renderDecision() {
   const submitted = state.current.preference;
-  $("decision-fields").disabled = Boolean(submitted);
-  $("decision").reset();
-  $("link-scrolling").checked = true;
-  if (submitted) {
-    document.querySelector(`input[name="choice"][value="${submitted.choice}"]`).checked = true;
-    $("justification").value = submitted.justification;
-    $("submit-choice").textContent = "Choice submitted";
-    setStatus(`You chose ${submitted.choice}. Submitted choices cannot be changed.`, "done");
-  } else {
-    $("submit-choice").textContent = "Submit choice";
-    setStatus("");
-  }
+  const entered = submitted || state.draft;
+  document.querySelectorAll('input[name="choice"]').forEach((input) => { input.checked = input.value === entered?.choice; });
+  $("justification").value = entered?.justification || "";
+  $("submit-choice").textContent = submitted ? "Votes submitted" : "Submit all votes";
+  setStatus(submitted ? `You chose ${submitted.choice} overall. Submitted votes cannot be changed.` : "", submitted ? "done" : "");
+  renderProgress();
 }
 
 function setStatus(text, tone = "") {
@@ -259,7 +397,7 @@ async function showPage(source, page) {
 
 function showCitation(reference, label) {
   document.querySelectorAll(".cite[aria-current], .reference[aria-current]").forEach((node) => node.removeAttribute("aria-current"));
-  document.querySelectorAll(`#prose-${label} [data-reference="${reference.number}"]`).forEach((node) => node.setAttribute("aria-current", "true"));
+  document.querySelectorAll(`[data-label="${label}"] [data-reference="${reference.number}"]`).forEach((node) => node.setAttribute("aria-current", "true"));
   state.activeCitation = { ...reference, label };
   if (!reference.source || !reference.page) {
     $("paper-panel").classList.remove("citation-active");
@@ -294,29 +432,6 @@ function highlightCitation() {
   }
 }
 
-// ---- Scrolling A and B together ----
-
-function sectionOffsets(pane) {
-  return [...pane.querySelectorAll("[data-section]")].map((node) => ({
-    key: node.dataset.section, top: node.offsetTop - pane.firstElementChild.offsetTop, height: node.offsetHeight,
-  }));
-}
-
-function syncScroll(fromLabel) {
-  if (!$("link-scrolling").checked || state.scrollLock === fromLabel) return;
-  const toLabel = fromLabel === "A" ? "B" : "A";
-  const from = $(`prose-${fromLabel}`);
-  const to = $(`prose-${toLabel}`);
-  const atEnd = from.scrollTop + from.clientHeight >= from.scrollHeight - 2;
-  const target = atEnd
-    ? to.scrollHeight
-    : scrollTarget(sectionOffsets(to), scrollAnchor(sectionOffsets(from), from.scrollTop));
-  if (target == null) return;
-  state.scrollLock = toLabel;
-  to.scrollTop = target;
-  requestAnimationFrame(() => { if (state.scrollLock === toLabel) state.scrollLock = null; });
-}
-
 // ---- Layout: resizable paper panel and narrow-screen tabs ----
 
 function setPaperHeight(pixels) {
@@ -345,7 +460,7 @@ function startResize(event) {
 }
 
 function showTab(label) {
-  $("candidate-columns").dataset.show = label;
+  $("comparison-scroll").dataset.show = label;
   document.querySelectorAll(".candidate-tabs [data-show]").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.show === label)));
 }
 
@@ -354,9 +469,22 @@ function showTab(label) {
 function tick() {
   const now = Date.now();
   if (state.current && !state.current.preference && document.visibilityState === "visible" && document.hasFocus()) {
-    state.activeSeconds += Math.min(5, Math.round((now - state.lastTick) / 1000));
+    const seconds = Math.min(5, Math.round((now - state.lastTick) / 1000));
+    state.activeSeconds += seconds;
+    const reading = subheadInView();
+    if (reading && state.current.voted_subheads.includes(reading)) vote(reading).active_seconds += seconds;
   }
   state.lastTick = now;
+}
+
+/** The subhead at the middle of the visible comparison. */
+function subheadInView() {
+  const pane = $("comparison-scroll").getBoundingClientRect();
+  const middle = pane.top + pane.height / 2;
+  return [...document.querySelectorAll("#subheads [data-subhead]")].find((node) => {
+    const box = node.getBoundingClientRect();
+    return box.top <= middle && box.bottom > middle;
+  })?.dataset.subhead;
 }
 
 async function submitChoice(event) {
@@ -366,18 +494,23 @@ async function submitChoice(event) {
   const justification = $("justification").value.trim();
   if (!choice) { setStatus("Choose A or B first.", "error"); return; }
   if (justification.length < 10) { setStatus("Explain your choice in at least 10 characters.", "error"); $("justification").focus(); return; }
-  if (!confirm(`Submit ${choice} as the better extraction? You cannot change it afterwards.`)) return;
+  const missing = missingVotes(state.sections, state.current.voted_subheads, state.votes);
+  if (missing.length) { setStatus(`Vote on every subhead first: ${missing.join(", ")}.`, "error"); return; }
+  if (!confirm(`Submit all votes, with ${choice} as the better extraction overall? You cannot change them afterwards.`)) return;
   tick();
   setStatus("Submitting…");
   try {
     const preference = await requestJson(`/api/simple-comparisons/${encodeURIComponent(state.current.comparison_id)}/preference`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        subheads: Object.fromEntries(state.current.voted_subheads.map((key) => [key, state.votes[key]])),
         choice, justification, active_seconds: state.activeSeconds,
         candidate_hashes: Object.fromEntries(LABELS.map((label) => [label, state.current.candidates[label].prose_sha256])),
       }),
     });
+    try { localStorage.removeItem(draftKey()); } catch { /* storage is optional */ }
     state.current.preference = preference;
+    document.querySelectorAll(".vote-bar").forEach((bar) => { bar.disabled = true; });
     renderDecision();
     await refreshList();
   } catch (error) { setStatus(error.message, "error"); }
@@ -487,8 +620,9 @@ $("pdf-source").onchange = () => showPage($("pdf-source").value, 1);
 $("previous-page").onclick = () => { if (state.page > 1) showPage(state.source, state.page - 1); };
 $("next-page").onclick = () => { if (state.page < state.pageCount) showPage(state.source, state.page + 1); };
 $("page-number").onchange = () => showPage(state.source, Math.max(1, Math.min(state.pageCount, Number($("page-number").value) || 1)));
-for (const label of LABELS) $(`prose-${label}`).addEventListener("scroll", () => syncScroll(label), { passive: true });
-$("link-scrolling").onchange = () => { if ($("link-scrolling").checked) syncScroll("A"); };
+$("justification").oninput = saveDraft;
+document.querySelectorAll('input[name="choice"]').forEach((input) => { input.onchange = saveDraft; });
+window.addEventListener("pagehide", saveDraft);
 $("splitter").addEventListener("pointerdown", startResize);
 $("splitter").addEventListener("keydown", (event) => {
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;

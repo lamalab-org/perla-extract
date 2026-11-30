@@ -1,6 +1,7 @@
 """The onboarding example follows the same persisted correction path as the UI."""
 
 import copy
+import json
 
 import pytest
 
@@ -38,14 +39,12 @@ def test_simple_ab_demo_compares_the_original_with_its_corrected_truth(tmp_path)
     application = create_simple_ab_demo(tmp_path)
     view = application.simple_comparisons.open(SIMPLE_AB_ID, "local-reviewer")
     texts = {
-        label: " ".join(
-            segment["text"]
-            for section in candidate["prose"]["sections"]
-            for paragraph in section["paragraphs"]
-            for segment in paragraph["segments"]
-        )
+        label: json.dumps(candidate["prose"], ensure_ascii=False)
         for label, candidate in view["candidates"].items()
     }
-    assert sorted("PCE of 20%" in text for text in texts.values()) == [False, True]
-    assert sorted("PCE of 21%" in text for text in texts.values()) == [False, True]
-    assert all(text.startswith("Example et al.") for text in texts.values())
+    assert sorted("PCE 20%" in text for text in texts.values()) == [False, True]
+    assert sorted("PCE 21%" in text for text in texts.values()) == [False, True]
+    assert all(
+        candidate["prose"]["intro"].startswith("Example et al.")
+        for candidate in view["candidates"].values()
+    )
