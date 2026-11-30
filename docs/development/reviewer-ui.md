@@ -46,6 +46,7 @@ scientific record. Production operation and imports are described in the
 | A step's solution (solvents, solutes, ratios as printed) stored as materials plus `<A:B> volume/molar ratio` conditions | `review_workbench/review_app/process-solution.js` | How a solution is written to or read from a step changes |
 | Material spellings as papers write them, as separate lists for layer materials, constituents and step materials (solvents only in steps) | `review_workbench/review_app/material-suggestions.js` | A common spelling or material is missing, or appears in the wrong field |
 | Values, treatment context, measurement conditions and statistics shown on review cards | `review_workbench/review_app/record-details.js` | A stored scientific field must be visible before acceptance |
+| Wording, defaults and next steps of the two routines (annotate from zero, review an extraction) | `review_workbench/review_app/workflow-mode.js` | A label, tip or step differs between annotating and reviewing |
 | Pure relationship choices and review calculations | `review_workbench/review_app/review-state.js` | Owner options or review calculations change |
 | Authentication headers, endpoint methods, structured HTTP errors | `review_workbench/review_app/api-client.js` | The HTTP contract changes |
 | Selected paper, saved bundle/revision, pending action and record save | `review_workbench/review_app/review-session.js` | A save or navigation transition changes |
@@ -91,6 +92,19 @@ that respect schema minimum/maximum lengths; ordered items retain their sequence
 New nested values receive the selected citation when saved, while existing citations
 stay intact. Check that this passage supports each added value before saving.
 
+## Annotate and Review
+
+Both routines use the same page, data, validation and evidence rules. **Annotate | Review**
+in the paper heading switches between them; the choice is kept per paper in the browser.
+Papers imported with an empty draft (`annotation_seed.kind == "empty"`) start in Annotate.
+`index.html` holds the review wording; `workflow-mode.js` replaces texts marked with
+`data-label` and shows elements marked with `data-only-mode`.
+
+In Annotate, a saved record is also marked as checked: after a successful save the client
+sends the ordinary `verified` decision with the note "Set when saved in the annotation
+view". A record marked Unsure stays so when it is edited. The server's decision, stage and
+export rules are the same in both routines.
+
 ## Processing steps
 
 In the family editor, each processing step is a card: its category (recognized from
@@ -116,6 +130,7 @@ evidence; problems that existed when the record was opened are shown but do not 
 Save errors that still name JSON paths are rewritten to step and value
 (`readableGroundingError`).
 
+The **J–V results (table)** entry of the record types opens the J-V table in both routines.
 **Add missing record → Start from** opens an empty draft or a full copy of a saved record
 of the chosen type, like **Record options → Duplicate as missing**. A copy gets a new
 record ID, and a copied family new step and absorber IDs

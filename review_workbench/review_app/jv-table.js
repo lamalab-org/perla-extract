@@ -307,12 +307,14 @@ export function createJvTable({ document, element, context, humanLabel }) {
     render();
   }
 
-  function open() {
+  /** `familyId` preselects the family of a new device. */
+  function open({ familyId = "" } = {}) {
     rows = [];
     units = Object.fromEntries(JV_METRICS.map(metric => [metric.name, metric.unit]));
     shown = new Set();
     newDevice = emptyDevice();
-    renderDevices(devices().length ? "" : NEW_DEVICE);
+    if (familyId) newDevice.family = familyId;
+    renderDevices(devices().length && !familyId ? "" : NEW_DEVICE);
     $("jv-device").addEventListener("change", changeDevice);
     $("jv-citation-block").value = "";
     $("jv-citation-quote").value = "";

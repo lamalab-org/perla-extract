@@ -1407,6 +1407,7 @@ def make_handler(application: ReviewApplication, authenticator=None):
                     "process-solution.js",
                     "process-step-card.js",
                     "stability-form.js",
+                    "workflow-mode.js",
                     "material-suggestions.js",
                     "record-details.js",
                     "reference-coverage.js",

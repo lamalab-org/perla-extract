@@ -58,6 +58,10 @@ label { display:grid; gap:.35rem; font-size:.82rem; color:var(--muted); }
 .study-heading p { margin:0; color:var(--muted); }
 .study-actions { flex-wrap:wrap; justify-content:flex-end; }
 .workspace-view-switch { display:flex; gap:2px; padding:3px; border-radius:9px; background:var(--wash); }
+.annotation-next { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.annotation-next[hidden],.record-add-source[hidden] { display:none !important; }
+.annotation-next strong { flex:1 1 100%; }
+.record-add #new-record-tip { grid-column:1 / -1; margin:0; }
 .workspace-view-switch button { border:0; padding:.35rem .55rem; background:transparent; color:var(--muted); }
 .workspace-view-switch button[aria-pressed="true"] { background:white; color:var(--brand); box-shadow:0 1px 4px #17201d1f; }
 .file-action-status { flex:1 0 100%; padding-top:8px; font-size:.78rem; }

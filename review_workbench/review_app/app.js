@@ -6,6 +6,10 @@ import { createRecordEditor } from "./record-editor.js";
 import { createJvTable } from "./jv-table.js";
 import { readableGroundingError, stepProblems } from "./process-templates.js";
 import { readableStabilityError, stabilityProblems } from "./stability-form.js";
+import {
+  JV_TABLE, annotationNextStep, annotationProgress, applyStaticLabels, nextActions, nextRecordKind,
+  rememberMode, savedMode, textFor,
+} from "./workflow-mode.js";
 import { fillMaterialDatalists } from "./material-suggestions.js";
 import { createFinalizationQueue } from "/adjudication.js";
 import { schemaCompatibilityMessage, reviewProgress, recordEvidenceSection } from "/review-state.js";
@@ -102,6 +106,7 @@ const RECORD_GUIDANCE = {
     review: "Check what specimen was aged, how confidently it links to a device or family, all test-wide conditions, and every checkpoint's time, local conditions, and outcomes.",
   },
 };
+const JV_TABLE_TIP = "All reported results of one measured device, one row per measurement: reverse and forward scan, stabilized output, certified, EQE current. The device can be added in the same table. Averages over several cells are population statistics; measurement conditions are added afterwards by editing the saved observation.";
 const DECISION_GUIDANCE = {
   verified: "All fields match the source",
   uncertain: "Cannot verify from the source",
@@ -162,6 +167,7 @@ const state = {
   figureCensusProposals: {}, figureProposalPromises: new Map(),
   figureQueueIndex: 0, figureReviewFilter: "unreviewed", censusDirty: false,
   figurePanelRequest: 0, figurePanelAbortController: null, figurePanelObjectUrl: null,
+  mode: "review", lastAddedKind: null, nextStep: null,
 };
 
 const LAPTOP_LAYOUT = "(max-width: 1400px)";
@@ -193,6 +199,28 @@ function initializeWorkspaceLayout() {
     : savedPaperList === "true";
   setPaperListOpen(paperListOpen, false);
   setWorkspaceView(sessionStorage.getItem("perla-workspace-view") || "split", false);
+}
+
+const annotating = () => state.mode === "annotate";
+const modeText = () => textFor(state.mode);
+const decisionText = decision => (annotating() ? modeText().decisionLabels[decision] : DECISION_GUIDANCE[decision]);
+
+/** Switch between annotating and reviewing; nothing saved and no open draft is affected. */
+function setWorkflowMode(mode) {
+  state.mode = mode;
+  state.nextStep = null;
+  state.queueIndex = 0;
+  $("record-status-filter").value = annotating() ? "all" : "remaining";
+  $("record-kind-filter").value = "all";
+  applyStaticLabels(document, mode);
+  document.querySelector(".add-record-menu").open = annotating() && state.bundle.summary.record_count === 0;
+  $("annotation-guidance").open = state.bundle.summary.record_count === 0;
+  if (annotating()) chooseNextKind();
+  recordEditor.relabel();
+}
+
+function chooseNextKind() {
+  $("new-record-kind").value = nextRecordKind(state.bundle.ground_truth, state.lastAddedKind);
 }
 
 function presentRequestError(error) {
@@ -608,6 +636,8 @@ async function selectPaper(paperId) {
   state.page = 1;
   $("empty-state").hidden = true;
   $("workspace").hidden = false;
+  state.lastAddedKind = null;
+  setWorkflowMode(savedMode(localStorage, state.split, paperId, bundle));
   renderStudy();
   if (window.matchMedia(LAPTOP_LAYOUT).matches) setPaperListOpen(false, false);
   savePaperCache();
@@ -1264,6 +1294,7 @@ function attentionReasons(entry) {
     label: "You marked this for correction",
     explanation: "You selected Correct fields for this record. Save the correction, remove the unsupported record, or choose another review decision.",
   });
+  if (annotating()) return reasons; // the remaining flags describe a model extraction
   const changes = state.bundle.manifest.quality_artifacts?.refinement_audit?.collections?.[entry.kind];
   const identifier = entityId(entry.kind, entry.item, entry.index);
   if (changes?.added_ids?.includes(identifier)) reasons.push({
@@ -1530,12 +1561,21 @@ function renderReviewQueue() {
   const total = state.bundle.summary.record_count;
   const decisions = state.bundle.summary.record_decisions?.[state.user.id] || {};
   const completed = Object.values(decisions).filter((value) => value === "verified" || value === "uncertain").length;
-  $("queue-progress").textContent = `${completed} of ${total} reviewed · ${total - completed} remaining`;
+  $("queue-progress").textContent = annotating() ? `${total} record${total === 1 ? "" : "s"} · ${completed} checked or unsure` : `${completed} of ${total} reviewed · ${total - completed} remaining`;
   $("queue-progress-bar").max = Math.max(total, 1);
   $("queue-progress-bar").value = completed;
   $("queue-position").textContent = entries.length ? `${state.queueIndex + 1} / ${entries.length}` : "0 / 0";
   $("previous-record").disabled = state.queueIndex <= 0;
   $("next-record").disabled = state.queueIndex >= entries.length - 1;
+  renderNextStep();
+  if (!entry && annotating() && total === 0) {
+    $("review-queue").replaceChildren(element("div", { className: "empty-queue" }, [
+      element("h3", { text: "No records yet" }),
+      element("p", { text: "Start with the control device family: its layers, absorber and processing steps." }),
+      element("button", { className: "primary", text: "Add the first device family", properties: { type: "button" }, events: { click: () => startRecord("device_families") } }),
+    ]));
+    return;
+  }
   if (!entry) {
     $("review-queue").replaceChildren(element("div", { className: "empty-queue" }, [element("h3", { text: "No records match this view" }), element("p", { text: "Change the filters or continue to the completeness check." })]));
     return;
@@ -1552,7 +1592,7 @@ function renderReviewQueue() {
     element("div", { className: "record-management-actions" }, [
       ...(mergeCandidates.length ? [element("button", { text: "Merge duplicate", events: { click: () => beginMerge(entry, mergeCandidates) } })] : []),
       element("button", { text: "Change type", events: { click: () => beginReclassification(entry) } }),
-      element("button", { text: "Duplicate as missing", events: { click: () => copyMissingRecord(entry) } }),
+      element("button", { text: modeText().duplicate, events: { click: () => copyMissingRecord(entry) } }),
       element("button", { className: "remove-extra", text: "Remove record", events: { click: () => beginRemoval(entry) } }),
       ...(context.device ? [element("button", {
         text: "Download this device as Excel",
@@ -1568,9 +1608,9 @@ function renderReviewQueue() {
   ]);
   const actions = element("div", { className: "queue-actions" }, [
     element("div", { className: "decision-actions" }, [
-      element("button", { className: decision === "verified" ? "active" : "", attributes: { title: DECISION_GUIDANCE.verified, "aria-label": "All fields match source (V)" }, events: { click: () => decideEntry(entry, "verified") } }, [element("span", { text: "Matches source" }), element("kbd", { text: "V" })]),
-      element("button", { className: decision === "uncertain" ? "active" : "", attributes: { title: DECISION_GUIDANCE.uncertain, "aria-label": "Cannot verify from source (U)" }, events: { click: () => decideEntry(entry, "uncertain") } }, [element("span", { text: "Cannot verify" }), element("kbd", { text: "U" })]),
-      element("button", { className: decision === "needs_correction" ? "active" : "", attributes: { title: DECISION_GUIDANCE.needs_correction, "aria-label": "Correct fields (C)" }, events: { click: () => beginCorrection(entry) } }, [element("span", { text: "Correct fields" }), element("kbd", { text: "C" })]),
+      element("button", { className: decision === "verified" ? "active" : "", attributes: { title: decisionText("verified"), "aria-label": annotating() ? `${decisionText("verified")} (V)` : "All fields match source (V)" }, events: { click: () => decideEntry(entry, "verified") } }, [element("span", { text: modeText().decisions.verified }), element("kbd", { text: "V" })]),
+      element("button", { className: decision === "uncertain" ? "active" : "", attributes: { title: decisionText("uncertain"), "aria-label": annotating() ? `${decisionText("uncertain")} (U)` : "Cannot verify from source (U)" }, events: { click: () => decideEntry(entry, "uncertain") } }, [element("span", { text: modeText().decisions.uncertain }), element("kbd", { text: "U" })]),
+      element("button", { className: decision === "needs_correction" ? "active" : "", attributes: { title: decisionText("needs_correction"), "aria-label": `${modeText().decisions.needs_correction} (C)` }, events: { click: () => beginCorrection(entry) } }, [element("span", { text: modeText().decisions.needs_correction }), element("kbd", { text: "C" })]),
     ]),
     recordOptions,
   ]);
@@ -1586,7 +1626,10 @@ function renderReviewQueue() {
     renderReviewTarget(entry),
     renderRecordEvidence(entry),
     renderDeviceContext(entry),
-    element("p", { className: "decision-help", text: "Choose one outcome for the complete record." }),
+    element("p", { className: "decision-help", text: !annotating() ? "Choose one outcome for the complete record."
+      : decision === "verified" ? "Checked. Choose Unsure if the paper does not settle it, or Edit record to change it."
+        : decision === "uncertain" ? "You are unsure about this record. Choose Checked once the paper settles it."
+          : "Not checked yet. Compare it with the paper, then choose Checked." }),
     element("p", { className: "queue-decision-status", attributes: { id: "queue-decision-status", role: "status" } }),
     actions,
   ]));
@@ -1596,6 +1639,7 @@ async function moveQueue(delta) {
   const { entries } = currentEntry();
   state.queueIndex = Math.max(0, Math.min(state.queueIndex + delta, entries.length - 1));
   state.queueKey = entries[state.queueIndex]?.key || null;
+  state.nextStep = null;
   renderReviewQueue();
   const entry = currentEntry().entry;
   if (entry?.item.evidence?.[0]) await focusCitation(entry.item.evidence[0], false, false);
@@ -1615,24 +1659,19 @@ function renderStageControls() {
   const mine = (stage) => (stages[stage] || []).includes(state.user.id);
   const progress = reviewProgress(state.bundle.summary, state.bundle.events, state.user);
   const { remaining, unresolved } = progress;
-  $("review-progress").textContent = `${progress.reviewed} of ${progress.total} records reviewed · ${progress.uncertain} cannot verify · ${unresolved} not yet verified. Paper check ${progress.paperChecked ? "complete" : "pending"}. Your review ${progress.reviewCompleted ? "saved as complete" : "in progress"}. Final truth ${progress.finalized ? "finalized" : "awaiting final review"}.`;
-  $("review-next-step").textContent = progress.finalized
+  $("review-progress").textContent = annotating() ? annotationProgress(progress) : `${progress.reviewed} of ${progress.total} records reviewed · ${progress.uncertain} cannot verify · ${unresolved} not yet verified. Paper check ${progress.paperChecked ? "complete" : "pending"}. Your review ${progress.reviewCompleted ? "saved as complete" : "in progress"}. Final truth ${progress.finalized ? "finalized" : "awaiting final review"}.`;
+  $("review-next-step").textContent = annotating() ? annotationNextStep(progress, state.user.can_finalize) : progress.finalized
     ? (state.user.can_finalize ? "Finalized truth is ready to export." : "An authorized finalizer can export the finalized truth.")
     : progress.reviewCompleted && !state.user.can_finalize
       ? "Your review is saved. An authorized finalizer must resolve outstanding records and complete final review."
       : "Verify outstanding records against the paper before finalizing truth.";
   $("show-unresolved").hidden = unresolved === 0;
-  const labels = {
-    inventory: ["Continue to record review", "Paper & figures checked"],
-    fields: ["Continue to finish", "Records reviewed"],
-    completeness: ["Complete paper review", "Paper review completed"],
-    adjudication: ["Complete adjudication", "Adjudication completed"],
-  };
+  const labels = modeText().stages;
   document.querySelectorAll(".complete-stage").forEach((button) => {
     const prerequisites = { inventory: hasAudit(), fields: mine("inventory") && remaining === 0, completeness: mine("fields"), adjudication: mine("completeness") && unresolved === 0 };
     button.disabled = mine(button.dataset.stage) || !prerequisites[button.dataset.stage];
     button.textContent = labels[button.dataset.stage][mine(button.dataset.stage) ? 1 : 0];
-    if (button.dataset.stage === "fields" && remaining > 0 && !mine("fields")) button.textContent = `Review ${remaining} remaining record${remaining === 1 ? "" : "s"}`;
+    if (button.dataset.stage === "fields" && remaining > 0 && !mine("fields")) button.textContent = modeText().remaining(remaining);
     if (button.dataset.stage === "adjudication" && unresolved > 0) button.textContent = `Resolve ${unresolved} record${unresolved === 1 ? "" : "s"} before finalizing`;
   });
   $("complete-adjudication").hidden = !state.user.can_finalize;
@@ -1644,7 +1683,7 @@ function renderStageControls() {
   renderNewRecordSources();
   const recordsTab = document.querySelector('[data-tab="records"]');
   recordsTab.disabled = false;
-  recordsTab.title = "Review extracted records at any time.";
+  recordsTab.title = modeText().recordsTab;
   const completenessTab = document.querySelector('[data-tab="completeness"]');
   completenessTab.disabled = !hasAudit();
   completenessTab.title = hasAudit() ? "" : "Save the paper and figure check before finishing this paper.";
@@ -1831,36 +1870,88 @@ function singularCollection(kind) {
   return label.endsWith("s") ? label.slice(0, -1) : label;
 }
 
-async function submitDecision(entry, decision) {
+async function submitDecision(entry, decision, note = "") {
   try {
     return await api.decide(state.split, state.paperId, {
       collection: entry.kind, record_id: entityId(entry.kind, entry.item, entry.index),
-      decision, base_revision: state.bundle.revision, note: "",
+      decision, base_revision: state.bundle.revision, note,
     });
   } catch (error) { throw presentRequestError(error); }
 }
 
 async function decideEntry(entry, decision) {
   const title = entityTitle(entry.kind, entry.item, entry.index);
-  const keepPosition = $("record-status-filter").value === "remaining";
+  // A record that leaves the filtered list makes room for the next one at its position.
+  const filter = $("record-status-filter").value;
+  const keepPosition = filter === "remaining" || (annotating() && filter === "unresolved" && decision === "verified");
   const actionButtons = [...document.querySelectorAll(".queue-actions button")];
   try {
     actionButtons.forEach((button) => { button.disabled = true; });
-    $("queue-decision-status").textContent = `Saving “${DECISION_GUIDANCE[decision]}”…`;
-    setStatus(`Saving “${DECISION_GUIDANCE[decision]}” for ${title}…`);
+    $("queue-decision-status").textContent = `Saving “${decisionText(decision)}”…`;
+    setStatus(`Saving “${decisionText(decision)}” for ${title}…`);
     reviewSession.replaceBundle(await submitDecision(entry, decision));
     if (!keepPosition) state.queueIndex += 1;
     state.queueKey = null;
     renderStudy();
     const next = currentEntry().entry;
     if (next?.item.evidence?.[0]) await focusCitation(next.item.evidence[0], false, false);
-    setStatus(`${title}: ${DECISION_GUIDANCE[decision]}.`);
+    setStatus(`${title}: ${decisionText(decision)}.`);
   } catch (error) {
     $("queue-decision-status").textContent = error.message;
     $("queue-decision-status").className = "queue-decision-status error";
     actionButtons.forEach((button) => { button.disabled = false; });
     setStatus(error.message, true);
   }
+}
+
+/** While annotating, a saved record counts as checked: it was just entered from the paper.
+ * A record marked Unsure stays so when it is edited. The server keeps its own decision rules.
+ */
+async function markSavedRecords(records) {
+  const open = [];
+  for (const { kind, id, decision = "verified" } of records) {
+    const entry = recordEntries().find(item => item.kind === kind && entityId(kind, item.item, item.index) === id);
+    if (!entry) continue;
+    try { reviewSession.replaceBundle(await submitDecision(entry, decision, "Set when saved in the annotation view")); }
+    catch (error) { open.push(`${entityTitle(kind, entry.item, entry.index)}: ${error.message}`); }
+  }
+  return open.length ? ` Saved, but not marked as checked: ${open.join("; ")}` : "";
+}
+
+/** Show what was just saved and offer the usual next step. */
+function showSaved(kind, recordKind, id, message, familyId = null) {
+  state.lastAddedKind = kind;
+  $("annotation-guidance").open = false;
+  state.nextStep = { message, actions: nextActions(kind, familyId) };
+  $("record-kind-filter").value = "all";
+  $("record-status-filter").value = "all";
+  state.queueKey = `${recordKind}:${id}`;
+  chooseNextKind();
+}
+
+function renderNextStep() {
+  const section = $("annotation-next");
+  section.hidden = !annotating() || !state.nextStep;
+  if (section.hidden) return section.replaceChildren();
+  section.replaceChildren(
+    element("strong", { text: state.nextStep.message }),
+    ...state.nextStep.actions.map(action => element("button", {
+      text: action.label, properties: { type: "button" },
+      events: { click: () => startRecord(action.kind, { familyId: action.familyId }) },
+    })),
+    element("button", { text: "Other record type…", properties: { type: "button" }, events: { click: () => {
+      document.querySelector(".add-record-menu").open = true;
+      $("new-record-kind").focus();
+    } } }),
+  );
+}
+
+/** Open the form of a record type; the J–V table is one of them. */
+async function startRecord(kind, { familyId = "" } = {}) {
+  if (kind === JV_TABLE) return openJvTable(familyId || "");
+  if (!leaveRecordEditor()) return;
+  document.querySelector(".add-record-menu").open = false;
+  await openPreparedRecord(kind, null, null, "add");
 }
 
 async function openPreparedRecord(kind, index, template, intent) {
@@ -1970,6 +2061,11 @@ function continueReclassification() {
 function renderNewRecordSources() {
   const kind = $("new-record-kind").value;
   const select = $("new-record-source");
+  const table = kind === JV_TABLE;
+  $("new-record-tip").textContent = table ? JV_TABLE_TIP : RECORD_GUIDANCE[kind].census;
+  select.closest("label").hidden = table;
+  $("add-record").textContent = table ? "Open table" : "Create draft";
+  if (table) return;
   const chosen = select.dataset.kind === kind ? select.value : "";
   const records = (state.bundle?.ground_truth[kind] || []).map((item, index) => ({
     id: entityId(kind, item, index), title: entityTitle(kind, item, index),
@@ -1986,6 +2082,7 @@ function renderNewRecordSources() {
 
 async function addMissingRecord() {
   const kind = $("new-record-kind").value;
+  if (kind === JV_TABLE) return openJvTable();
   const source = $("new-record-source").value;
   const template = source
     ? state.bundle.ground_truth[kind].find((item, index) => entityId(kind, item, index) === source) : null;
@@ -2003,7 +2100,7 @@ async function addMissingRecord() {
   } catch (error) { setStatus(`Could not prepare a new record: ${error.message}`, true); }
   finally {
     button.disabled = false;
-    button.textContent = "Create draft";
+    button.textContent = $("new-record-kind").value === JV_TABLE ? "Open table" : "Create draft";
   }
 }
 
@@ -2055,7 +2152,8 @@ function cancelPendingAction() {
 
 const currentRecordValue = () => { try { return recordEditor.value(); } catch { return null; } };
 
-async function saveRecord() {
+async function saveRecord({ another = false } = {}) {
+  const routine = state.mode;
   try {
     const value = recordEditor.value();
     const { kind, index } = recordEditor.edit;
@@ -2081,8 +2179,24 @@ async function saveRecord() {
       const problems = stabilityProblems(value);
       if (problems.length) throw new Error(`Not saved. ${problems.join(" ")}`);
     }
+    const previous = index == null ? "" : recordDecision(kind, value, index);
     await reviewSession.saveRecord({ edit: recordEditor.edit, value, citation, note });
     $("record-dialog").close();
+    if (routine === "annotate") {
+      const id = entityId(kind, value, index);
+      const decision = previous === "uncertain" ? "uncertain" : "verified";
+      const unmarked = await markSavedRecords([{ kind, id, decision }]);
+      const message = `Saved ${entityTitle(kind, value, index)}${unmarked ? "." : decision === "verified" ? " as checked." : "; it stays marked Unsure."}${unmarked}`;
+      if (index == null && !reclassifying) showSaved(kind, kind, id, message, kind === "device_families" ? id : null);
+      renderStudy();
+      setStatus(message, Boolean(unmarked));
+      if (another) {
+        await openPreparedRecord(kind, null, null, "add");
+        $("citation-block").value = blockId;
+        $("citation-quote").value = quote;
+      }
+      return;
+    }
     renderStudy();
     setStatus(reclassifying
       ? "Record type changed and saved. Review the updated record, then choose Matches source."
@@ -2168,10 +2282,10 @@ function chooseEvidence(block, prefix = "", showPage = true) {
   }
 }
 
-function openJvTable() {
-  document.querySelector(".add-record-menu").open = false;
+function openJvTable(familyId = "") {
   if (!leaveRecordEditor()) return;
-  jvTable.open();
+  document.querySelector(".add-record-menu").open = false;
+  jvTable.open({ familyId });
 }
 
 /** Each row becomes its own performance observation; saved one after another. */
@@ -2182,6 +2296,9 @@ async function saveJvTable() {
   button.disabled = true;
   let saved = 0;
   let deviceAdded = false;
+  const routine = state.mode;
+  const marked = [];
+  const added = (kind, item) => marked.push({ kind, id: entityId(kind, item, null) });
   try {
     if (device) {
       $("jv-status").textContent = `Saving the device ${device.label}…`;
@@ -2190,6 +2307,7 @@ async function saveJvTable() {
         value: device, citation, note: "Added with the J-V table",
       });
       deviceAdded = true;
+      added("individual_devices", device);
       jvTable.deviceSaved(device);
     }
     for (const observation of observations) {
@@ -2199,12 +2317,22 @@ async function saveJvTable() {
         value: observation, citation, note: "Added with the J-V table",
       });
       saved += 1;
+      added("performance_observations", observation);
     }
     $("jv-dialog").close();
+    if (routine === "annotate") {
+      const unmarked = await markSavedRecords(marked);
+      const message = `Saved ${deviceAdded ? `the device ${device.label} and ` : ""}${saved} performance observation${saved === 1 ? "" : "s"}${unmarked ? "." : " as checked."}${unmarked}`;
+      showSaved(JV_TABLE, marked[0].kind, marked[0].id, message);
+      renderStudy();
+      setStatus(message, Boolean(unmarked));
+      return;
+    }
     renderStudy();
     setStatus(`Added ${deviceAdded ? `the device ${device.label} and ` : ""}${saved} performance observation${saved === 1 ? "" : "s"}. Review them, then choose Matches source.`);
   } catch (error) {
     if (saved) jvTable.removeSaved(saved);
+    if (routine === "annotate") await markSavedRecords(marked);
     if (saved || deviceAdded) renderStudy();
     if (device && !deviceAdded) { $("jv-status").textContent = `The device was not saved: ${presentRequestError(error).message}`; return; }
     $("jv-status").textContent = `${deviceAdded ? `The device ${device.label} is saved and selected. ` : ""}${saved ? `Saved ${saved} row${saved === 1 ? "" : "s"}; they were removed from the table. ` : ""}Row ${saved + 1} was not saved: ${presentRequestError(error).message}`;
@@ -2218,7 +2346,7 @@ async function completeStage(stage) {
     renderStudy();
     if (stage === "inventory") setTab("records");
     if (stage === "fields") setTab("completeness");
-    setStatus(stage === "completeness" ? "Paper review completed." : `${humanLabel(stage)} completed.`);
+    setStatus(stage === "completeness" ? modeText().stageDone : `${humanLabel(stage)} completed.`);
   } catch (error) { setStatus(error.message, true); }
 }
 
@@ -2739,7 +2867,7 @@ async function importPaper(event) {
 const jvTable = createJvTable({ document, element, context: () => ({ bundle: state.bundle }), humanLabel });
 fillMaterialDatalists(document, element);
 const recordEditor = createRecordEditor({
-  document, element, context: () => ({ bundle: state.bundle, studySchema: state.studySchema }),
+  document, element, context: () => ({ bundle: state.bundle, studySchema: state.studySchema, mode: state.mode }),
   collections: COLLECTIONS, humanLabel, singularCollection, recordKey, recordReferences,
   entityTitle, linkedRecordSummary, reviewReferencedRecord, focusCitation,
   checkGrounding: async values => (await request(
@@ -2806,7 +2934,8 @@ $("show-unresolved").addEventListener("click", () => {
 });
 $("close-record").addEventListener("click", leaveRecordEditor);
 $("cancel-record").addEventListener("click", leaveRecordEditor);
-$("save-record").addEventListener("click", saveRecord);
+$("save-record").addEventListener("click", () => saveRecord());
+$("save-record-another").addEventListener("click", () => saveRecord({ another: true }));
 $("remove-record").addEventListener("click", removeRecord);
 $("confirm-merge").addEventListener("click", confirmMerge);
 $("continue-reclassify").addEventListener("click", continueReclassification);
@@ -2819,7 +2948,12 @@ $("jv-evidence-query").addEventListener("keydown", (event) => { if (event.key ==
 for (const prefix of ["", "jv-"]) {
   $(`${prefix}evidence-all`).addEventListener("change", () => searchEvidence(prefix));
 }
-$("add-jv-table").addEventListener("click", openJvTable);
+document.querySelectorAll("[data-workflow-mode]").forEach((button) => button.addEventListener("click", () => {
+  if (!state.bundle || button.dataset.workflowMode === state.mode) return;
+  rememberMode(localStorage, state.split, state.paperId, button.dataset.workflowMode);
+  setWorkflowMode(button.dataset.workflowMode);
+  renderStudy();
+}));
 $("save-jv").addEventListener("click", saveJvTable);
 $("close-jv").addEventListener("click", leaveRecordEditor);
 $("cancel-jv").addEventListener("click", leaveRecordEditor);

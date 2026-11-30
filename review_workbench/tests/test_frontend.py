@@ -113,10 +113,11 @@ def test_ui_allows_record_review_before_the_census():
     assert "submit-audit" in html
     assert "hasAudit()" in javascript
     assert "renderReviewQueue();" in javascript
-    assert "Review extracted records at any time" in javascript
+    modes = (APP / "workflow-mode.js").read_text(encoding="utf-8")
+    assert "Review extracted records at any time" in modes
     assert "model-assisted record review" not in javascript
     assert "renderQualityArtifacts()" in javascript
-    assert "Continue to record review" in javascript
+    assert "Continue to record review" in modes
     assert "Mark inventory reviewed" not in html
     assert "Blind inventory" not in javascript
 

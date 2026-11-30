@@ -4,6 +4,7 @@ import {
   STEP_PRESETS, applyStepCheck, citedValuesOf, copyMissingLayers, copySteps, recordConditionChecks, recordInheritedChecks,
   renewFamilyIdentifiers, splitPerTarget, stepCheckRequest, stepStatus, uncheckedConditions,
 } from "./process-templates.js";
+import { textFor } from "./workflow-mode.js";
 import { SUGGESTION_LISTS } from "./material-suggestions.js";
 import { createStabilityForm, prepareStabilityDraft, resetStabilityState } from "./stability-form.js";
 
@@ -242,6 +243,29 @@ export function createRecordEditor({
     return draft;
   }
 
+  /** Title, help and button wording of the open draft, in the current routine's words. */
+  function showLabels() {
+    const { kind, index, intent, value: item } = edit;
+    const text = textFor(context().mode);
+    const adding = index == null;
+    const removing = intent === "remove";
+    $("record-title").textContent = adding
+      ? text.addTitle(singularCollection(kind).toLowerCase())
+      : entityTitle(kind, item, index);
+    $("record-dialog-help").textContent = intent === "resolve-links"
+      ? "Before changing this record type, correct the records that link to it. The original record remains unchanged until you return and save the new type."
+      : intent === "copy" ? text.copyHelp
+        : removing
+          ? "Remove this record only if it should not exist in the ground truth. Linked records are never deleted automatically."
+          : adding ? text.addHelp : text.editHelp;
+    $("evidence-search-label").textContent = adding ? "Choose source evidence for this new record" : text.editEvidence;
+    $("mutation-note-label").textContent = removing ? "Reason for removal" : adding ? "Review note" : text.editNoteLabel;
+    $("mutation-note-help").textContent = removing ? "Required: explain why this record is not supported by the paper." : adding ? text.addNote : text.editNote;
+    $("mutation-note").placeholder = removing ? "Why should this record not exist?" : adding ? text.addPlaceholder : text.editPlaceholder;
+    $("save-record").textContent = adding ? text.addButton : text.editButton;
+    $("save-record-another").hidden = !(context().mode === "annotate" && ["add", "copy"].includes(intent));
+  }
+
   function openRecord(kind, index = null, template = null, intent = index == null ? "add" : "edit") {
     const source = template || (index == null ? newRecordDraft(kind) : context().bundle.ground_truth[kind][index]);
     const item = index == null && template ? copiedRecordDraft(kind, source) : structuredClone(source);
@@ -261,25 +285,9 @@ export function createRecordEditor({
     statusViews.clear();
     const opened = ++openedAt;
     $("record-kind").textContent = COLLECTIONS[kind];
-    $("record-title").textContent = index == null
-      ? `Add missing ${singularCollection(kind).toLowerCase()}`
-      : entityTitle(kind, item, index);
-    $("record-dialog-help").textContent = resolving
-      ? "Before changing this record type, correct the records that link to it. The original record remains unchanged until you return and save the new type."
-      : intent === "copy"
-      ? "This is a new record copied from the current one as a structurally valid starting point. The original stays unchanged. Check every copied value and its evidence before saving."
-      : intent === "remove"
-        ? "Remove this record only if it should not exist in the ground truth. Linked records are never deleted automatically."
-        : index == null
-          ? "Fill the missing record from the paper. The draft shape comes from the current schema; blank required fields must be completed before it can be saved."
-          : "Change only the fields that are wrong. The existing source evidence stays attached unless you replace it below.";
     $("record-json").value = JSON.stringify(item, null, 2);
     const adding = index == null;
-    $("evidence-search-label").textContent = adding ? "Choose source evidence for this new record" : "Source evidence for this correction";
-    $("mutation-note-label").textContent = intent === "remove" ? "Reason for removal" : adding ? "Review note" : "Reason for correction";
-    $("mutation-note-help").textContent = intent === "remove" ? "Required: explain why this record is not supported by the paper." : adding ? "Optional: explain why this record was missing." : "Explain what the extraction got wrong.";
-    $("mutation-note").placeholder = intent === "remove" ? "Why should this record not exist?" : adding ? "Why was this record added?" : "What did the extraction get wrong?";
-    $("save-record").textContent = adding ? "Add missing record" : "Save my correction";
+    showLabels();
     $("save-record").hidden = intent === "remove" || resolving;
     $("mutation-note").closest("label").hidden = resolving;
     const dialog = $("record-dialog");
@@ -297,7 +305,8 @@ export function createRecordEditor({
     const citation = item.evidence?.[0];
     $("citation-block").value = citation?.block_id || "";
     $("citation-quote").value = citation?.quote || "";
-    $("mutation-note").value = "";
+    const text = textFor(context().mode);
+    $("mutation-note").value = intent === "remove" ? text.removeDefaultNote : index == null ? "" : text.editDefaultNote;
     document.querySelector(".evidence-search").open = adding || !citation;
     if (kind === "device_families") checkOpenedSteps(opened);
     $("record-save-help").replaceChildren(
@@ -1108,6 +1117,8 @@ export function createRecordEditor({
   return {
     open: openRecord,
     setMode: setRecordEditorMode,
+    /** The routine changed while a draft is open: only its wording follows. */
+    relabel() { if (edit && $("record-dialog").open && edit.intent !== "reclassify") showLabels(); },
     newDraft: newRecordDraft,
     get edit() { return edit ? structuredClone(edit) : null; },
     /** Whether the open draft differs from what was loaded (unsaved work). */
