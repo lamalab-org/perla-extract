@@ -12,7 +12,7 @@ import {
 } from "./workflow-mode.js";
 import { fillMaterialDatalists } from "./material-suggestions.js";
 import { createFinalizationQueue } from "/adjudication.js";
-import { schemaCompatibilityMessage, reviewProgress, recordEvidenceSection } from "/review-state.js";
+import { schemaCompatibilityMessage, reviewProgress, recordEvidenceSection, sortByType } from "/review-state.js";
 
 const $ = (id) => document.getElementById(id);
 const REVIEW_TOKEN_KEY = "review-token";
@@ -1257,6 +1257,7 @@ function renderInventoryComparison() {
   $("inventory-comparison").replaceChildren(...comparison);
 }
 
+/** All records by type; within a type, records of one family or device stay together. */
 function recordEntries() {
   const truth = state.bundle.ground_truth;
   const entries = Object.fromEntries(Object.keys(COLLECTIONS).map((kind) => [kind, truth[kind].map((item, index) => ({ kind, item, index }))]));
@@ -1284,7 +1285,7 @@ function recordEntries() {
     entries.stability_tests.filter((entry) => entry.item[deviceField] === device.item[deviceField]).forEach(push);
   }
   Object.values(entries).flat().forEach(push);
-  return ordered;
+  return sortByType(ordered, Object.keys(COLLECTIONS));
 }
 
 function attentionReasons(entry) {
