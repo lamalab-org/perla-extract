@@ -851,14 +851,14 @@ change('stability-type', 'storage');
 assert.equal(editor.value().specimen_label, 'Control, storage');
 assert.deepEqual([editor.value().link_status, editor.value().family_id, editor.value().device_id], ['explicit_family_link', 'control', null]);
 field('stability-condition-temperature', '20');
-field('stability-condition-encapsulation', 'without any encapsulation');
-field('stability-point-0-time', 'over 22 h');
-field('stability-point-0-pce-retention', '89');
+field('stability-condition-encapsulation', 'bare cells');
+field('stability-point-0-time', 'more than 100 h');
+field('stability-point-0-pce-retention', '90');
 const value = editor.value();
 assert.deepEqual(value.conditions.map(item => [item.name, item.raw_value, item.value_number, item.unit]),
-  [['temperature', '20', 20, '°C'], ['encapsulation', 'without any encapsulation', null, null]]);
-assert.deepEqual([value.checkpoints[0].time.raw_value, value.checkpoints[0].time.value_number, value.checkpoints[0].time.unit], ['over 22 h', null, 'h']);
-assert.deepEqual(value.checkpoints[0].outcomes.map(item => [item.name, item.value_number, item.unit]), [['PCE retention', 89, '%']]);
+  [['temperature', '20', 20, '°C'], ['encapsulation', 'bare cells', null, null]]);
+assert.deepEqual([value.checkpoints[0].time.raw_value, value.checkpoints[0].time.value_number, value.checkpoints[0].time.unit], ['more than 100 h', null, 'h']);
+assert.deepEqual(value.checkpoints[0].outcomes.map(item => [item.name, item.value_number, item.unit]), [['PCE retention', 90, '%']]);
 assert.deepEqual(F.stabilityProblems(value), []);
 // A typed label is kept; a suggested one follows the choice.
 change('stability-subject', 'device:d1');
@@ -870,7 +870,7 @@ assert.deepEqual([editor.value().specimen_label, editor.value().link_status, edi
   ['aged cells', 'stability_specimen_only', null, null]);
 // Lifetimes and absolute values are further groups; an emptied value disappears.
 click('+ Time point: lifetime (T80, T90…)');
-field('stability-point-1-t80', '759');
+field('stability-point-1-t80', '600');
 assert.deepEqual(editor.value().checkpoints[1].outcomes.map(item => [item.name, item.unit]), [['T80', 'h']]);
 assert.equal(editor.value().checkpoints[1].time, null);
 field('stability-point-1-t80', '');

@@ -455,21 +455,21 @@ table.open();
 const $ = id => document.getElementById(id);
 const set = (id,value,event) => { $(id).value = value; $(id).fire(event); };
 assert.equal($('jv-new-device').hidden,false,'without devices the new-device fields are open');
-set('jv-cell-0-PCE','19','input');
-$('jv-citation-block').value = 'main-3'; $('jv-citation-quote').value = 'a PCE of 19%';
+set('jv-cell-0-PCE','21','input');
+$('jv-citation-block').value = 'main-3'; $('jv-citation-quote').value = 'a PCE of 21%';
 assert.match(table.collect().problems.join(' '),/Name the new device.*family.*kind of device/);
 set('jv-new-label','Target champion','input'); set('jv-new-family','f2','change'); set('jv-new-kind','champion','change');
-set('jv-new-area','0.09','input');
-assert.match(table.collect().problems.join(' '),/area "0.09" is not in the quote/);
-$('jv-citation-block').value = 'main-4'; $('jv-citation-quote').value = 'The 0.09 cm2 active area';
+set('jv-new-area','0.25','input');
+assert.match(table.collect().problems.join(' '),/area "0.25" is not in the quote/);
+$('jv-citation-block').value = 'main-4'; $('jv-citation-quote').value = 'The 0.25 cm2 active area';
 descendants($('jv-new-device')).find(node => node.textContent === 'Use selected evidence for the area').fire('click');
-$('jv-citation-block').value = 'main-3'; $('jv-citation-quote').value = 'a PCE of 19%';
+$('jv-citation-block').value = 'main-3'; $('jv-citation-quote').value = 'a PCE of 21%';
 const {device,observations,problems} = table.collect();
 assert.deepEqual(problems,[]);
 assert.deepEqual([device.device_id,device.family_id,device.label,device.champion_status,device.selection_basis],
   ['device-1','f2','Target champion','yes','champion']);
-assert.deepEqual(device.reported_properties,[{name:'active area',raw_value:'0.09',value_number:0.09,unit:'cm2',
-  evidence:[{block_id:'main-4',quote:'The 0.09 cm2 active area'}]}]);
+assert.deepEqual(device.reported_properties,[{name:'active area',raw_value:'0.25',value_number:0.25,unit:'cm2',
+  evidence:[{block_id:'main-4',quote:'The 0.25 cm2 active area'}]}]);
 assert.equal(observations[0].device_id,'device-1');
 // A saved device stays selected with its rows, so a retry does not add it again.
 bundle.ground_truth.individual_devices.push(device);

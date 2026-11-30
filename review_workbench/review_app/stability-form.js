@@ -52,8 +52,8 @@ export const STABILITY_TYPES = [
 
 /** Outcomes offered at a time point, as groups. */
 export const OUTCOME_GROUPS = [
-  { id: "retention", label: "Retained PCE", help: "Relative to the start, e.g. 89% of the initial PCE. Never converted to a PCE.",
-    fields: [field("PCE retention", "%", "89")] },
+  { id: "retention", label: "Retained PCE", help: "Relative to the start, e.g. 90% of the initial PCE. Never converted to a PCE.",
+    fields: [field("PCE retention", "%", "90")] },
   { id: "jv", label: "PCE, Voc, Jsc, FF", help: "Absolute values measured at this time.",
     fields: [field("PCE", "%", "18.5"), field("Voc", "V", "1.12"), field("Jsc", "mA cm-2", "22.5"), field("FF", "%", "78")] },
   { id: "lifetime", label: "Lifetime (T80, T90…)", help: "A printed lifetime; leave the time above empty.",
@@ -215,7 +215,7 @@ export function createStabilityForm({ element, test, families, devices, adding, 
   const current = subjectOf(test);
   if (!subjects.some(item => item.value === current)) subjects.push({ value: current, name: "", text: `Unavailable record (${current})` });
   const nameOf = value => subjects.find(item => item.value === value)?.name || "";
-  const label = element("input", { properties: { value: test.specimen_label || "", placeholder: "e.g. 1D/3D PSCs, storage", required: true } });
+  const label = element("input", { properties: { value: test.specimen_label || "", placeholder: "e.g. Control devices, storage", required: true } });
   label.id = "stability-label";
   label.addEventListener("input", () => { test.specimen_label = label.value; onChange(false); });
   const relabel = (subjectBefore, change) => {
@@ -349,7 +349,7 @@ export function createStabilityForm({ element, test, families, devices, adding, 
     }
     if (!shown.size && !checkpoint.outcomes.length) shown.add("retention");
     shownGroups.set(checkpoint, shown);
-    const time = element("input", { properties: { value: checkpoint.time?.raw_value ?? "", placeholder: "e.g. 1320 or over 22 h" }, attributes: { "aria-label": `Time of time point ${index + 1}` } });
+    const time = element("input", { properties: { value: checkpoint.time?.raw_value ?? "", placeholder: "e.g. 500 or more than 100 h" }, attributes: { "aria-label": `Time of time point ${index + 1}` } });
     time.id = `${prefix}-time`;
     const unit = element("input", { className: "process-unit", properties: { value: checkpoint.time ? checkpoint.time.unit ?? "" : "h", placeholder: "unit" }, attributes: { "aria-label": `Time unit of time point ${index + 1}` } });
     unit.id = `${prefix}-time-unit`;

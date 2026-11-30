@@ -404,10 +404,10 @@ def test_blocks_running_on_skip_notices_captions_and_typography():
     def block(text, kind="text"):
         return {"kind": kind, "text": text}
 
-    cut = block("We first introduced the ionic liquid, and its film after treatment (denoted as With-")
-    caption = block("Figure 1. Patterns of the pristine film and of the film after its treatment.")
-    cited = block("Deterioration of the surface and of the charge transport was reported before. [21]")
-    notice = block("1864564x, Downloaded from a library on a date; see the terms, Commons License")
+    cut = block("This invented paragraph is long enough to be prose and breaks off in the mid-")
+    caption = block("Figure 1. An invented caption that ends with a complete sentence of its own.")
+    cited = block("An invented paragraph whose sentence is complete and followed by a citation. [7]")
+    notice = block("0000000x, Downloaded from an invented publisher on some day, see its License")
     copy = block("Typography-preserving source fragments", "typography")
 
     assert blocks_running_on([cited, cut, caption, notice, copy]) == [cut, notice]
