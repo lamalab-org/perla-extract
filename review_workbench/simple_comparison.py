@@ -29,10 +29,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from perla_extract.study_extraction.artifacts import write_json_exclusive
 from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
+from review_workbench.comparison_scores import (
+    Checked,
+    estimated,
+    reviewer,
+    similarity,
+)
 from review_workbench.study_diffs import (
     Difference,
     Differences,
     Statement,
+    Tally,
     choose_questions,
     compile_differences,
 )
@@ -123,6 +130,7 @@ class QuestionSet(BaseModel):
     questions: list[Question]
     agreed: dict[ViewKey, int]
     available: dict[str, int]
+    tallies: dict[ViewKey, Tally] = {}
 
 
 class SimpleComparisonSource(BaseModel):
@@ -143,6 +151,8 @@ class SimpleComparisonSource(BaseModel):
     candidates: dict[Label, SimpleCandidate]
     reviewer_ids: list[str] = Field(min_length=1)
     differences: QuestionSet | None = None
+    # Whether reviewers see the scores after their final verdict.
+    show_results: bool = True
 
     @model_validator(mode="after")
     def validate_design(self) -> SimpleComparisonSource:
@@ -367,6 +377,7 @@ def build_simple_comparison(
     randomization_seed: str,
     differences: Differences,
     question_count: int = DEFAULT_QUESTIONS,
+    show_results: bool = True,
     source_hashes: dict[str, str] | None = None,
 ) -> SimpleComparisonSource:
     """Randomize A and B and the questions without storing the seed itself.
@@ -416,8 +427,12 @@ def build_simple_comparison(
             {reviewer.strip() for reviewer in reviewer_ids if reviewer.strip()}
         ),
         differences=QuestionSet(
-            questions=questions, agreed=differences.agreed, available=available
+            questions=questions,
+            agreed=differences.agreed,
+            available=available,
+            tallies=differences.tallies,
         ),
+        show_results=show_results,
     )
 
 
@@ -482,6 +497,12 @@ class SimpleComparisonService:
         )
         return {
             "two_steps": source.differences is not None,
+            "show_results": source.show_results,
+            "results": (
+                _results(source, preference)
+                if source.show_results and preference
+                else None
+            ),
             "evaluation": evaluation.model_dump(mode="json") if evaluation else None,
             "questions": questions,
             "comparison_id": comparison_id,
@@ -577,7 +598,7 @@ class SimpleComparisonService:
             {**common, "subheads": votes, "answers": answers}
         )
         self.storage.save_preference(preference)
-        return preference.model_dump(mode="json")
+        return self.open(comparison_id, reviewer_id)
 
     @staticmethod
     def _answers(questions: QuestionSet, answers: object) -> dict[str, Any]:
@@ -645,6 +666,7 @@ class SimpleComparisonService:
                     **item.model_dump(mode="json"),
                     "chosen_origin": origins[item.choice],
                     **self._first_choice(source, item, origins),
+                    "results": _results(source, item),
                     "subhead_origins": {
                         key: origins.get(vote.choice, vote.choice)  # type: ignore[call-overload]
                         for key, vote in item.subheads.items()
@@ -740,6 +762,44 @@ class SimpleComparisonService:
         }
 
 
+def _results(
+    source: SimpleComparisonSource, preference: SimplePreference
+) -> dict[str, Any]:
+    """The scores of one finished review, in terms of A and B."""
+
+    truth: Label = next(
+        label
+        for label, item in source.candidates.items()
+        if item.origin == "ground_truth"
+    )
+    sides: dict[Any, Label] = {"first": truth, "second": "B" if truth == "A" else "A"}
+    tallies = source.differences.tallies if source.differences else {}
+    if not tallies:
+        # Created before the counts were stored with the questions.
+        tallies = compile_differences(
+            source.candidates[sides["first"]].native_payload,
+            [],
+            source.candidates[sides["second"]].native_payload,
+            [],
+        ).tallies
+    checked = [
+        Checked(
+            subhead=question.difference.subhead,
+            kind=question.difference.kind,
+            stated_by=tuple(sorted(question.statements)),
+            outcomes=_outcomes(
+                question, preference.answers[question.difference.id].answer
+            ),
+        )
+        for question in (source.differences.questions if source.differences else [])
+    ]
+    return {
+        "similarity": similarity(tallies, sides),
+        "reviewer": reviewer(checked) if checked else None,
+        "estimated": estimated(tallies, sides, checked) if checked else None,
+    }
+
+
 def _outcomes(question: Question, answer: str) -> dict[Label, str]:
     """What one answer says about each extraction."""
 
@@ -784,7 +844,8 @@ def create_from_workbench(
 
     ``payload`` holds ``comparison_id``, ``paper_id``, ``split``, ``reviewer_ids``,
     ``randomization_seed``, optional ``paper`` metadata and ``question_count`` (how many
-    differences to ask about, as far as that many exist), and ``extractor``: either
+    differences to ask about, as far as that many exist), ``show_results`` (whether
+    reviewers see the scores at the end) and ``extractor``: either
     ``{"kind": "seed"}`` for the run the paper was imported from, or
     ``{"kind": "run", "extraction": {...}, "document": {...}}`` for another run.
     """
@@ -859,6 +920,7 @@ def create_from_workbench(
             truth, truth_blocks, extraction, extractor_blocks
         ),
         question_count=_question_count(payload.get("question_count")),
+        show_results=payload.get("show_results") is not False,
         source_hashes=source_hashes,
     )
 

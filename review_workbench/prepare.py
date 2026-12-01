@@ -55,6 +55,7 @@ def prepare(output: Path) -> Path:
         "review_workbench/adjudication.py",
         "review_workbench/completed_review.py",
         "review_workbench/ground_truth_export.py",
+        "review_workbench/comparison_scores.py",
         "review_workbench/expert_comparison.py",
         "review_workbench/feedback_export.py",
         "review_workbench/grounding_check.py",

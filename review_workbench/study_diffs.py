@@ -86,12 +86,37 @@ class Difference(BaseModel):
     statements: dict[Side, Statement]
 
 
+class Tally(BaseModel):
+    """How many statements of a subhead agree or differ, counted one by one.
+
+    A difference that is asked once may concern several records, and a missing record
+    may hold several values; the tally counts every one of them.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    agreed: int = 0
+    wording: int = 0
+    value: int = 0
+    first: int = 0
+    second: int = 0
+
+    def __add__(self, other: Tally) -> Tally:
+        return Tally(
+            agreed=self.agreed + other.agreed,
+            wording=self.wording + other.wording,
+            value=self.value + other.value,
+            first=self.first + other.first,
+            second=self.second + other.second,
+        )
+
+
 class Differences(BaseModel):
     """Every difference of two extractions, and how many values agree."""
 
     model_config = ConfigDict(extra="forbid")
     differences: list[Difference]
     agreed: dict[ViewKey, int]
+    tallies: dict[ViewKey, Tally] = {}
 
 
 # ---- Comparing values ----
@@ -263,6 +288,8 @@ class _Found:
     evidence: dict[Side, list[dict[str, Any]]]
     places: list[str] = field(default_factory=list)
     item: _Item | None = None
+    # How many values a missing record holds.
+    weight: int = 1
 
 
 class _Compiler:
@@ -270,6 +297,7 @@ class _Compiler:
         self.sides = (first, second)
         self.found: list[_Found] = []
         self.agreed: Counter[ViewKey] = Counter()
+        self.unasked: dict[ViewKey, list[int]] = defaultdict(lambda: [0, 0])
         self.mentioned = tuple(
             _squashed(json.dumps(_stated(side.study), ensure_ascii=False))
             for side in self.sides
@@ -288,6 +316,7 @@ class _Compiler:
         texts: Sequence[str | None],
         evidence: Sequence[list[dict[str, Any]]],
         item: _Item | None = None,
+        weight: int = 1,
     ) -> None:
         stated = {side: text for side, text in zip(SIDES, texts) if text}
         if stated:
@@ -300,6 +329,7 @@ class _Compiler:
                     texts=stated,
                     evidence=dict(zip(SIDES, evidence)),
                     item=item,
+                    weight=weight,
                 )
             )
 
@@ -434,12 +464,21 @@ class _Compiler:
         subject: str,
         text: str,
         evidence: list[dict[str, Any]],
+        weight: int = 1,
     ) -> None:
         sides: list[str | None] = [None, None]
         sides[index] = text
         all_evidence: list[list[dict[str, Any]]] = [[], []]
         all_evidence[index] = evidence
-        self.add("missing", subhead, subject, text, sides, all_evidence)
+        self.add(
+            "missing",
+            subhead,
+            subject,
+            text,
+            sides,
+            all_evidence,
+            weight=max(1, weight),
+        )
 
     # ---- Pairing records ----
 
@@ -585,6 +624,12 @@ class _Compiler:
                     "device family",
                     f"{text}: {stack}" if stack else text,
                     family.get("evidence") or [],
+                    weight=len(family.get("layers") or []),
+                )
+                # Its steps are part of the missing family, not further questions.
+                self.unasked["fabrication"][index] += sum(
+                    len(step.get("conditions") or [])
+                    for step in family.get("processing_steps") or []
                 )
 
     def _pair_layers(
@@ -871,6 +916,7 @@ class _Compiler:
                     f"{self._observation(item)} of device “{label}”",
                     self._values(item),
                     item.get("evidence") or [],
+                    weight=_size(item),
                 )
             for device in alone[index]:
                 self.missing_record(
@@ -1016,6 +1062,7 @@ class _Compiler:
                     f"population “{item.get('label')}”{size}",
                     self._values(item),
                     item.get("evidence") or [],
+                    weight=_size(item),
                 )
 
     def compile_stability(self) -> None:
@@ -1069,6 +1116,8 @@ class _Compiler:
                     f"stability test of “{test.get('specimen_label')}”",
                     f"{conditions}: {points}" if conditions else points,
                     test.get("evidence") or [],
+                    weight=len(test.get("conditions") or [])
+                    + sum(_size(point) for point in test.get("checkpoints") or []),
                 )
 
     def _compare_checkpoints(
@@ -1115,6 +1164,7 @@ class _Compiler:
                     name,
                     _checkpoint(point),
                     point.get("evidence") or [],
+                    weight=_size(point),
                 )
 
     # ---- Result ----
@@ -1151,6 +1201,20 @@ class _Compiler:
                 [f"{f.subject}: {f.item.shown}" for f in pair if f.item],
                 [pair[0].evidence["first"], pair[1].evidence["second"]],
             )
+
+    def tallies(self) -> dict[ViewKey, Tally]:
+        result: dict[ViewKey, Tally] = defaultdict(Tally)
+        for subhead, count in self.agreed.items():
+            result[subhead] += Tally(agreed=count)
+        for subhead, (first, second) in self.unasked.items():
+            result[subhead] += Tally(first=first, second=second)
+        for item in self.found:
+            if item.kind == "missing":
+                side = next(iter(item.texts))
+                result[item.subhead] += Tally(**{side: item.weight})
+            else:
+                result[item.subhead] += Tally(**{item.kind: 1})
+        return dict(sorted(result.items()))
 
     def result(self) -> Differences:
         self._moved_values()
@@ -1203,6 +1267,7 @@ class _Compiler:
                 unique.values(), key=lambda d: (KINDS.index(d.kind), d.subhead, d.id)
             ),
             agreed={key: count for key, count in sorted(self.agreed.items())},
+            tallies=self.tallies(),
         )
 
 
@@ -1219,6 +1284,15 @@ def _stated(value: object, key: str = "") -> object:
     if isinstance(value, list):
         return [_stated(item, key) for item in value]
     return value
+
+
+def _size(record: dict[str, Any]) -> int:
+    """How many values a measurement, population or checkpoint holds."""
+
+    return sum(
+        len(record.get(name) or [])
+        for name in ("metrics", "measurement_conditions", "outcomes", "conditions")
+    ) + bool(record.get("time"))
 
 
 def _overlap_numbers(a: set[float], b: set[float]) -> float:

@@ -217,7 +217,32 @@ were correct, wrong, less accurate, missed or rightly absent. These counts descr
 checked sample; the numbers of available differences and of agreeing values are given
 with them.
 
-Comparisons created before page 2 existed keep their single submission.
+Votes and answers colour both sides: better (green), worse (red), equal (blue) and
+cannot judge (hatched), always together with words.
+
+### Page 3: results
+
+After the final verdict, a results page shows scores. It can be switched off
+when the comparison is created. It never shows which extraction is the ground truth.
+Pointing at a score, or focusing it, shows how it was calculated with its counts.
+
+- **Similarity**, per domain, takes A as true and scores B on the left, and the reverse on the right.
+  Equal values and statements in other words count as alike, another value counts
+  against precision and recall, and a statement of one side only counts against one of
+  them. This uses the content-based pairing of `study_diffs` and is more lenient than
+  `perla-evaluate`, whose scores it does not replace.
+- **Reviewer precision and recall** use only the answers of page 2, over all domains.
+  Precision is the share of an extraction's checked statements that were found correct;
+  recall is the share of confirmed facts that it states correctly. "Cannot judge" and
+  "neither" add no fact, and "correct but not relevant" is not required of the other
+  extraction. Domains have too few questions for scores of their own, so they show
+  counts of correct, wrong and missed statements instead.
+- **Estimate for the whole paper** extends the shares of every kind of difference to all
+  differences of that kind and takes agreeing values as correct. It is left out when a
+  kind that occurs was not checked. With few questions it is rough.
+
+Comparisons created before page 2 existed keep their single submission and show only
+the similarity.
 Comparisons created before subheads existed keep their frozen prose and single vote.
 
 ### Blinding

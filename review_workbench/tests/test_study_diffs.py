@@ -237,14 +237,33 @@ def test_a_whole_record_is_one_missing_difference():
     ]
 
 
+def test_the_tally_counts_every_value_of_a_missing_record():
+    second = study("y")
+    second["individual_devices"].pop()
+    second["performance_observations"].pop()
+
+    tally = compile_differences(study(), BLOCKS, second, BLOCKS).tallies["metrics"]
+
+    # Two metrics and one condition agree for one scan and are missing for the other.
+    assert tally.model_dump() == {
+        "agreed": 3,
+        "wording": 0,
+        "value": 0,
+        "first": 3,
+        "second": 0,
+    }
+
+
 def test_the_same_difference_of_several_records_is_asked_once():
     second = study("y")
     for item in second["performance_observations"]:
         item["measurement_conditions"].append(value("mask", "yes"))
 
     (difference,) = compare(study(), second)
+    tally = compile_differences(study(), BLOCKS, second, BLOCKS).tallies["metrics"]
 
     assert difference.records == 2
+    assert tally.second == 2
     assert difference.subject.endswith("(and 1 more)")
 
 

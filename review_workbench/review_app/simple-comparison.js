@@ -1,7 +1,8 @@
 import {
   alignBlocks, citationLineIndexes, doiFromPaperId, missingVotes, paperFromCrossref,
-  openQuestions, questionTexts, renderBlock, renderReferences, sectionsOf, sourceName,
-  statementBlocks,
+  openQuestions, questionTexts, renderBlock, renderCountTable, renderReferences,
+  renderScoreTable, sectionsOf,
+  sideMarks, sourceName, statementBlocks, voteText,
 } from "./simple-view.js";
 
 const $ = (id) => document.getElementById(id);
@@ -186,6 +187,7 @@ async function openComparison(id) {
   renderComparison();
   renderDecision();
   renderQuestions();
+  renderResults();
   showStep(state.current.evaluation ? 2 : 1);
   renderList();
   setCitationStatus("Click underlined text in A or B to see its quote in the paper. Click again for its next quote.");
@@ -238,7 +240,10 @@ function renderComparison() {
         label, row[label] && renderBlock(document, row[label], options[label]),
       ])), (row.A || row.B).kind === "heading" ? "heading-row" : "", (row.A || row.B).kind === "details" ? `${(row.A || row.B).label} (none)` : "–"));
     }
-    if (state.current.voted_subheads.includes(section.key)) node.append(voteBar(section));
+    if (state.current.voted_subheads.includes(section.key)) {
+      node.append(voteBar(section));
+      markVote(node, section.key);
+    }
     return node;
   }));
   $("references").replaceChildren(...comparisonRow(Object.fromEntries(LABELS.map((label) => [
@@ -252,6 +257,29 @@ function renderComparison() {
     return button;
   }));
   $("comparison-scroll").scrollTop = 0;
+}
+
+/** Colour the cells of both columns, and name the choice in the heading. */
+function markSides(root, choice, sides, attribute) {
+  const marks = sideMarks(choice, sides);
+  root.querySelectorAll(`[data-${attribute}]`).forEach((node) => {
+    const mark = marks[node.dataset[attribute]];
+    if (mark) node.dataset.mark = mark;
+    else delete node.dataset.mark;
+  });
+}
+
+function markVote(node, key) {
+  const choice = state.votes[key]?.choice;
+  markSides(node, choice, LABELS, "label");
+  const title = node.querySelector("h3");
+  title.querySelector(".vote-badge")?.remove();
+  if (choice) title.append(element("span", `vote-badge vote-${choice}`, voteText(choice)));
+}
+
+/** The overall choice colours the column titles, which stay in view. */
+function markOverall() {
+  markSides($("comparison-titles"), document.querySelector('input[name="choice"]:checked')?.value, LABELS, "label");
 }
 
 /** Open or close a collapsed part on both sides, and remember that it was opened. */
@@ -288,7 +316,12 @@ function voteBar(section) {
     input.name = `vote-${section.key}`;
     input.value = value;
     input.checked = vote(section.key).choice === value;
-    input.onchange = () => { vote(section.key).choice = value; saveDraft(); renderProgress(); };
+    input.onchange = () => {
+      vote(section.key).choice = value;
+      markVote($(`subhead-${section.key}`), section.key);
+      saveDraft();
+      renderProgress();
+    };
     label.append(input, document.createTextNode(` ${text}`));
     choices.append(label);
   }
@@ -365,22 +398,64 @@ function renderDecision() {
   $("justification").value = entered?.justification || "";
   $("submit-choice").textContent = submitted ? "Evaluation submitted" : twoSteps ? "Submit and check differences" : "Submit all votes";
   setStatus(submitted ? `You chose ${submitted.choice} overall. Submitted votes cannot be changed.` : "", submitted ? "done" : "");
+  markOverall();
   renderProgress();
 }
 
 // ---- Page 2: differences and final verdict ----
 
 function showStep(step) {
-  const { two_steps: twoSteps, evaluation } = state.current;
-  state.step = twoSteps && evaluation ? step : 1;
+  const { two_steps: twoSteps, evaluation, results, show_results: showResults } = state.current;
+  const open = { 1: true, 2: twoSteps && Boolean(evaluation), 3: Boolean(results) };
+  state.step = open[step] ? step : 1;
   $("decision").hidden = state.step !== 1;
   $("verdict").hidden = state.step !== 2;
-  document.querySelectorAll(".step-tabs").forEach((tabs) => { tabs.hidden = !twoSteps; });
+  $("results").hidden = state.step !== 3;
+  document.querySelectorAll(".step-tabs").forEach((tabs) => { tabs.hidden = !twoSteps && !results; });
   document.querySelectorAll(".step-tabs button").forEach((button) => {
-    button.setAttribute("aria-current", String(Number(button.dataset.step) === state.step));
-    button.disabled = button.dataset.step === "2" && !evaluation;
-    button.title = button.disabled ? "Submit your evaluation on page 1 first." : "";
+    const number = Number(button.dataset.step);
+    button.hidden = (number === 2 && !twoSteps) || (number === 3 && !showResults);
+    button.setAttribute("aria-current", String(number === state.step));
+    button.disabled = !open[number];
+    button.title = open[number] ? "" : number === 2 ? "Submit your evaluation on page 1 first." : "Submit your final verdict first.";
   });
+}
+
+// ---- Page 3: scores ----
+
+function renderResults() {
+  const { results } = state.current;
+  if (!results) return;
+  $("similarity-scores").replaceChildren(renderScoreTable(document, {
+    groups: [{ key: "A_true", title: "If A is true: scores of B" }, { key: "B_true", title: "If B is true: scores of A" }],
+    metrics: [["precision", "Precision"], ["recall", "Recall"], ["f1", "F1"]],
+    rows: results.similarity,
+  }));
+  $("reviewer-results").hidden = !results.reviewer;
+  if (!results.reviewer) return;
+  $("reviewer-scores").replaceChildren(renderScoreTable(document, {
+    heading: "Based on",
+    groups: LABELS.map((label) => ({ key: label, title: `Extraction ${label}` })),
+    metrics: [["precision", "Precision"], ["recall", "Recall"]],
+    rows: [
+      { key: "checked", title: "Checked differences", ...results.reviewer.scores },
+      { key: "estimate", title: "Whole paper (estimate)", ...results.estimated },
+    ],
+  }));
+  $("reviewer-counts").replaceChildren(renderCountTable(document, {
+    groups: [
+      { title: "Questions", columns: [
+        ["Asked", "Differences you checked in this domain", (row) => row.questions],
+        ["Cannot judge", "Questions you could not decide; they count for neither side", (row) => row.undecided],
+      ] },
+      ...LABELS.map((label) => ({ title: `Extraction ${label}`, columns: [
+        ["Correct", `Statements of ${label} you found correct, including less accurate wording`, (row) => row[label].correct],
+        ["Wrong", `Statements of ${label} you found wrong or not in the paper`, (row) => row[label].wrong],
+        ["Missed", `Facts you confirmed that ${label} does not state`, (row) => row[label].missed],
+      ] })),
+    ],
+    rows: results.reviewer.counts,
+  }));
 }
 
 function questionCard(question, index) {
@@ -393,11 +468,15 @@ function questionCard(question, index) {
   const body = element("div", "question-body prose");
   const where = question.records > 1 ? ` · concerns ${question.records} records` : "";
   body.append(element("p", "muted", `${subhead}${where}`), element("p", "decision-question", texts.title));
-  for (const { block, references } of statementBlocks(question)) {
+  const statements = statementBlocks(question);
+  const sides = statements.map((_, position) => String(position + 1));
+  const mark = () => markSides(card, state.answers[question.id]?.answer, sides, "statement");
+  statements.forEach(({ block, references }, position) => {
     const statement = element("div", "statement");
+    statement.dataset.statement = String(position + 1);
     statement.append(renderBlock(document, block, { label: block.label, references, onCite: showCitation }));
     body.append(statement);
-  }
+  });
   const fields = element("fieldset", "vote-bar");
   fields.disabled = Boolean(preference);
   fields.append(element("legend", "visually-hidden", `Your answer to question ${index + 1}`));
@@ -405,6 +484,7 @@ function questionCard(question, index) {
   const given = state.answers[question.id] || { answer: null, comment: "" };
   const update = (change) => {
     state.answers[question.id] = { answer: null, comment: "", ...state.answers[question.id], ...change };
+    mark();
     saveDraft();
     renderVerdict();
   };
@@ -429,6 +509,7 @@ function questionCard(question, index) {
   comment.onkeydown = (event) => { if (event.key === "Enter") event.preventDefault(); };
   fields.append(choices, comment);
   card.append(body, fields);
+  mark();
   return card;
 }
 
@@ -478,12 +559,14 @@ async function submitVerdict(event) {
   setVerdictStatus("Submitting…");
   try {
     const known = new Set(state.current.questions.map((question) => question.id));
-    state.current.preference = await postJson("preference", {
+    state.current = await postJson("preference", {
       answers: Object.fromEntries(Object.entries(state.answers).filter(([id]) => known.has(id))),
       choice, justification,
     });
     try { localStorage.removeItem(draftKey()); } catch { /* storage is optional */ }
     renderQuestions();
+    renderResults();
+    showStep(state.current.results ? 3 : 2);
     await refreshList();
   } catch (error) { setVerdictStatus(error.message, "error"); }
 }
@@ -662,15 +745,14 @@ async function submitChoice(event) {
       choice, justification,
     });
     try { localStorage.removeItem(draftKey()); } catch { /* storage is optional */ }
-    if (twoSteps) {
-      state.current = submitted;
-      state.activeSeconds = 0;
-      state.draft = null;
-    } else state.current.preference = submitted;
+    state.current = submitted;
+    state.activeSeconds = 0;
+    state.draft = null;
     document.querySelectorAll("#subheads .vote-bar").forEach((bar) => { bar.disabled = true; });
     renderDecision();
     renderQuestions();
-    showStep(2);
+    renderResults();
+    showStep(twoSteps ? 2 : state.current.results ? 3 : 1);
     await refreshList();
   } catch (error) { setStatus(error.message, "error"); }
 }
@@ -741,6 +823,7 @@ async function createComparison(event) {
         },
         reviewer_ids: data.get("reviewer_ids").split(",").map((value) => value.trim()).filter(Boolean),
         randomization_seed: data.get("randomization_seed"),
+        show_results: data.has("show_results"),
         question_count: Number(data.get("question_count")),
       }),
     });
@@ -781,7 +864,7 @@ $("previous-page").onclick = () => { if (state.page > 1) showPage(state.source, 
 $("next-page").onclick = () => { if (state.page < state.pageCount) showPage(state.source, state.page + 1); };
 $("page-number").onchange = () => showPage(state.source, Math.max(1, Math.min(state.pageCount, Number($("page-number").value) || 1)));
 $("justification").oninput = saveDraft;
-document.querySelectorAll('input[name="choice"]').forEach((input) => { input.onchange = saveDraft; });
+document.querySelectorAll('input[name="choice"]').forEach((input) => { input.onchange = () => { markOverall(); saveDraft(); }; });
 window.addEventListener("pagehide", saveDraft);
 $("splitter").addEventListener("pointerdown", startResize);
 $("splitter").addEventListener("keydown", (event) => {
@@ -790,6 +873,19 @@ $("splitter").addEventListener("keydown", (event) => {
   setPaperHeight($("paper-panel").getBoundingClientRect().height + (event.key === "ArrowDown" ? 40 : -40));
 });
 document.querySelectorAll(".candidate-tabs [data-show]").forEach((tab) => { tab.onclick = () => showTab(tab.dataset.show); });
+// Tooltips are placed next to their score and kept inside the window.
+function placeTip(event) {
+  const score = event.target.closest?.(".score");
+  if (!score) return;
+  const tip = score.querySelector(".score-tip");
+  const box = score.getBoundingClientRect();
+  const width = Math.min(340, window.innerWidth * 0.86);
+  tip.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, box.right - width))}px`;
+  const below = box.bottom + 6 + tip.offsetHeight < window.innerHeight;
+  tip.style.top = below ? `${box.bottom + 6}px` : `${Math.max(8, box.top - tip.offsetHeight - 6)}px`;
+}
+for (const kind of ["mouseover", "focusin"]) $("results").addEventListener(kind, placeTip);
+
 $("decision").onsubmit = submitChoice;
 $("verdict").onsubmit = submitVerdict;
 $("verdict-justification").oninput = saveDraft;

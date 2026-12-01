@@ -14,6 +14,7 @@ class FakeNode {
   constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {};
     this.listeners = {}; this.className = ''; this._text = ''; }
   append(...nodes) { this.children.push(...nodes); }
+  style = { setProperty: (name, value) => { this.styles = { ...this.styles, [name]: value }; } };
   setAttribute(name, value) { this.attributes[name] = String(value); }
   addEventListener(name, callback) { this.listeners[name] = callback; }
   click() { this.listeners.click?.(); }
@@ -34,7 +35,7 @@ def run_javascript(script: str) -> None:
         "import assert from 'node:assert/strict';\n"
         "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, missingVotes, "
         "openQuestions, paperFromCrossref, questionTexts, renderBlock, renderReferences, "
-        "sectionsOf, statementBlocks } from "
+        "renderCountTable, renderScoreTable, sectionsOf, sideMarks, statementBlocks, voteText } from "
         f"{json.dumps(module)};\n"
     )
     result = subprocess.run(
@@ -209,4 +210,50 @@ assert.deepEqual(second.block.segments[0].citations, []);
 assert.equal(statementBlocks({...question, kind: 'missing', statements: [question.statements[0]]})[0].block.label, 'Statement');
 for (const kind of ['value', 'missing', 'wording']) assert.ok(questionTexts({kind, answers: ['cannot_judge']}).title);
 assert.equal(openQuestions([question, {id: 'r'}], {q: {answer: '1'}, r: {answer: null, comment: 'x'}}), 1);
+""")
+
+
+def test_votes_and_answers_mark_both_sides():
+    run_javascript("""
+assert.deepEqual(sideMarks('A'), {A: 'better', B: 'worse'});
+assert.deepEqual(sideMarks('equal'), {A: 'equal', B: 'equal'});
+assert.deepEqual(sideMarks('cannot_judge'), {A: 'unclear', B: 'unclear'});
+assert.deepEqual(sideMarks(null), {A: null, B: null});
+assert.deepEqual(sideMarks('2', ['1', '2']), {1: 'worse', 2: 'better'});
+assert.deepEqual(sideMarks('both', ['1', '2']), {1: 'better', 2: 'better'});
+assert.deepEqual(sideMarks('neither', ['1', '2']), {1: 'worse', 2: 'worse'});
+assert.deepEqual(sideMarks('correct', ['1']), {1: 'better'});
+assert.deepEqual(sideMarks('not_in_paper', ['1']), {1: 'worse'});
+assert.equal(voteText('B'), 'B is better');
+assert.equal(voteText(null), '');
+""")
+
+
+def test_scores_show_a_percentage_and_explain_themselves():
+    run_javascript("""
+const score = value => ({value, explanation: 'how it was calculated'});
+const table = renderScoreTable(fakeDocument, {
+  groups: [{key: 'A', title: 'Extraction A'}, {key: 'B', title: 'Extraction B'}],
+  metrics: [['precision', 'Precision']],
+  rows: [{key: 'metrics', title: 'Device metrics', A: {precision: score(0.666)}, B: {precision: score(null)}},
+    {key: 'total', title: 'All domains', A: {precision: score(0)}, B: {precision: score(1)}}],
+});
+const scores = all(table).filter(n => (n.className || '').split(' ').includes('score'));
+assert.deepEqual(scores.map(n => n.children[0].textContent), ['67%', '–', '0%', '100%']);
+assert.equal(scores[0].attributes['aria-label'], 'Precision, Extraction A, Device metrics: 67%. how it was calculated');
+assert.equal(scores[0].children[1].textContent, 'how it was calculated');
+assert.equal(scores[0].tabIndex, 0);
+assert.equal(all(table).filter(n => n.className === 'score-total').length, 1);
+""")
+
+
+def test_counts_are_plain_numbers_with_explained_headings():
+    run_javascript("""
+const table = renderCountTable(fakeDocument, {
+  groups: [{title: 'Extraction A', columns: [['Correct', 'found correct', row => row.A.correct], ['Wrong', 'found wrong', row => row.A.wrong]]}],
+  rows: [{key: 'metrics', title: 'Device metrics', A: {correct: 2, wrong: 0}}, {key: 'total', title: 'All domains', A: {correct: 2, wrong: 0}}],
+});
+assert.deepEqual(all(table).filter(n => n.tag === 'td').map(n => n.textContent), ['2', '0', '2', '0']);
+assert.equal(all(table).find(n => n.textContent === 'Wrong' && n.tag === 'th').title, 'found wrong');
+assert.equal(all(table).filter(n => n.className === 'score-total').length, 1);
 """)

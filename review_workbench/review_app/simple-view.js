@@ -297,3 +297,103 @@ export function statementBlocks(question) {
 export function openQuestions(questions, answers) {
   return questions.filter(question => !answers[question.id]?.answer).length;
 }
+
+/**
+ * How a vote or an answer marks each side: "better", "worse", "equal", "unclear" or null.
+ *
+ * ``sides`` are the names of both columns, for example A and B or statement 1 and 2.
+ */
+export function sideMarks(choice, sides = ["A", "B"]) {
+  const both = mark => Object.fromEntries(sides.map(side => [side, mark]));
+  if (sides.includes(choice)) return Object.fromEntries(sides.map(side => [side, side === choice ? "better" : "worse"]));
+  return both({
+    equal: "equal", both: "better", neither: "worse", cannot_judge: "unclear",
+    correct: "better", wrong: "worse", not_in_paper: "worse", not_relevant: "equal",
+  }[choice] || null);
+}
+
+/** Words for the marks, so that colour is never the only signal. */
+export function voteText(choice) {
+  return { A: "A is better", B: "B is better", equal: "Equal", cannot_judge: "Cannot judge" }[choice] || "";
+}
+
+/** One score as a focusable value whose tooltip explains how it was calculated. */
+export function renderScore(document, name, score) {
+  const make = maker(document);
+  const known = score.value != null;
+  const node = make("span", `score${known ? "" : " score-missing"}`);
+  node.tabIndex = 0;
+  node.setAttribute("aria-label", `${name}: ${known ? `${Math.round(100 * score.value)}%` : "not defined"}. ${score.explanation}`);
+  if (known) node.style.setProperty("--share", `${100 * score.value}%`);
+  node.append(
+    make("span", "score-value", known ? `${Math.round(100 * score.value)}%` : "–"),
+    make("span", "score-tip", score.explanation),
+  );
+  return node;
+}
+
+/** A table of scores: one row per domain, grouped columns for the two sides. */
+export function renderScoreTable(document, { groups, metrics, rows, heading = "Domain" }) {
+  const make = maker(document);
+  const table = make("table", "score-table");
+  const top = make("tr", "");
+  top.append(make("th", ""));
+  const second = make("tr", "");
+  second.append(make("th", "", heading));
+  for (const group of groups) {
+    const head = make("th", "score-group", group.title);
+    head.colSpan = metrics.length;
+    top.append(head);
+    metrics.forEach(([, name], index) => second.append(make("th", index ? "" : "score-first", name)));
+  }
+  const thead = make("thead", "");
+  thead.append(top, second);
+  const body = make("tbody", "");
+  for (const row of rows) {
+    const line = make("tr", row.key === "total" ? "score-total" : "");
+    line.append(make("th", "", row.title));
+    for (const group of groups) {
+      metrics.forEach(([key, name], index) => {
+        const cell = make("td", index ? "" : "score-first");
+        cell.append(renderScore(document, `${name}, ${group.title}, ${row.title}`, row[group.key][key]));
+        line.append(cell);
+      });
+    }
+    body.append(line);
+  }
+  table.append(thead, body);
+  return table;
+}
+
+/** Plain numbers per domain; ``columns`` of a group are [heading, explanation, value of a row]. */
+export function renderCountTable(document, { groups, rows }) {
+  const make = maker(document);
+  const table = make("table", "score-table");
+  const top = make("tr", "");
+  top.append(make("th", ""));
+  const second = make("tr", "");
+  second.append(make("th", "", "Domain"));
+  for (const group of groups) {
+    const head = make("th", "score-group", group.title);
+    head.colSpan = group.columns.length;
+    top.append(head);
+    group.columns.forEach(([name, explanation], index) => {
+      const cell = make("th", index ? "" : "score-first", name);
+      cell.title = explanation;
+      second.append(cell);
+    });
+  }
+  const thead = make("thead", "");
+  thead.append(top, second);
+  const body = make("tbody", "");
+  for (const row of rows) {
+    const line = make("tr", row.key === "total" ? "score-total" : "");
+    line.append(make("th", "", row.title));
+    for (const group of groups) {
+      group.columns.forEach(([, , value], index) => line.append(make("td", index ? "" : "score-first", String(value(row)))));
+    }
+    body.append(line);
+  }
+  table.append(thead, body);
+  return table;
+}

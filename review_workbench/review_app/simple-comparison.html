@@ -78,6 +78,7 @@
             <div class="step-tabs" hidden>
               <button type="button" data-step="1">Page 1 · Compare</button>
               <button type="button" data-step="2">Page 2 · Check differences</button>
+              <button type="button" data-step="3">Page 3 · Results</button>
             </div>
             <div class="candidate-tabs" role="tablist">
               <button type="button" role="tab" data-show="A" aria-selected="true">Extraction A</button>
@@ -117,6 +118,7 @@
             <div class="step-tabs" hidden>
               <button type="button" data-step="1">Page 1 · Compare</button>
               <button type="button" data-step="2">Page 2 · Check differences</button>
+              <button type="button" data-step="3">Page 3 · Results</button>
             </div>
             <span class="bar-space"></span>
             <span id="question-progress" class="pill" role="status"></span>
@@ -144,6 +146,29 @@
             </section>
           </div>
         </form>
+        <section id="results" class="simple-candidates" aria-label="Results" hidden>
+          <div class="comparison-bar">
+            <div class="step-tabs" hidden>
+              <button type="button" data-step="1">Page 1 · Compare</button>
+              <button type="button" data-step="2">Page 2 · Check differences</button>
+              <button type="button" data-step="3">Page 3 · Results</button>
+            </div>
+          </div>
+          <div class="comparison-scroll" tabindex="0">
+            <section class="overall">
+              <h3>How alike are A and B?</h3>
+              <p class="muted">Takes one extraction as true and scores the other against it. Lenient: labels do not matter, and the same statement in other words counts as equal. Point at a score to see how it was calculated.</p>
+              <div id="similarity-scores" class="score-wrap"></div>
+            </section>
+            <section id="reviewer-results" class="overall">
+              <h3>Which is right, according to your answers?</h3>
+              <p class="muted">Over all domains. The first row uses only the differences you checked on page 2; values that agree were not checked, so it is usually lower than for the whole paper. The estimate extends your answers to all differences and takes agreeing values as correct.</p>
+              <div id="reviewer-scores" class="score-wrap"></div>
+              <p class="muted">Your answers per domain, as counts.</p>
+              <div id="reviewer-counts" class="score-wrap"></div>
+            </section>
+          </div>
+        </section>
       </section>
     </main>
   </div>
@@ -176,6 +201,7 @@
           <label class="wide">DOI<input name="doi" /></label>
         </fieldset>
         <label>Differences to check<input name="question_count" type="number" min="0" max="100" value="12" required /></label>
+        <label class="create-check"><input name="show_results" type="checkbox" checked /> Show the results page after the final verdict</label>
         <label class="wide">Reviewer IDs, comma separated<input name="reviewer_ids" required /></label>
         <label class="wide">Randomization seed (recorded only as a hash)<input name="randomization_seed" required /></label>
       </div>

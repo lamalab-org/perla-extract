@@ -193,7 +193,7 @@ def submit(
                 item["id"]: {"answer": item["answers"][0]} for item in view["questions"]
             },
         },
-    )
+    )["preference"]
 
 
 @pytest.fixture
@@ -308,7 +308,7 @@ def test_the_verdict_needs_the_evaluation_and_every_answer(app):
             **verdict,
             "answers": {question["id"]: {"answer": "correct", "comment": "p. 1"}},
         },
-    )
+    )["preference"]
 
     assert saved["choice"] == "B"
     assert saved["answers"][question["id"]] == {"answer": "correct", "comment": "p. 1"}
@@ -376,7 +376,7 @@ def test_comparisons_frozen_before_subheads_keep_their_single_vote(app):
         app.simple_comparisons.save("simple-old", "ada", answer("A", "Reads better."))
     saved = app.simple_comparisons.save(
         "simple-old", "ada", {"choice": "A", "justification": "Reads better."}
-    )
+    )["preference"]
     assert saved["subheads"] == {}
 
 
@@ -389,7 +389,7 @@ def test_comparisons_without_questions_keep_one_submission(app):
 
     saved = app.simple_comparisons.save(
         "simple-votes", "ada", answer("A", "Reads better.")
-    )
+    )["preference"]
 
     assert saved["subheads"]["devices"]["choice"] == "equal"
     assert saved["answers"] == {}
@@ -409,6 +409,56 @@ def test_the_number_of_questions_can_be_chosen(tmp_path, empty_study, document_p
             application.create_simple_comparison(
                 request(comparison_id="other", question_count=count)
             )
+
+
+def test_results_follow_the_final_verdict_and_hide_the_origin(app):
+    service = app.simple_comparisons
+    assert (
+        service.evaluate("simple-1", "ada", answer("A", "First look."))["results"]
+        is None
+    )
+    (question,) = service.open("simple-1", "ada")["questions"]
+    view = service.save(
+        "simple-1",
+        "ada",
+        {
+            "choice": "A",
+            "justification": "After checking.",
+            "answers": {question["id"]: {"answer": "correct"}},
+        },
+    )
+
+    results = view["results"]
+    devices = results["similarity"][0]
+    scores = {devices[f"{label}_true"]["recall"]["value"] for label in ("A", "B")}
+    # One side states everything the other does, and the stack in addition.
+    assert 1.0 in scores and len(scores) == 2
+    stating = {
+        label
+        for label in ("A", "B")
+        if results["reviewer"]["counts"][0][label]["correct"] == 1
+    }
+    assert len(stating) == 1
+    assert results["estimated"]["A"]["recall"]["value"] is not None
+    rendered = json.dumps(view)
+    for hidden in ("ground_truth", "extractor", "native"):
+        assert hidden not in rendered
+    assert service.open("simple-1", "grace")["results"] is None
+
+
+def test_results_can_be_switched_off(tmp_path, empty_study, document_payload):
+    application = imported_app(tmp_path, empty_study, document_payload)
+    finalize(application)
+    application.create_simple_comparison(request(show_results=False, question_count=0))
+    service = application.simple_comparisons
+    submit(service, "ada", "A", "A")
+
+    view = service.open("simple-1", "ada")
+    assert view["show_results"] is False and view["results"] is None
+    submit(service, "grace", "A", "A")
+    # The administrator's export always contains the scores.
+    export = service.export("simple-1")
+    assert export["preferences"][0]["results"]["similarity"]
 
 
 def test_a_choice_is_rejected_when_the_texts_shown_have_changed(app):
@@ -524,7 +574,7 @@ def test_routes_list_open_answer_and_restrict_admin_actions(app):
             "answers": {question["id"]: {"answer": "wrong"}},
         },
     )
-    assert saved["reviewer_id"] == "grace"
+    assert saved["preference"]["reviewer_id"] == "grace"
 
     with pytest.raises(PermissionError):
         post_route(
