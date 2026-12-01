@@ -6,10 +6,10 @@
 .simple-list-panel .paper-list button[aria-current="true"] { border-color:var(--brand); background:var(--brand-soft); }
 .simple-list-panel .paper-list small { display:block; margin-top:3px; color:var(--muted); }
 
-.simple-workspace { --paper-height:34vh; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:var(--paper-height) 10px minmax(0,1fr); min-width:0; min-height:0; height:100%; padding:10px 12px 0; gap:0; }
+.simple-workspace { --paper-height:34vh; display:flex; flex-direction:column; min-width:0; min-height:0; height:100%; padding:10px 12px 0; gap:0; }
 .simple-workspace[hidden] { display:none; }
 
-.simple-paper { display:flex; flex-direction:column; min-height:0; border:1px solid var(--line); border-radius:12px; background:white; overflow:hidden; }
+.simple-paper { flex:none; height:var(--paper-height); display:flex; flex-direction:column; min-height:0; border:1px solid var(--line); border-radius:12px; background:white; overflow:hidden; }
 .simple-paper.citation-active { outline:3px solid #d7bd6c; outline-offset:-3px; }
 .simple-paper .panel-toolbar { flex-wrap:wrap; gap:.5rem; padding:8px 10px; border-bottom:1px solid var(--line); }
 .simple-paper .panel-toolbar input { width:4.5rem; }
@@ -20,11 +20,11 @@
 .pdf-page-frame img { display:block; max-width:100%; height:auto; box-shadow:0 4px 18px #17201d26; background:white; }
 .pdf-page-frame #pdf-highlights { position:absolute; inset:0; pointer-events:none; }
 
-.simple-splitter { cursor:row-resize; position:relative; touch-action:none; }
+.simple-splitter { flex:none; height:10px; cursor:row-resize; position:relative; touch-action:none; }
 .simple-splitter::after { content:""; position:absolute; left:50%; top:3px; width:56px; height:4px; margin-left:-28px; border-radius:4px; background:#b9c4bf; }
 .simple-splitter:hover::after,.simple-splitter:focus-visible::after { background:var(--brand); }
 
-.simple-candidates { min-width:0; display:flex; flex-direction:column; min-height:0; margin:0; }
+.simple-candidates { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; margin:0; }
 .comparison-bar { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
 .simple-candidates[hidden],.step-tabs[hidden] { display:none; }
 .step-tabs { display:flex; flex-wrap:wrap; gap:6px; }
@@ -62,6 +62,21 @@
 .score-missing { background:none; color:var(--muted); }
 .score-tip { position:fixed; z-index:20; display:none; width:min(430px,86vw); padding:9px 11px; border-radius:8px; background:#17201d; color:white; font-size:.8rem; font-weight:400; line-height:1.45; text-align:left; white-space:normal; pointer-events:none; }
 .score:hover .score-tip,.score:focus .score-tip { display:block; }
+.view-switch { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+.view-switch[hidden] { display:none; }
+.view-switch a { padding:.5rem .8rem; color:var(--ink); text-decoration:none; font-size:.9rem; white-space:nowrap; }
+.view-switch a[aria-current="true"] { background:var(--brand); color:white; }
+.list-source { color:var(--ink) !important; overflow-wrap:anywhere; }
+.source-panel { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; margin-bottom:8px; }
+.source-panel[hidden],.unblinded-note[hidden] { display:none; }
+.source-card { flex:1 1 300px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:white; }
+.source-card summary { cursor:pointer; font-weight:700; font-size:.88rem; overflow-wrap:anywhere; }
+.source-card small { font-weight:400; color:var(--muted); }
+.source-card dl { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:6px 0 0; font-size:.82rem; }
+.source-card dt { color:var(--muted); } .source-card dd { margin:0; overflow-wrap:anywhere; }
+.review-choice { display:grid; gap:2px; font-size:.78rem; color:var(--muted); }
+.unblinded-note { margin:0 0 8px; padding:6px 10px; border:1px solid #c59100; border-radius:8px; background:#fff7d6; font-size:.85rem; }
+.statement-source { display:block; color:var(--muted); font-size:.75rem; }
 .truth-choice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 14px 0; padding:0; border:0; }
 .truth-choice label { display:flex; align-items:center; gap:6px; padding:.35rem .7rem; border:1px solid var(--line); border-radius:9px; cursor:pointer; }
 .truth-choice label:has(input:checked) { border-color:var(--brand); background:var(--brand-soft); color:var(--brand); font-weight:700; }

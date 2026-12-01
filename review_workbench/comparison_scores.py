@@ -264,8 +264,8 @@ def _checked_scores(items: list[Checked], label: Label) -> dict[str, Any]:
 
     wrong = [item for item in judged if not _right(item.outcomes[label])]
     precision = (
-        f"Precision of {label}, from your answers: how many of its checked statements "
-        f"are correct. You could judge {len(judged)} of {len(stated)} statements of "
+        f"Precision of {label}, from the answers: how many of its checked statements "
+        f"are correct. The reviewer could judge {len(judged)} of {len(stated)} statements of "
         f"{label} and found {right} correct, where less accurate wording counts as "
         f"correct, and {len(wrong)} wrong or not in the paper. "
     )
@@ -273,9 +273,9 @@ def _checked_scores(items: list[Checked], label: Label) -> dict[str, Any]:
         precision += f"Wrong, for example: {named(wrong, label)}. "
     missed = [item for item in facts if not _right(item.outcomes[label])]
     recall = (
-        f"Recall of {label}, from your answers: how many of the facts you confirmed it "
-        f"states correctly. You confirmed {len(facts)} facts; {label} states {found} of "
-        f"them, and {len(missed)} are missing or wrong in it. Statements you found "
+        f"Recall of {label}, from the answers: how many of the confirmed facts it "
+        f"states correctly. {len(facts)} facts were confirmed; {label} states {found} of "
+        f"them, and {len(missed)} are missing or wrong in it. Statements found "
         "correct but not relevant, and questions where neither side was right, are not "
         "facts to find. "
     )
@@ -346,7 +346,7 @@ def _estimate(
         if unknown:
             return {
                 "value": None,
-                "explanation": f"{name}: cannot be estimated, because you judged no "
+                "explanation": f"{name}: cannot be estimated, because the reviewer judged no "
                 f"question about {' or '.join(unknown)}.",
             }
         numerator = total.agreed + sum(parts[key] or 0.0 for key in top)
@@ -364,7 +364,7 @@ def _estimate(
             numerator,
             denominator,
             f"{name}: {intro} The {total.agreed} agreeing values are taken as correct "
-            f"without a check. Your answers are extended to all differences: "
+            f"without a check. The answers are extended to all differences: "
             f"{extended or 'there are none'} count as correct. With few questions this "
             f"is rough. {numerator:.0f} ÷ {denominator:.0f}",
         )

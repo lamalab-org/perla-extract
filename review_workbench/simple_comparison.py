@@ -11,7 +11,7 @@ and auditable:
 * both candidates are rendered together by one deterministic renderer, with
   publication metadata shared by the comparison, and are frozen with their hashes;
 * the A/B mapping is randomized from a seed whose hash alone is stored;
-* reviewers see only the rendered text, never the native payloads or origins; and
+* the reviewer view shows only the rendered text, never the native payloads or origins; and
 * submitted votes are immutable, and origins are revealed only to administrators
   after every assigned reviewer has submitted.
 """
@@ -19,11 +19,10 @@ and auditable:
 from __future__ import annotations
 
 import hashlib
-import json
 import random
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -35,6 +34,7 @@ from review_workbench.comparison_scores import (
     reviewer,
     similarity,
 )
+from review_workbench.run_sources import RunFolders, Source, payload_digest
 from review_workbench.study_diffs import (
     Difference,
     Differences,
@@ -68,16 +68,19 @@ ANSWERS: dict[str, list[str]] = {
     "wording": ["1", "2", "both", "neither", "cannot_judge"],
 }
 # The first two path parts of every route this study answers.
-ROUTES = [["api", "simple-comparisons"], ["api", "simple-comparison-export"]]
+ROUTES = [
+    ["api", "simple-comparisons"],
+    ["api", "reviewer-comparisons"],
+    ["api", "transparent-comparisons"],
+    ["api", "simple-comparison-export"],
+]
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _digest(value: object) -> str:
-    body = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(body.encode()).hexdigest()
+_digest = payload_digest
 
 
 class SimpleCandidate(BaseModel):
@@ -90,6 +93,8 @@ class SimpleCandidate(BaseModel):
     document_sha256: str
     prose: StudyView | ProseDocument
     prose_sha256: str
+    # Never part of the reviewer view.
+    source: Source | None = None
 
     @model_validator(mode="after")
     def validate_hashes(self) -> SimpleCandidate:
@@ -154,7 +159,7 @@ class SimpleComparisonSource(BaseModel):
     candidates: dict[Label, SimpleCandidate]
     reviewer_ids: list[str] = Field(min_length=1)
     differences: QuestionSet | None = None
-    # Whether reviewers see the scores at the end.
+    # Only in older comparisons; the reviewer view never shows results any more.
     show_results: bool = True
 
     @model_validator(mode="after")
@@ -232,6 +237,19 @@ class SimplePreference(SimpleEvaluation):
     answers: dict[str, DifferenceAnswer] = Field(default_factory=dict)
 
 
+UnblindedStage = Literal["before_verdict", "before_answers"]
+
+
+class Unblinded(BaseModel):
+    """A reviewer opened the transparent view before they had finished."""
+
+    model_config = ConfigDict(extra="forbid")
+    comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
+    reviewer_id: str = Field(min_length=1, max_length=200)
+    stage: UnblindedStage
+    opened_at: datetime
+
+
 class SimpleComparisonStorage(Protocol):
     """Persist immutable comparison sources and one preference per reviewer."""
 
@@ -246,6 +264,10 @@ class SimpleComparisonStorage(Protocol):
         self, comparison_id: str, reviewer_id: str
     ) -> SimpleEvaluation | None: ...
     def save_evaluation(self, evaluation: SimpleEvaluation) -> None: ...
+    def load_unblinded(
+        self, comparison_id: str, reviewer_id: str
+    ) -> list[Unblinded]: ...
+    def save_unblinded(self, record: Unblinded) -> None: ...
 
 
 class LocalSimpleComparisonStorage:
@@ -326,6 +348,30 @@ class LocalSimpleComparisonStorage:
         except FileExistsError as error:
             raise ValueError("your verdict is already submitted") from error
 
+    def _unblinded(self, comparison_id: str, reviewer_id: str, stage: str) -> Path:
+        name = f"{_digest(reviewer_id)}-{stage}.json"
+        return self.root / "unblinded" / comparison_id / name
+
+    def load_unblinded(self, comparison_id: str, reviewer_id: str) -> list[Unblinded]:
+        paths = [
+            self._unblinded(comparison_id, reviewer_id, stage)
+            for stage in get_args(UnblindedStage)
+        ]
+        return [
+            Unblinded.model_validate_json(path.read_text(encoding="utf-8"))
+            for path in paths
+            if path.exists()
+        ]
+
+    def save_unblinded(self, record: Unblinded) -> None:
+        """Keep the first time of every stage; opening again changes nothing."""
+
+        path = self._unblinded(record.comparison_id, record.reviewer_id, record.stage)
+        try:
+            write_json_exclusive(path, record.model_dump(mode="json"))
+        except FileExistsError:
+            pass
+
 
 class CandidateInput(BaseModel):
     """One extraction and the evidence blocks its citations refer to."""
@@ -333,6 +379,7 @@ class CandidateInput(BaseModel):
     origin: Origin
     extraction: dict[str, Any]
     blocks: list[EvidenceBlock]
+    source: Source | None = None
 
 
 def candidates(
@@ -362,6 +409,7 @@ def candidates(
             ),
             prose=view,
             prose_sha256=_digest(view.model_dump(mode="json")),
+            source=item.source,
         )
 
     return frozen(first, views[0]), frozen(second, views[1])
@@ -380,7 +428,6 @@ def build_simple_comparison(
     randomization_seed: str,
     differences: Differences,
     question_count: int = DEFAULT_QUESTIONS,
-    show_results: bool = True,
     source_hashes: dict[str, str] | None = None,
 ) -> SimpleComparisonSource:
     """Randomize A and B and the questions without storing the seed itself.
@@ -435,15 +482,22 @@ def build_simple_comparison(
             available=available,
             pairs=differences.pairs,
         ),
-        show_results=show_results,
     )
 
 
 class SimpleComparisonService:
-    """Expose blinded prose to assigned reviewers and origins only after all submit."""
+    """The two views of a comparison: blinded for reviewers, transparent for admins."""
 
-    def __init__(self, storage: SimpleComparisonStorage):
+    def __init__(
+        self,
+        storage: SimpleComparisonStorage,
+        *,
+        truth_name: str = "ground truth",
+        runs: RunFolders | None = None,
+    ):
         self.storage = storage
+        self.truth_name = truth_name
+        self.runs = runs or RunFolders()
 
     @staticmethod
     def _require_assigned(source: SimpleComparisonSource, reviewer_id: str) -> None:
@@ -486,7 +540,10 @@ class SimpleComparisonService:
         return result
 
     def open(self, comparison_id: str, reviewer_id: str) -> dict[str, Any]:
-        """Return the blinded view: paper, text of A and B, and any own submission."""
+        """The reviewer view: paper, text of A and B, and any own submission.
+
+        It never contains where an extraction is from, or any result.
+        """
 
         source = self.storage.load_source(comparison_id)
         self._require_assigned(source, reviewer_id)
@@ -500,12 +557,8 @@ class SimpleComparisonService:
         )
         return {
             "two_steps": source.differences is not None,
-            "show_results": source.show_results,
-            "results": (
-                _results(source, preference)
-                if source.show_results and preference
-                else None
-            ),
+            "view": "reviewer",
+            "unblinded": self._stages(comparison_id, reviewer_id),
             "evaluation": evaluation.model_dump(mode="json") if evaluation else None,
             "questions": questions,
             "comparison_id": comparison_id,
@@ -522,6 +575,136 @@ class SimpleComparisonService:
             },
             "voted_subheads": source.voted_subheads,
             "preference": preference.model_dump(mode="json") if preference else None,
+        }
+
+    def _stages(self, comparison_id: str, reviewer_id: str) -> list[str]:
+        records = self.storage.load_unblinded(comparison_id, reviewer_id)
+        return [record.stage for record in records]
+
+    # ---- Transparent view ----
+
+    def sources(self, source: SimpleComparisonSource) -> dict[Label, Source]:
+        """Where both sides come from, as far as it is stored or can be found."""
+
+        result: dict[Label, Source] = {}
+        for label, item in sorted(source.candidates.items()):
+            if item.source:
+                result[label] = item.source
+            elif item.origin == "ground_truth":
+                result[label] = Source(
+                    kind="ground_truth",
+                    name=self.truth_name,
+                    revision=source.ground_truth_revision,
+                    found="matched",
+                )
+            else:
+                kind: Any = "seed" if item.origin == "extractor_seed" else "run"
+                result[label] = self.runs.find(item.native_sha256) or Source(
+                    kind=kind, name="source not recorded", found="unknown"
+                )
+        return result
+
+    def list_transparent(self) -> list[dict[str, Any]]:
+        """Every comparison with both sources and what each reviewer has done."""
+
+        result = []
+        for comparison_id in self.storage.list_ids():
+            source = self.storage.load_source(comparison_id)
+            result.append(
+                {
+                    "comparison_id": comparison_id,
+                    "paper_id": source.paper_id,
+                    "split": source.split,
+                    "title": source.paper.title or source.paper_id,
+                    "created_at": source.created_at.isoformat(),
+                    "candidates": {
+                        label: item.model_dump(mode="json")
+                        for label, item in self.sources(source).items()
+                    },
+                    "reviews": [
+                        {
+                            "reviewer_id": reviewer_id,
+                            "status": self._status(comparison_id, reviewer_id),
+                            "unblinded": self._stages(comparison_id, reviewer_id),
+                        }
+                        for reviewer_id in source.reviewer_ids
+                    ],
+                }
+            )
+        return sorted(result, key=lambda item: item["created_at"], reverse=True)
+
+    def _status(self, comparison_id: str, reviewer_id: str) -> str:
+        if self.storage.load_preference(comparison_id, reviewer_id):
+            return "finished"
+        if self.storage.load_evaluation(comparison_id, reviewer_id):
+            return "verdict given"
+        return "open"
+
+    def open_transparent(self, comparison_id: str, user_id: str) -> dict[str, Any]:
+        """Everything about one comparison, read-only.
+
+        Whoever is assigned and has not finished is no longer blind afterwards, which is
+        recorded once and stays part of the export.
+        """
+
+        source = self.storage.load_source(comparison_id)
+        status = self._status(comparison_id, user_id)
+        if user_id in source.reviewer_ids and status != "finished":
+            self.storage.save_unblinded(
+                Unblinded(
+                    comparison_id=comparison_id,
+                    reviewer_id=user_id,
+                    stage="before_verdict" if status == "open" else "before_answers",
+                    opened_at=_now(),
+                )
+            )
+        reviews = []
+        for reviewer_id in source.reviewer_ids:
+            evaluation = self.storage.load_evaluation(comparison_id, reviewer_id)
+            preference = self.storage.load_preference(comparison_id, reviewer_id)
+            reviews.append(
+                {
+                    "reviewer_id": reviewer_id,
+                    "status": self._status(comparison_id, reviewer_id),
+                    "unblinded": self._stages(comparison_id, reviewer_id),
+                    "evaluation": (
+                        evaluation.model_dump(mode="json") if evaluation else None
+                    ),
+                    "preference": (
+                        preference.model_dump(mode="json") if preference else None
+                    ),
+                    "results": (
+                        _reviewer_results(source, preference) if preference else None
+                    ),
+                }
+            )
+        described = self.sources(source)
+        return {
+            "view": "transparent",
+            "two_steps": source.differences is not None,
+            "comparison_id": comparison_id,
+            "paper_id": source.paper_id,
+            "split": source.split,
+            "paper": source.paper.model_dump(mode="json"),
+            "created_at": source.created_at.isoformat(),
+            "sources": sorted(source.source_hashes),
+            "candidates": {
+                label: {
+                    "prose": item.prose.model_dump(mode="json"),
+                    "prose_sha256": item.prose_sha256,
+                    "source": described[label].model_dump(mode="json"),
+                }
+                for label, item in sorted(source.candidates.items())
+            },
+            "voted_subheads": source.voted_subheads,
+            "questions": [
+                {**question.blinded(), "stated_by": question.shown}
+                for question in (
+                    source.differences.questions if source.differences else []
+                )
+            ],
+            "results": {"similarity": similarity(*_pairs(source))},
+            "reviews": reviews,
         }
 
     def _submission(
@@ -659,6 +842,11 @@ class SimpleComparisonService:
             "source_hashes": source.source_hashes,
             "randomization_seed_sha256": source.randomization_seed_sha256,
             "origins": origins,
+            "sources": {
+                label: item.model_dump(mode="json")
+                for label, item in self.sources(source).items()
+            },
+            "similarity": similarity(*_pairs(source)),
             "candidate_hashes": {
                 label: {
                     "native_sha256": item.native_sha256,
@@ -675,7 +863,13 @@ class SimpleComparisonService:
                     **item.model_dump(mode="json"),
                     "chosen_origin": origins[item.choice],
                     **self._first_choice(source, item, origins),
-                    "results": _results(source, item),
+                    "unblinded": [
+                        record.model_dump(mode="json")
+                        for record in self.storage.load_unblinded(
+                            comparison_id, item.reviewer_id
+                        )
+                    ],
+                    "results": _reviewer_results(source, item),
                     "subhead_origins": {
                         key: origins.get(vote.choice, vote.choice)  # type: ignore[call-overload]
                         for key, vote in item.subheads.items()
@@ -776,10 +970,10 @@ class SimpleComparisonService:
         }
 
 
-def _results(
-    source: SimpleComparisonSource, preference: SimplePreference
-) -> dict[str, Any]:
-    """The scores of one finished review, in terms of A and B."""
+def _pairs(
+    source: SimpleComparisonSource,
+) -> tuple[list[Pair], dict[Any, Label]]:
+    """Every tested pair, and which side was compiled first."""
 
     truth: Label = next(
         label
@@ -796,6 +990,14 @@ def _results(
             source.candidates[sides["second"]].native_payload,
             [],
         ).pairs
+    return pairs, sides
+
+
+def _reviewer_results(
+    source: SimpleComparisonSource, preference: SimplePreference
+) -> dict[str, Any]:
+    """The scores that follow from one reviewer's answers, in terms of A and B."""
+
     checked = [
         Checked(
             subhead=question.difference.subhead,
@@ -810,9 +1012,8 @@ def _results(
         for question in (source.differences.questions if source.differences else [])
     ]
     return {
-        "similarity": similarity(pairs, sides),
         "reviewer": reviewer(checked) if checked else None,
-        "estimated": estimated(pairs, sides, checked) if checked else None,
+        "estimated": estimated(*_pairs(source), checked) if checked else None,
     }
 
 
@@ -854,16 +1055,20 @@ def _question_count(value: object) -> int:
 
 
 def create_from_workbench(
-    store: Any, payload: object, *, source_hashes: dict[str, str]
+    store: Any,
+    payload: object,
+    *,
+    source_hashes: dict[str, str],
+    truth_name: str = "ground truth",
 ) -> SimpleComparisonSource:
     """Freeze finalized ground truth against the seed run or an uploaded run.
 
     ``payload`` holds ``comparison_id``, ``paper_id``, ``split``, ``reviewer_ids``,
     ``randomization_seed``, optional ``paper`` metadata and ``question_count`` (how many
-    differences to ask about, as far as that many exist), ``show_results`` (whether
-    reviewers see the scores at the end) and ``extractor``: either
+    differences to ask about, as far as that many exist), and ``extractor``: either
     ``{"kind": "seed"}`` for the run the paper was imported from, or
-    ``{"kind": "run", "extraction": {...}, "document": {...}}`` for another run.
+    ``{"kind": "run", "extraction": {...}, "document": {...}}`` for another run, whose
+    optional ``source`` says where it comes from. ``truth_name`` names the ground truth.
     """
 
     from review_workbench.ground_truth_export import build_ground_truth_export
@@ -906,10 +1111,15 @@ def create_from_workbench(
     if extractor.get("kind") == "seed":
         source = store.storage.load_source(split, paper_id)
         origin: Origin = "extractor_seed"
+        described: Source | None = Source(
+            kind="seed", name=f"Imported run of {paper_id}"
+        )
         extraction = source.seed_extraction
         extractor_blocks = _blocks(source.document, "imported seed run")
     elif extractor.get("kind") == "run":
         origin = "extractor_run"
+        given = extractor.get("source")
+        described = Source.model_validate({"kind": "run", **given}) if given else None
         extraction = extractor.get("extraction")
         if not isinstance(extraction, dict):
             raise ValueError("the uploaded run needs its extraction.json")
@@ -918,8 +1128,20 @@ def create_from_workbench(
         raise ValueError('extractor kind must be "seed" or "run"')
 
     truth_candidate, extractor_candidate = candidates(
-        CandidateInput(origin="ground_truth", extraction=truth, blocks=truth_blocks),
-        CandidateInput(origin=origin, extraction=extraction, blocks=extractor_blocks),
+        CandidateInput(
+            origin="ground_truth",
+            extraction=truth,
+            blocks=truth_blocks,
+            source=Source(
+                kind="ground_truth", name=truth_name, revision=revision.revision
+            ),
+        ),
+        CandidateInput(
+            origin=origin,
+            extraction=extraction,
+            blocks=extractor_blocks,
+            source=described,
+        ),
         paper,
     )
     return build_simple_comparison(
@@ -936,7 +1158,6 @@ def create_from_workbench(
             truth, truth_blocks, extraction, extractor_blocks
         ),
         question_count=_question_count(payload.get("question_count")),
-        show_results=payload.get("show_results") is not False,
         source_hashes=source_hashes,
     )
 
@@ -951,23 +1172,32 @@ def get_route(
 ) -> dict[str, Any] | None:
     """Answer the GET routes of this study; None when the path is not one of them.
 
-    * ``/api/simple-comparisons``: comparisons assigned to the user (all for admins)
-    * ``/api/simple-comparisons/<id>``: the blinded view
+    * ``/api/reviewer-comparisons``: comparisons assigned to the user (all for admins)
+    * ``/api/reviewer-comparisons/<id>``: the blinded reviewer view
+    * ``/api/transparent-comparisons``: all comparisons with their sources (admins only)
+    * ``/api/transparent-comparisons/<id>``: the transparent view (admins only)
     * ``/api/simple-comparison-export/<id>``: origins and choices (admins only)
+
+    ``/api/simple-comparisons`` is the earlier name of the reviewer view.
     """
 
-    if parts == ["api", "simple-comparisons"]:
+    if len(parts) not in {2, 3} or parts[:2] not in ROUTES:
+        return None
+    comparison_id = parts[2] if len(parts) == 3 else None
+    if parts[1] in {"simple-comparisons", "reviewer-comparisons"}:
+        if comparison_id:
+            return service.open(comparison_id, user["id"])
         return {
             "comparisons": service.list_for(
                 user["id"], include_unassigned=user.get("role") == "admin"
             )
         }
-    if len(parts) == 3 and parts[:2] == ["api", "simple-comparisons"]:
-        return service.open(parts[2], user["id"])
-    if len(parts) == 3 and parts[:2] == ["api", "simple-comparison-export"]:
-        _require_admin(user)
-        return service.export(parts[2])
-    return None
+    _require_admin(user)
+    if parts[1] == "transparent-comparisons":
+        if comparison_id:
+            return service.open_transparent(comparison_id, user["id"])
+        return {"comparisons": service.list_transparent()}
+    return service.export(comparison_id) if comparison_id else None
 
 
 def post_route(

@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from email.parser import BytesParser
 from functools import lru_cache
@@ -59,6 +60,7 @@ from review_workbench.review_storage import (  # noqa: E402
     ReviewStateStorage,
     StaleRevisionError,
 )
+from review_workbench.run_sources import RunFolders  # noqa: E402
 from review_workbench.study_review import (  # noqa: E402
     InventoryAuditRequest,
     MutationRequest,
@@ -94,7 +96,11 @@ def review_app_asset(
         return "index.html"
     if request_path in {"/compare", "/comparison.html"}:
         return "comparison.html"
-    if request_path == "/simple-compare":
+    if request_path in {
+        "/simple-compare",
+        "/simple-compare/reviewer",
+        "/simple-compare/transparent",
+    }:
         return "simple-comparison.html"
     if request_path != "/":
         return request_path.lstrip("/")
@@ -170,6 +176,7 @@ class ReviewApplication:
         simple_comparison_storage: (
             simple_comparison.SimpleComparisonStorage | None
         ) = None,
+        run_folders: Iterable[Path] = (),
     ):
         self.pdf_dir = pdf_dir.resolve()
         self.pdf_dir.mkdir(parents=True, exist_ok=True)
@@ -181,7 +188,9 @@ class ReviewApplication:
         )
         self.simple_comparisons = simple_comparison.SimpleComparisonService(
             simple_comparison_storage
-            or simple_comparison.LocalSimpleComparisonStorage(self.ground_truth_dir)
+            or simple_comparison.LocalSimpleComparisonStorage(self.ground_truth_dir),
+            truth_name=self.ground_truth_dir.name,
+            runs=RunFolders(run_folders),
         )
         self.static_dir = REPO_ROOT / "review_workbench" / "review_app"
 
@@ -338,6 +347,7 @@ class ReviewApplication:
                 name: hashlib.sha256(self.review_pdf(paper_id, name, split)).hexdigest()
                 for name in self.available_sources(paper_id, split)
             },
+            truth_name=self.ground_truth_dir.name,
         )
         self.simple_comparisons.storage.create(source)
         return {
@@ -1765,12 +1775,26 @@ def make_handler(application: ReviewApplication, authenticator=None):
     default=Path("review_data"),
     show_default=True,
 )
+@click.option(
+    "--runs-dir",
+    type=click.Path(path_type=Path, file_okay=False),
+    multiple=True,
+    default=[Path("results")],
+    show_default=True,
+    help="Where the transparent comparison view looks for the runs of older comparisons.",
+)
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8765, type=int, show_default=True)
-def main(pdf_dir: Path, ground_truth_dir: Path, host: str, port: int) -> None:
+def main(
+    pdf_dir: Path,
+    ground_truth_dir: Path,
+    runs_dir: tuple[Path, ...],
+    host: str,
+    port: int,
+) -> None:
     """Run the collaborative study ground-truth workbench."""
 
-    application = ReviewApplication(pdf_dir, ground_truth_dir)
+    application = ReviewApplication(pdf_dir, ground_truth_dir, run_folders=runs_dir)
     server = ThreadingHTTPServer((host, port), make_handler(application))
     logger.info("Ground-truth workbench: http://{}:{}", host, port)
     try:

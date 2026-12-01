@@ -32,6 +32,10 @@
       <div class="header-actions">
         <a class="button-link" href="/review">Ground-truth review</a>
         <a class="button-link" href="/compare">Blinded extractor study</a>
+        <span id="view-switch" class="view-switch" role="group" aria-label="View" hidden>
+          <a data-view="reviewer" href="/simple-compare/reviewer">Reviewer view</a>
+          <a data-view="transparent" href="/simple-compare/transparent">Transparent view</a>
+        </span>
         <button id="open-create" type="button" hidden>Create comparison</button>
         <button id="download-export" type="button" hidden disabled>Download results</button>
         <span id="reviewer" class="pill">Connecting…</span>
@@ -41,8 +45,8 @@
 
     <main class="simple-shell">
       <aside class="simple-list-panel">
-        <h2>Assigned papers</h2>
-        <p class="muted">Compare both extractions with the paper, vote on every subhead, then choose the better one overall. Their origins stay hidden.</p>
+        <h2 id="list-title">Assigned papers</h2>
+        <p id="list-hint" class="muted">Compare both extractions with the paper, vote on every subhead, then choose the better one overall. Their origins stay hidden.</p>
         <div id="comparison-list" class="paper-list"></div>
       </aside>
 
@@ -52,6 +56,8 @@
       </section>
 
       <section id="simple-workspace" class="simple-workspace" hidden>
+        <p id="unblinded-note" class="unblinded-note" hidden></p>
+        <section id="source-panel" class="source-panel" aria-label="Sources" hidden></section>
         <section class="simple-paper" id="paper-panel" aria-label="Paper">
           <div class="panel-toolbar">
             <select id="pdf-source" aria-label="Source document"></select>
@@ -158,10 +164,10 @@
               <div id="similarity-scores" class="score-wrap"></div>
             </section>
             <section id="reviewer-results" class="overall">
-              <h3>Which is right, according to your answers?</h3>
-              <p class="muted">Over all domains. The first row uses only the differences you checked on page 2; values that agree were not checked, so it is usually lower than for the whole paper. The estimate extends your answers to all differences and takes agreeing values as correct.</p>
+              <h3>Which is right, according to the reviewer's answers?</h3>
+              <p class="muted">Over all domains. The first row uses only the differences checked on page 2; values that agree were not checked, so it is usually lower than for the whole paper. The estimate extends the answers to all differences and takes agreeing values as correct.</p>
               <div id="reviewer-scores" class="score-wrap"></div>
-              <p class="muted">Your answers per domain, as counts.</p>
+              <p class="muted">The answers per domain, as counts.</p>
               <div id="reviewer-counts" class="score-wrap"></div>
             </section>
           </div>
@@ -185,6 +191,7 @@
           <div id="run-files" class="create-grid" hidden>
             <label>extraction.json<input type="file" name="extraction" accept="application/json,.json" /></label>
             <label>document.json<input type="file" name="document" accept="application/json,.json" /></label>
+            <label class="wide">Name of the run, shown only in the transparent view<input name="run_name" maxlength="300" placeholder="For example: sol-only" /></label>
           </div>
         </fieldset>
         <fieldset class="wide">
@@ -198,7 +205,6 @@
           <label class="wide">DOI<input name="doi" /></label>
         </fieldset>
         <label>Differences to check<input name="question_count" type="number" min="0" max="100" value="12" required /></label>
-        <label class="create-check"><input name="show_results" type="checkbox" checked /> Show the results page at the end</label>
         <label class="wide">Reviewer IDs, comma separated<input name="reviewer_ids" required /></label>
         <label class="wide">Randomization seed (recorded only as a hash)<input name="randomization_seed" required /></label>
       </div>

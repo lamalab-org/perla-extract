@@ -2,7 +2,7 @@ import {
   alignBlocks, citationLineIndexes, doiFromPaperId, missingVotes, paperFromCrossref,
   openQuestions, questionTexts, renderBlock, renderCountTable, renderPairs, renderReferences,
   renderScoreTable, sectionsOf,
-  sideMarks, sourceName, statementBlocks, voteText,
+  sideMarks, sourceDetails, sourceModels, sourceName, sourceTitle, statementBlocks, voteText,
 } from "./simple-view.js";
 
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,9 @@ const PAPER_HEIGHT_KEY = "simple-comparison-paper-height";
 const DRAFT_KEY = "simple-comparison-draft";
 const LABELS = ["A", "B"];
 const VOTES = [["A", "A is better"], ["B", "B is better"], ["equal", "Equal"], ["cannot_judge", "Cannot judge"]];
+// The same page shows both views; the server decides who may see the transparent one.
+const VIEW = window.location.pathname.endsWith("/transparent") ? "transparent" : "reviewer";
+const TRANSPARENT = VIEW === "transparent";
 const state = {
   authMode: "local", clerk: null, clerkListenerAdded: false, starting: false, user: null,
   comparisons: [], current: null, source: "main", page: 1, pageCount: 1, pdfUrl: null,
@@ -92,6 +95,7 @@ async function initializeAuth() {
   $("reviewer").textContent = state.user.name;
   const admin = state.user.role === "admin";
   $("open-create").hidden = !admin;
+  $("view-switch").hidden = !admin;
   $("download-export").hidden = !admin;
   return true;
 }
@@ -135,33 +139,62 @@ function showAuthenticationError(error) {
 // ---- Assignment list ----
 
 async function refreshList() {
-  state.comparisons = (await requestJson("/api/simple-comparisons")).comparisons;
+  state.comparisons = (await requestJson(`/api/${VIEW}-comparisons`)).comparisons;
   renderList();
 }
 
-function renderList() {
-  const list = $("comparison-list");
-  if (!state.comparisons.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "No comparisons are assigned to you yet.";
-    list.replaceChildren(empty);
-    return;
-  }
-  list.replaceChildren(...state.comparisons.map((item) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.setAttribute("aria-current", String(item.comparison_id === state.current?.comparison_id));
-    const title = document.createElement("strong");
-    title.textContent = item.title;
-    const detail = document.createElement("small");
+const reviewText = (review) => `${review.reviewer_id}: ${review.status}${review.unblinded.length ? ", not blind" : ""}`;
+
+function listItem(item) {
+  const button = element("button");
+  button.type = "button";
+  button.setAttribute("aria-current", String(item.comparison_id === state.current?.comparison_id));
+  if (TRANSPARENT) {
+    button.append(element("strong", "", item.comparison_id));
+    for (const label of LABELS) {
+      const source = item.candidates[label];
+      const models = sourceModels(source);
+      button.append(element("small", "list-source", `${label}: ${sourceTitle(source)}${models ? ` (${models})` : ""}`));
+    }
+    const created = item.created_at.slice(0, 16).replace("T", " ");
+    button.append(element("small", "", `${created} · ${item.reviews.map(reviewText).join("; ")}`));
+    button.title = item.title;
+  } else {
     const progress = item.progress ? ` · ${item.progress.submitted}/${item.progress.assigned} answered` : "";
-    detail.textContent = `${item.assigned ? (item.submitted ? "Answered" : "Open") : "Not assigned to you"}${progress}`;
-    button.append(title, detail);
+    button.append(
+      element("strong", "", item.title),
+      element("small", "", `${item.assigned ? (item.submitted ? "Answered" : "Open") : "Not assigned to you"}${progress}`),
+    );
     button.disabled = !item.assigned;
-    button.onclick = () => openComparison(item.comparison_id);
-    return button;
-  }));
+  }
+  button.onclick = () => openComparison(item.comparison_id);
+  return button;
+}
+
+function renderList() {
+  $("list-title").textContent = TRANSPARENT ? "All comparisons" : "Assigned papers";
+  if (TRANSPARENT) $("list-hint").textContent = "With the source of both sides, newest first. Nothing can be voted on here.";
+  $("comparison-list").replaceChildren(...(state.comparisons.length
+    ? state.comparisons.map(listItem)
+    : [element("p", "muted", TRANSPARENT ? "There are no comparisons yet." : "No comparisons are assigned to you yet.")]));
+}
+
+/** Both views of the same comparison, one click apart. */
+function renderViewSwitch() {
+  const id = state.current?.comparison_id;
+  document.querySelectorAll("#view-switch a").forEach((link) => {
+    const query = id ? `?comparison=${encodeURIComponent(id)}` : "";
+    link.href = `/simple-compare/${link.dataset.view}${query}`;
+    link.setAttribute("aria-current", String(link.dataset.view === VIEW));
+  });
+}
+
+/** Opening the transparent view before voting cannot be undone, so ask first. */
+function confirmUnblinding(event) {
+  const review = state.current;
+  if (TRANSPARENT || !review || review.preference || review.unblinded.length) return;
+  const left = review.evaluation ? "checked the differences" : "voted";
+  if (!confirm(`You have not ${left} yet. The transparent view shows where A and B come from, so your review is recorded as not blind. Open it anyway?`)) event.preventDefault();
 }
 
 // ---- Opening one comparison ----
@@ -169,8 +202,10 @@ function renderList() {
 async function openComparison(id) {
   setStatus("Loading…");
   try {
-    state.current = await requestJson(`/api/simple-comparisons/${encodeURIComponent(id)}`);
+    state.current = await requestJson(`/api/${VIEW}-comparisons/${encodeURIComponent(id)}`);
   } catch (error) { setStatus(error.message, "error"); return; }
+  if (TRANSPARENT) chooseReview(state.current.reviews.find((review) => review.reviewer_id === state.user.id) || state.current.reviews[0]);
+  try { window.history.replaceState(null, "", `/simple-compare/${VIEW}?comparison=${encodeURIComponent(id)}`); } catch { /* the address is a convenience */ }
   state.activeCitation = null;
   state.lastTick = Date.now();
   $("simple-empty").hidden = true;
@@ -183,15 +218,74 @@ async function openComparison(id) {
     option.textContent = sourceName(source);
     return option;
   }));
+  renderAll();
+  showStep(TRANSPARENT ? 3 : state.current.evaluation ? 2 : 1);
+  renderList();
+  renderViewSwitch();
+  setCitationStatus("Click underlined text in A or B to see its quote in the paper. Click again for its next quote.");
+  await showPage("main", 1);
+}
+
+function renderAll() {
   restoreDraft();
   renderComparison();
   renderDecision();
   renderQuestions();
   renderResults();
-  showStep(state.current.evaluation ? 2 : 1);
-  renderList();
-  setCitationStatus("Click underlined text in A or B to see its quote in the paper. Click again for its next quote.");
-  await showPage("main", 1);
+  renderSources();
+}
+
+// ---- Transparent view ----
+
+/** Show one reviewer's votes and answers; the rest of the page does not depend on it. */
+function chooseReview(review) {
+  state.review = review;
+  Object.assign(state.current, { evaluation: review?.evaluation || null, preference: review?.preference || null });
+}
+
+/** "A" for reviewers; "A · Model run: sol-only" in the transparent view. */
+function sideTitle(label) {
+  const source = state.current.candidates[label].source;
+  return source ? `Extraction ${label} · ${sourceTitle(source)}` : `Extraction ${label}`;
+}
+
+function renderSources() {
+  const { unblinded, reviews } = state.current;
+  const panel = $("source-panel");
+  panel.hidden = !TRANSPARENT;
+  const stages = TRANSPARENT ? state.review?.unblinded || [] : unblinded;
+  $("unblinded-note").hidden = !stages.length;
+  $("unblinded-note").textContent = stages.length
+    ? `${TRANSPARENT ? `${state.review.reviewer_id} opened this view` : "You opened the transparent view"} before ${stages.includes("before_verdict") ? "voting" : "checking the differences"}. The review is recorded as not blind.`
+    : "";
+  if (!TRANSPARENT) return;
+  const cards = LABELS.map((label) => {
+    const { source } = state.current.candidates[label];
+    const card = element("details", "source-card");
+    card.append(element("summary", "", sideTitle(label)));
+    const list = element("dl");
+    for (const [name, value] of sourceDetails(source)) list.append(element("dt", "", name), element("dd", "", String(value)));
+    card.append(list);
+    const models = sourceModels(source);
+    if (models) card.querySelector("summary").append(element("small", "", ` ${models}${source.cost_usd != null ? `, $${source.cost_usd.toFixed(2)}` : ""}`));
+    return card;
+  });
+  const choose = element("label", "review-choice", "Votes and answers of ");
+  const select = element("select");
+  for (const review of reviews) {
+    const option = element("option", "", reviewText(review));
+    option.value = review.reviewer_id;
+    select.append(option);
+  }
+  select.value = state.review?.reviewer_id || "";
+  select.onchange = () => {
+    const { step } = state;
+    chooseReview(reviews.find((review) => review.reviewer_id === select.value));
+    renderAll();
+    showStep(step);
+  };
+  choose.append(select);
+  panel.replaceChildren(...cards, choose);
 }
 
 function element(tag, className, text) {
@@ -221,7 +315,7 @@ function renderComparison() {
   }]));
   const sides = Object.fromEntries(LABELS.map((label) => [label, sectionsOf(prose[label])]));
   state.sections = sides.A;
-  const titles = comparisonRow(Object.fromEntries(LABELS.map((label) => [label, element("strong", "candidate-title", `Extraction ${label}`)])));
+  const titles = comparisonRow(Object.fromEntries(LABELS.map((label) => [label, element("strong", "candidate-title", sideTitle(label))])));
   $("comparison-titles").replaceChildren(...titles.childNodes);
   const intro = comparisonRow(Object.fromEntries(LABELS.map((label) => [label, element("p", "", prose[label].intro || "")])));
   $("comparison-intro").replaceChildren(...intro.childNodes);
@@ -297,7 +391,7 @@ function toggleDetails(key, open) {
 // ---- Votes per subhead ----
 
 /** Whether the votes of page 1 are locked. */
-const evaluated = () => Boolean(state.current?.preference || state.current?.evaluation);
+const evaluated = () => TRANSPARENT || Boolean(state.current?.preference || state.current?.evaluation);
 
 function vote(key) {
   state.votes[key] ||= { choice: null, comment: "", active_seconds: 0, opened_details: [] };
@@ -342,7 +436,7 @@ const draftKey = () => `${DRAFT_KEY}:${state.user.id}:${state.current.comparison
 
 /** Unsent votes stay in this browser, bound to the texts they were given for. */
 function saveDraft() {
-  if (!state.current || state.current.preference) return;
+  if (TRANSPARENT || !state.current || state.current.preference) return;
   try {
     localStorage.setItem(draftKey(), JSON.stringify({
       hashes: LABELS.map((label) => state.current.candidates[label].prose_sha256),
@@ -362,6 +456,7 @@ function restoreDraft() {
   const { preference, evaluation } = state.current;
   if (preference || evaluation) state.votes = structuredClone((evaluation || preference).subheads || {});
   if (preference) { state.answers = structuredClone(preference.answers || {}); return; }
+  if (TRANSPARENT) return;
   try {
     const draft = JSON.parse(localStorage.getItem(draftKey()) || "null");
     const hashes = LABELS.map((label) => state.current.candidates[label].prose_sha256);
@@ -395,7 +490,8 @@ function renderDecision() {
   document.querySelectorAll('input[name="choice"]').forEach((input) => { input.checked = input.value === entered?.choice; });
   $("justification").value = entered?.justification || "";
   $("submit-choice").textContent = submitted ? "Verdict submitted" : twoSteps ? "Submit verdict and check differences" : "Submit all votes";
-  setStatus(submitted ? `You chose ${submitted.choice} overall. Submitted votes cannot be changed.` : "", submitted ? "done" : "");
+  const who = TRANSPARENT ? state.review?.reviewer_id : "You";
+  setStatus(submitted ? `${who} chose ${submitted.choice} overall. Submitted votes cannot be changed.` : TRANSPARENT ? `${who || "Nobody"} has not voted yet. Votes are given in the reviewer view.` : "", submitted ? "done" : "");
   markOverall();
   renderProgress();
 }
@@ -403,19 +499,20 @@ function renderDecision() {
 // ---- Page 2: differences ----
 
 function showStep(step) {
-  const { two_steps: twoSteps, evaluation, results, show_results: showResults } = state.current;
-  const open = { 1: true, 2: twoSteps && Boolean(evaluation), 3: Boolean(results) };
+  const { two_steps: twoSteps, evaluation } = state.current;
+  // Reviewers never see the results; the transparent view has all pages open.
+  const open = { 1: true, 2: twoSteps && (TRANSPARENT || Boolean(evaluation)), 3: TRANSPARENT };
   state.step = open[step] ? step : 1;
   $("decision").hidden = state.step !== 1;
   $("verdict").hidden = state.step !== 2;
   $("results").hidden = state.step !== 3;
-  document.querySelectorAll(".step-tabs").forEach((tabs) => { tabs.hidden = !twoSteps && !results; });
+  document.querySelectorAll(".step-tabs").forEach((tabs) => { tabs.hidden = !twoSteps && !TRANSPARENT; });
   document.querySelectorAll(".step-tabs button").forEach((button) => {
     const number = Number(button.dataset.step);
-    button.hidden = (number === 2 && !twoSteps) || (number === 3 && !showResults);
+    button.hidden = (number === 2 && !twoSteps) || (number === 3 && !TRANSPARENT);
     button.setAttribute("aria-current", String(number === state.step));
     button.disabled = !open[number];
-    button.title = open[number] ? "" : number === 2 ? "Submit your verdict on page 1 first." : "Submit your answers first.";
+    button.title = open[number] ? "" : "Submit your verdict on page 1 first.";
   });
 }
 
@@ -426,9 +523,13 @@ function renderSimilarity() {
   const { results } = state.current;
   const scored = state.truth === "A" ? "B" : "A";
   document.querySelectorAll('input[name="truth"]').forEach((input) => { input.checked = input.value === state.truth; });
-  $("similarity-intro").textContent = `Scores of extraction ${scored}. Labels do not matter, and the same statement in other words counts as correct. Point at a score to read how it came about. Click a domain to see what was compared and every tested pair.`;
+  document.querySelectorAll(".truth-choice label").forEach((label) => {
+    const input = label.querySelector("input");
+    label.replaceChildren(input, document.createTextNode(` ${sideTitle(input.value)}`));
+  });
+  $("similarity-intro").textContent = `Scores of ${sideTitle(scored)}. Labels do not matter, and the same statement in other words counts as correct. Point at a score to read how it came about. Click a domain to see what was compared and every tested pair.`;
   $("similarity-scores").replaceChildren(renderScoreTable(document, {
-    groups: [{ key: `${state.truth}_true`, title: `Scores of ${scored}` }],
+    groups: [{ key: `${state.truth}_true`, title: `Scores of ${sideTitle(scored)}` }],
     metrics: [["precision", "Precision"], ["recall", "Recall"], ["f1", "F1"]],
     rows: results.similarity,
     details: (row) => renderPairs(document, row, state.truth),
@@ -437,14 +538,14 @@ function renderSimilarity() {
 }
 
 function renderResults() {
-  const { results } = state.current;
-  if (!results) return;
+  if (!TRANSPARENT) return;
   renderSimilarity();
-  $("reviewer-results").hidden = !results.reviewer;
-  if (!results.reviewer) return;
+  const results = state.review?.results;
+  $("reviewer-results").hidden = !results?.reviewer;
+  if (!results?.reviewer) return;
   $("reviewer-scores").replaceChildren(renderScoreTable(document, {
     heading: "Based on",
-    groups: LABELS.map((label) => ({ key: label, title: `Extraction ${label}` })),
+    groups: LABELS.map((label) => ({ key: label, title: sideTitle(label) })),
     metrics: [["precision", "Precision"], ["recall", "Recall"]],
     rows: [
       { key: "checked", title: "Checked differences", ...results.reviewer.scores },
@@ -454,13 +555,13 @@ function renderResults() {
   $("reviewer-counts").replaceChildren(renderCountTable(document, {
     groups: [
       { title: "Questions", columns: [
-        ["Asked", "Differences you checked in this domain", (row) => row.questions],
-        ["Cannot judge", "Questions you could not decide; they count for neither side", (row) => row.undecided],
+        ["Asked", "Differences checked in this domain", (row) => row.questions],
+        ["Cannot judge", "Questions that could not be decided; they count for neither side", (row) => row.undecided],
       ] },
-      ...LABELS.map((label) => ({ title: `Extraction ${label}`, columns: [
-        ["Correct", `Statements of ${label} you found correct, including less accurate wording`, (row) => row[label].correct],
-        ["Wrong", `Statements of ${label} you found wrong or not in the paper`, (row) => row[label].wrong],
-        ["Missed", `Facts you confirmed that ${label} does not state`, (row) => row[label].missed],
+      ...LABELS.map((label) => ({ title: sideTitle(label), columns: [
+        ["Correct", `Statements of ${label} found correct, including less accurate wording`, (row) => row[label].correct],
+        ["Wrong", `Statements of ${label} found wrong or not in the paper`, (row) => row[label].wrong],
+        ["Missed", `Confirmed facts that ${label} does not state`, (row) => row[label].missed],
       ] })),
     ],
     rows: results.reviewer.counts,
@@ -483,11 +584,12 @@ function questionCard(question, index) {
   statements.forEach(({ block, references }, position) => {
     const statement = element("div", "statement");
     statement.dataset.statement = String(position + 1);
+    if (question.stated_by) statement.append(element("small", "statement-source", sideTitle(question.stated_by[position])));
     statement.append(renderBlock(document, block, { label: block.label, references, onCite: showCitation }));
     body.append(statement);
   });
   const fields = element("fieldset", "vote-bar");
-  fields.disabled = Boolean(preference);
+  fields.disabled = TRANSPARENT || Boolean(preference);
   fields.append(element("legend", "visually-hidden", `Your answer to question ${index + 1}`));
   const choices = element("div", "decision-choices");
   const given = state.answers[question.id] || { answer: null, comment: "" };
@@ -525,11 +627,11 @@ function questionCard(question, index) {
 function renderQuestions() {
   const { questions, evaluation, preference } = state.current;
   $("question-intro").textContent = questions.length
-    ? "Check each statement in the paper. Statements are in random order and do not show which extraction they come from."
+    ? TRANSPARENT ? "The questions of the reviewer view, with the source of every statement." : "Check each statement in the paper. Statements are in random order and do not show which extraction they come from."
     : "The extractions do not differ in anything that can be asked.";
   $("questions").replaceChildren(...questions.map(questionCard));
   $("submit-verdict").textContent = preference ? "Answers submitted" : "Submit answers";
-  setVerdictStatus(preference && evaluation ? "Your answers are submitted and cannot be changed." : "", "done");
+  setVerdictStatus(preference && evaluation && !TRANSPARENT ? "Thank you, your review is finished. Your answers cannot be changed." : "", "done");
   $("verdict-scroll").scrollTop = 0;
   renderVerdict();
 }
@@ -538,8 +640,8 @@ function renderVerdict() {
   const { questions, evaluation, preference } = state.current;
   const open = openQuestions(questions, state.answers);
   $("question-progress").textContent = `${questions.length - open} of ${questions.length} answered`;
-  $("verdict-fields").disabled = Boolean(preference) || open > 0;
-  $("verdict-hint").textContent = open && !preference
+  $("verdict-fields").disabled = TRANSPARENT || Boolean(preference) || open > 0;
+  $("verdict-hint").textContent = TRANSPARENT ? "Answers are given in the reviewer view." : open && !preference
     ? `Answer all questions first: ${open} open.`
     : evaluation ? `Your verdict from page 1 stays: ${evaluation.choice} is better.` : "";
 }
@@ -564,8 +666,7 @@ async function submitVerdict(event) {
     });
     try { localStorage.removeItem(draftKey()); } catch { /* storage is optional */ }
     renderQuestions();
-    renderResults();
-    showStep(state.current.results ? 3 : 2);
+    renderSources();
     await refreshList();
   } catch (error) { setVerdictStatus(error.message, "error"); }
 }
@@ -706,7 +807,7 @@ function showTab(label) {
 
 function tick() {
   const now = Date.now();
-  if (state.current && !state.current.preference && document.visibilityState === "visible" && document.hasFocus()) {
+  if (state.current && !TRANSPARENT && !state.current.preference && document.visibilityState === "visible" && document.hasFocus()) {
     const seconds = Math.min(5, Math.round((now - state.lastTick) / 1000));
     state.activeSeconds += seconds;
     const reading = evaluated() ? null : subheadInView();
@@ -750,8 +851,7 @@ async function submitChoice(event) {
     document.querySelectorAll("#subheads .vote-bar").forEach((bar) => { bar.disabled = true; });
     renderDecision();
     renderQuestions();
-    renderResults();
-    showStep(twoSteps ? 2 : state.current.results ? 3 : 1);
+    showStep(twoSteps ? 2 : 1);
     await refreshList();
   } catch (error) { setStatus(error.message, "error"); }
 }
@@ -805,7 +905,7 @@ async function createComparison(event) {
   try {
     const kind = data.get("extractor_kind");
     const extractor = kind === "run"
-      ? { kind, extraction: await readJsonFile(data.get("extraction"), "extraction.json"), document: await readJsonFile(data.get("document"), "document.json") }
+      ? { kind, extraction: await readJsonFile(data.get("extraction"), "extraction.json"), document: await readJsonFile(data.get("document"), "document.json"), source: data.get("run_name").trim() ? { name: data.get("run_name").trim() } : null }
       : { kind: "seed" };
     const year = Number(data.get("year"));
     const created = await requestJson("/api/simple-comparisons", {
@@ -822,7 +922,6 @@ async function createComparison(event) {
         },
         reviewer_ids: data.get("reviewer_ids").split(",").map((value) => value.trim()).filter(Boolean),
         randomization_seed: data.get("randomization_seed"),
-        show_results: data.has("show_results"),
         question_count: Number(data.get("question_count")),
       }),
     });
@@ -854,7 +953,8 @@ async function start() {
     if (!await initializeAuth()) return;
     await refreshList();
     const requested = new URLSearchParams(window.location.search).get("comparison");
-    if (requested && state.comparisons.some((item) => item.comparison_id === requested && item.assigned)) await openComparison(requested);
+    renderViewSwitch();
+    if (requested && state.comparisons.some((item) => item.comparison_id === requested && (TRANSPARENT || item.assigned))) await openComparison(requested);
   } finally { state.starting = false; }
 }
 
@@ -885,6 +985,7 @@ function placeTip(event) {
 }
 for (const kind of ["mouseover", "focusin"]) $("results").addEventListener(kind, placeTip);
 
+document.querySelector('#view-switch [data-view="transparent"]').addEventListener("click", confirmUnblinding);
 $("decision").onsubmit = submitChoice;
 $("verdict").onsubmit = submitVerdict;
 document.querySelectorAll('input[name="truth"]').forEach((input) => {

@@ -150,7 +150,9 @@ def test_reviewer_scores_cover_all_domains_and_domains_have_counts():
         "recall": round(2 / 3, 3),
     }
     wrong = result["scores"]["B"]["precision"]["explanation"]
-    assert "You could judge 4 of 5 statements of B and found 2 correct" in wrong
+    assert (
+        "The reviewer could judge 4 of 5 statements of B and found 2 correct" in wrong
+    )
     assert "Wrong, for example: “said by B (the scan)”" in wrong
     assert "Not in A, for example" in result["scores"]["A"]["recall"]["explanation"]
     assert row(result["counts"], "metrics") == {
@@ -209,7 +211,7 @@ def test_there_is_no_estimate_for_a_kind_that_was_not_checked():
 
     assert scores["A"]["precision"]["value"] is None
     assert scores["A"]["precision"]["explanation"] == (
-        "Estimated precision of A: cannot be estimated, because you judged no question "
+        "Estimated precision of A: cannot be estimated, because the reviewer judged no question "
         "about different wordings or statements only in A."
     )
     alone = [*pair("equal", 3), *pair("value")]

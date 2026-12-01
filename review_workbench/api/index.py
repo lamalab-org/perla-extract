@@ -10,7 +10,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, get_args
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -40,6 +40,8 @@ from review_workbench.simple_comparison import (  # noqa: E402
     SimpleComparisonSource,
     SimpleEvaluation,
     SimplePreference,
+    Unblinded,
+    UnblindedStage,
 )
 
 
@@ -426,6 +428,7 @@ class BlobSimpleComparisonStorage:
     source_prefix = "workbench/simple-comparison-sources/"
     preference_prefix = "workbench/simple-comparison-preferences/"
     evaluation_prefix = "workbench/simple-comparison-evaluations/"
+    unblinded_prefix = "workbench/simple-comparison-unblinded/"
 
     def __init__(self, blob: BlobStore):
         self.blob = blob
@@ -515,6 +518,30 @@ class BlobSimpleComparisonStorage:
             )
         except FileExistsError as error:
             raise ValueError("your verdict is already submitted") from error
+
+    def _unblinded_path(self, comparison_id: str, reviewer_id: str, stage: str) -> str:
+        path = self.unblinded_prefix + self._reviewer_file(comparison_id, reviewer_id)
+        return f"{path.removesuffix('.json')}-{stage}.json"
+
+    def load_unblinded(self, comparison_id: str, reviewer_id: str) -> list[Unblinded]:
+        items = [
+            self.blob.find(self._unblinded_path(comparison_id, reviewer_id, stage))
+            for stage in get_args(UnblindedStage)
+        ]
+        return [
+            Unblinded.model_validate_json(self.blob.download(item))
+            for item in items
+            if item
+        ]
+
+    def save_unblinded(self, record: Unblinded) -> None:
+        path = self._unblinded_path(
+            record.comparison_id, record.reviewer_id, record.stage
+        )
+        try:
+            self._put_exclusive(path, record.model_dump(mode="json"))
+        except FileExistsError:
+            pass
 
 
 class VercelReviewApplication(ReviewApplication):

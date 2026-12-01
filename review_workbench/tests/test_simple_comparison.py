@@ -8,6 +8,7 @@ import fitz
 import pytest
 
 from review_workbench.api.index import BlobSimpleComparisonStorage
+from review_workbench.run_sources import RunFolders
 from review_workbench.server import ReviewApplication
 from review_workbench.simple_comparison import (
     Question,
@@ -425,9 +426,10 @@ def test_results_of_older_comparisons_are_compiled_when_opened(app):
     service.evaluate("simple-unpaired", "ada", answer("A", "First look."))
     (question,) = service.open("simple-unpaired", "ada")["questions"]
 
-    view = service.save(
+    service.save(
         "simple-unpaired", "ada", {"answers": {question["id"]: {"answer": "wrong"}}}
     )
+    view = service.open_transparent("simple-unpaired", "admin")
 
     assert view["results"]["similarity"][0]["pairs"]
 
@@ -448,51 +450,186 @@ def test_the_number_of_questions_can_be_chosen(tmp_path, empty_study, document_p
             )
 
 
-def test_results_follow_the_answers_and_hide_the_origin(app):
-    service = app.simple_comparisons
-    assert (
-        service.evaluate("simple-1", "ada", answer("A", "First look."))["results"]
-        is None
-    )
-    (question,) = service.open("simple-1", "ada")["questions"]
-    view = service.save(
-        "simple-1",
-        "ada",
-        {"answers": {question["id"]: {"answer": "correct"}}},
-    )
-
-    results = view["results"]
-    devices = results["similarity"][0]
-    scores = {devices[f"{label}_true"]["recall"]["value"] for label in ("A", "B")}
-    # One side states everything the other does, and the stack in addition.
-    assert 1.0 in scores and len(scores) == 2
-    stating = {
-        label
-        for label in ("A", "B")
-        if results["reviewer"]["counts"][0][label]["correct"] == 1
-    }
-    assert len(stating) == 1
-    assert {item["result"] for item in devices["pairs"]} & {"only_A", "only_B"}
-    assert results["estimated"]["A"]["recall"]["value"] is not None
-    rendered = json.dumps(view)
-    for hidden in ("ground_truth", "extractor", "native"):
-        assert hidden not in rendered
-    assert service.open("simple-1", "grace")["results"] is None
+def run_of(empty_study: dict) -> dict[str, Any]:
+    extraction = seed_study(empty_study)
+    extraction["device_families"][0]["label"] = "Run family"
+    return extraction
 
 
-def test_results_can_be_switched_off(tmp_path, empty_study, document_payload):
+@pytest.fixture
+def run_app(tmp_path, empty_study, document_payload) -> ReviewApplication:
+    """A comparison with a run whose source is recorded, next to the default one."""
+
     application = imported_app(tmp_path, empty_study, document_payload)
     finalize(application)
-    application.create_simple_comparison(request(show_results=False, question_count=0))
-    service = application.simple_comparisons
-    submit(service, "ada", "A")
+    application.create_simple_comparison(
+        request(
+            extractor={
+                "kind": "run",
+                "extraction": run_of(empty_study),
+                "document": document_payload,
+                "source": {
+                    "name": "my-run",
+                    "models": {"read": "some-model"},
+                    "cost_usd": 1.5,
+                },
+            }
+        )
+    )
+    return application
 
-    view = service.open("simple-1", "ada")
-    assert view["show_results"] is False and view["results"] is None
+
+def test_the_reviewer_view_never_shows_sources_or_results(run_app):
+    service = run_app.simple_comparisons
+    views = [service.open("simple-1", "ada")]
+    views.append(service.evaluate("simple-1", "ada", answer("A", "First look.")))
+    answers = {q["id"]: {"answer": q["answers"][0]} for q in views[-1]["questions"]}
+    views.append(service.save("simple-1", "ada", {"answers": answers}))
+
+    assert views[-1]["preference"]["answers"]
+    for view in views:
+        assert view["view"] == "reviewer"
+        assert "results" not in view
+        rendered = json.dumps(view)
+        for hidden in (
+            "my-run",
+            "some-model",
+            "ground_truth",
+            "native",
+            "similarity",
+            "stated_by",
+        ):
+            assert hidden not in rendered
+
+
+def test_the_transparent_view_names_both_sources_and_shows_results(run_app):
+    service = run_app.simple_comparisons
+    view = service.open_transparent("simple-1", "admin")
+
+    sources = {
+        item["source"]["kind"]: item["source"] for item in view["candidates"].values()
+    }
+    assert sources["run"]["name"] == "my-run"
+    assert sources["run"]["models"] == {"read": "some-model"}
+    assert sources["run"]["cost_usd"] == 1.5
+    assert sources["ground_truth"]["name"] == "review"
+    assert sources["ground_truth"]["revision"] > 0
+    truth = next(
+        label
+        for label, item in view["candidates"].items()
+        if item["source"]["kind"] == "ground_truth"
+    )
+    devices = view["results"]["similarity"][0]
+    assert devices[f"{truth}_true"]["scored"] != truth
+    assert {item["result"] for item in devices["pairs"]} & {"only_A", "only_B"}
+    assert all(
+        len(question["stated_by"]) == len(question["statements"])
+        for question in view["questions"]
+    )
+    assert [review["status"] for review in view["reviews"]] == ["open", "open"]
+
     submit(service, "grace", "A")
-    # The administrator's export always contains the scores.
+    reviews = {
+        review["reviewer_id"]: review
+        for review in service.open_transparent("simple-1", "admin")["reviews"]
+    }
+    assert reviews["grace"]["status"] == "finished"
+    assert reviews["grace"]["results"]["reviewer"]["counts"]
+    assert reviews["ada"]["results"] is None
+    # An administrator who does not review is not recorded.
+    assert all(review["unblinded"] == [] for review in reviews.values())
+
+
+def test_opening_the_transparent_view_before_finishing_is_recorded_once(app):
+    service = app.simple_comparisons
+    service.open_transparent("simple-1", "ada")
+    first = service.storage.load_unblinded("simple-1", "ada")
+    service.open_transparent("simple-1", "ada")
+
+    assert service.open("simple-1", "ada")["unblinded"] == ["before_verdict"]
+    assert service.storage.load_unblinded("simple-1", "ada") == first
+    service.evaluate("simple-1", "ada", answer("A", "First look."))
+    service.open_transparent("simple-1", "ada")
+    assert service.open("simple-1", "ada")["unblinded"] == [
+        "before_verdict",
+        "before_answers",
+    ]
+
+    submit(service, "grace", "A")
+    service.open_transparent("simple-1", "grace")
+    assert service.open("simple-1", "grace")["unblinded"] == []
+    (question,) = service.open("simple-1", "ada")["questions"]
+    service.save("simple-1", "ada", {"answers": {question["id"]: {"answer": "wrong"}}})
     export = service.export("simple-1")
-    assert export["preferences"][0]["results"]["similarity"]
+    stages = {
+        item["reviewer_id"]: [record["stage"] for record in item["unblinded"]]
+        for item in export["preferences"]
+    }
+    assert stages == {"ada": ["before_verdict", "before_answers"], "grace": []}
+    assert {item["kind"] for item in export["sources"].values()} == {
+        "ground_truth",
+        "seed",
+    }
+
+
+def test_the_transparent_list_shows_every_comparison_with_its_sources(run_app):
+    run_app.create_simple_comparison(request(comparison_id="simple-2"))
+
+    listed = run_app.simple_comparisons.list_transparent()
+
+    assert [item["comparison_id"] for item in listed] == ["simple-2", "simple-1"]
+    names = {item["name"] for item in listed[1]["candidates"].values()}
+    assert names == {"my-run", "review"}
+    assert listed[0]["reviews"][0] == {
+        "reviewer_id": "ada",
+        "status": "open",
+        "unblinded": [],
+    }
+
+
+def test_runs_of_older_comparisons_are_recognized_by_their_hash(
+    run_app, tmp_path, empty_study
+):
+    storage = run_app.simple_comparisons.storage
+    current = storage.load_source("simple-1").model_dump(mode="json")
+    current["comparison_id"] = "simple-old"
+    for item in current["candidates"].values():
+        del item["source"]
+    storage.create(SimpleComparisonSource.model_validate(current))
+    folder = tmp_path / "runs" / "found-run"
+    folder.mkdir(parents=True)
+    (folder / "extraction.json").write_text(json.dumps(run_of(empty_study)))
+
+    def found(service: SimpleComparisonService) -> set[tuple[str, str]]:
+        sources = service.sources(storage.load_source("simple-old"))
+        return {(item.name, item.found) for item in sources.values()}
+
+    assert found(SimpleComparisonService(storage, truth_name="folder")) == {
+        ("folder", "matched"),
+        ("source not recorded", "unknown"),
+    }
+    runs = RunFolders([tmp_path / "runs"])
+    assert found(SimpleComparisonService(storage, truth_name="folder", runs=runs)) == {
+        ("folder", "matched"),
+        ("found-run", "matched"),
+    }
+
+
+def test_both_views_have_their_own_endpoint(app):
+    service = app.simple_comparisons
+    for view in ("reviewer", "simple"):
+        listed = get_route(service, ["api", f"{view}-comparisons"], ADA)
+        assert [item["comparison_id"] for item in listed["comparisons"]] == ["simple-1"]
+        opened = get_route(service, ["api", f"{view}-comparisons", "simple-1"], ADA)
+        assert opened["view"] == "reviewer"
+    path = ["api", "transparent-comparisons"]
+    assert get_route(service, path, ADMIN)["comparisons"][0]["candidates"]
+    assert get_route(service, [*path, "simple-1"], ADMIN)["view"] == "transparent"
+    for parts in (path, [*path, "simple-1"]):
+        with pytest.raises(PermissionError):
+            get_route(service, parts, ADA)
+    assert get_route(service, ["api", "simple-comparison-export"], ADMIN) is None
+    assert get_route(service, [*path, "simple-1", "more"], ADMIN) is None
 
 
 def test_a_choice_is_rejected_when_the_texts_shown_have_changed(app):
@@ -651,6 +788,11 @@ def test_blob_storage_keeps_sources_and_choices_write_once(app):
     assert storage.load_evaluation("simple-1", "ada").choice == "B"
     assert storage.load_preference("simple-1", "ada").choice == "B"
     assert storage.load_evaluation("simple-1", "grace") is None
+    service.open_transparent("simple-1", "grace")
+    service.open_transparent("simple-1", "grace")
+    (record,) = storage.load_unblinded("simple-1", "grace")
+    assert record.stage == "before_verdict"
+    assert storage.load_unblinded("simple-1", "ada") == []
     with pytest.raises(ValueError, match="already submitted"):
         storage.save_evaluation(storage.load_evaluation("simple-1", "ada"))
     with pytest.raises(ValueError, match="already submitted"):

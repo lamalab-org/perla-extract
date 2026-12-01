@@ -220,12 +220,34 @@ with them. Comparisons finished while page 2 had its own verdict keep both.
 Votes and answers colour both sides: better (green), worse (red), equal (blue) and
 cannot judge (hatched), always together with words.
 
-### Page 3: results
+### Reviewer view and transparent view
 
-After the answers, a results page shows scores. It can be switched off
-when the comparison is created. It never shows which extraction is the ground truth.
-Pointing at a score, or focusing it, explains in words what counted as correct and what
-did not, with counts and examples.
+| | Reviewer view | Transparent view |
+|---|---|---|
+| Page | `/simple-compare/reviewer` | `/simple-compare/transparent` |
+| API | `/api/reviewer-comparisons[/<id>]` | `/api/transparent-comparisons[/<id>]` |
+| Who | assigned reviewers | administrators |
+| Sides | A and B | A and B with their source: annotation folder and revision, or run, models, cost and time |
+| Voting | pages 1 and 2 | read-only, with the votes and answers of a chosen reviewer |
+| Results | never | page 3 |
+
+Administrators switch between both views of a comparison in the header. Append
+`?comparison=<id>` to open one directly. The server decides who may see the transparent
+view, so a reviewer cannot get sources or results from the reviewer endpoint.
+
+An assigned reviewer who opens the transparent view before voting, or before checking the
+differences, is asked first. It is then recorded once per stage, shown in both views, and
+part of the export, because the review is no longer blind. A comparison ID that contains
+the name of a run tells reviewers which run is compared, though not which side it is.
+
+A comparison stores the sources of both sides when it is created. For older ones, the
+local server recognizes a run by the hash of its `extraction.json` below `--runs-dir`
+(`results` unless changed).
+
+### Page 3: results, in the transparent view
+
+Similarity is shown at any time; the scores from a reviewer's answers follow once they
+are submitted.
 
 - **Similarity**, per domain, takes one extraction as true, chosen on the page, and
   scores the other. Equal values and statements in other words count as correct,
@@ -258,8 +280,8 @@ Comparisons created before subheads existed keep their frozen prose and single v
   above A and B, even when only one extraction recorded them.
 - The A/B mapping is randomized from a seed; only the seed's SHA-256 is stored.
 - Reviewers receive only the rendered text and its hash, never the native payloads.
-  Origins are revealed only through the administrator export, and only after every
-  assigned reviewer has submitted.
+  Origins are shown only to administrators, in the transparent view, and in the export
+  after every assigned reviewer has submitted.
 
 ### Create a comparison
 

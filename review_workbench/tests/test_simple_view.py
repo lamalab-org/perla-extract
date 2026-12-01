@@ -35,7 +35,7 @@ def run_javascript(script: str) -> None:
         "import assert from 'node:assert/strict';\n"
         "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, missingVotes, "
         "openQuestions, pairEffects, paperFromCrossref, questionTexts, renderBlock, renderReferences, "
-        "renderCountTable, renderPairs, renderScoreTable, sectionsOf, sideMarks, statementBlocks, voteText } from "
+        "renderCountTable, renderPairs, renderScoreTable, sectionsOf, sideMarks, sourceDetails, sourceModels, sourceTitle, statementBlocks, voteText } from "
         f"{json.dumps(module)};\n"
     )
     result = subprocess.run(
@@ -302,4 +302,21 @@ assert.deepEqual(lines.map(n => Boolean(n.hidden)), [true, true, false]);
 filters[0].click();
 assert.deepEqual(lines.map(n => Boolean(n.hidden)), [false, false, false]);
 assert.equal(all(renderPairs(fakeDocument, {...row, pairs: []}, 'A')).filter(n => n.tag === 'table').length, 0);
+""")
+
+
+def test_sources_are_named_with_their_models_and_cost():
+    run_javascript("""
+const run = {kind: 'run', name: 'my-run', found: 'matched', models: {read: 'small', assemble: 'large'}, cost_usd: 1.2, elapsed_seconds: 90, values_removed: 0};
+assert.equal(sourceTitle(run), 'Model run: my-run');
+assert.equal(sourceTitle({kind: 'ground_truth', name: 'folder', revision: 7}), 'Ground truth: folder, revision 7');
+assert.equal(sourceModels(run), 'read small, assemble large');
+assert.equal(sourceModels({models: {read: 'one', assemble: 'one'}}), 'one');
+assert.equal(sourceModels({}), '');
+const details = Object.fromEntries(sourceDetails(run));
+assert.equal(details.Cost, '$1.20');
+assert.equal(details.Time, '1.5 min');
+assert.equal(details['Values removed as not literally cited'], 0);
+assert.equal(details.Identified, 'recognized by its hash in the run folders');
+assert.deepEqual(sourceDetails({kind: 'run', name: 'x', found: 'recorded', models: {}}), []);
 """)

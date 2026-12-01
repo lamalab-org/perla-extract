@@ -496,3 +496,36 @@ export function renderCountTable(document, { groups, rows }) {
   table.append(thead, body);
   return table;
 }
+
+const KINDS = { ground_truth: "Ground truth", run: "Model run", seed: "Imported run" };
+
+/** One line that names where an extraction comes from. */
+export function sourceTitle(source) {
+  const revision = source.revision != null ? `, revision ${source.revision}` : "";
+  return `${KINDS[source.kind] || source.kind}: ${source.name}${revision}`;
+}
+
+/** The models of a run: one name if all stages use the same, otherwise per stage. */
+export function sourceModels(source) {
+  const models = Object.entries(source.models || {});
+  const names = [...new Set(models.map(([, model]) => model))];
+  return names.length > 1 ? models.map(([stage, model]) => `${stage} ${model}`).join(", ") : names[0] || "";
+}
+
+/** What is known about a source, as [name, value] pairs. */
+export function sourceDetails(source) {
+  const minutes = source.elapsed_seconds != null ? `${(source.elapsed_seconds / 60).toFixed(1)} min` : null;
+  const found = { matched: source.kind === "run" ? "recognized by its hash in the run folders" : "from this annotation folder",
+    unknown: "not stored, and not found in the run folders" }[source.found];
+  return [
+    ["Models", sourceModels(source) || null],
+    ["Cost", source.cost_usd != null ? `$${source.cost_usd.toFixed(2)}` : null],
+    ["Time", minutes],
+    ["Calls", source.calls],
+    ["Status", source.status],
+    ["Values removed as not literally cited", source.values_removed],
+    ["Started", source.started_at ? source.started_at.slice(0, 16).replace("T", " ") : null],
+    ["Run ID", source.run_id],
+    ["Identified", found],
+  ].filter(([, value]) => value != null);
+}

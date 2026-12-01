@@ -60,6 +60,7 @@ def prepare(output: Path) -> Path:
         "review_workbench/feedback_export.py",
         "review_workbench/grounding_check.py",
         "review_workbench/review_storage.py",
+        "review_workbench/run_sources.py",
         "review_workbench/server.py",
         "review_workbench/simple_comparison.py",
         "review_workbench/spreadsheet_review.py",
