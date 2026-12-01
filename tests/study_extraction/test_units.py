@@ -61,3 +61,24 @@ def test_unsupported_notation_has_the_same_result_across_pint_versions(unit):
 
     assert canonical_quantity(1, unit) is None
     assert not equivalent_unit_spelling(unit, "mA/cm2")
+
+
+@pytest.mark.parametrize(
+    ("ocr_unit", "canonical_unit"),
+    [
+        ("° C", "°C"),
+        ("r.p.m.", "rpm"),
+        ("\uf06dL", "uL"),
+        ("u L", "uL"),
+        ("Ohms", "ohm"),
+        ("mW•cm-2", "mW/cm2"),
+    ],
+)
+def test_ocr_typography_variants_normalize_equivalently(
+    ocr_unit: str, canonical_unit: str
+) -> None:
+    """Common PDF OCR artifacts normalize without altering physical dimensions."""
+
+    assert canonical_quantity(10.0, ocr_unit) is not None
+    assert equivalent_unit_spelling(ocr_unit, canonical_unit)
+

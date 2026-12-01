@@ -38,6 +38,9 @@ file. Provider credentials are consumed by LiteLLM and are not written to
 | `--assembly-max-input-tokens INTEGER` | `180000` | Default input cap for assembly, revision, repair and enrichment; stage limits can lower it |
 | `--enrichment / --no-enrichment` | enrichment | Run the audited composition and processing interpretation stage |
 | `--refinement / --no-refinement` | refinement | Re-read the same evidence to correct the extraction draft |
+| `--adaptive-refinement / --no-adaptive-refinement` | off | Skip global refinement when the first draft passes deterministic validation, claim coverage, and J–V consistency |
+| `--adaptive-coverage-threshold FLOAT` | `0.95` | Minimum target-claim coverage fraction required by `--adaptive-refinement` to skip global refinement |
+| `--distill-backmatter / --no-distill-backmatter` | off | Drop non-scientific back-matter (References, Acknowledgements, Author contributions, Competing interests) before model calls while preserving Methods/Extended Data |
 | `--targeted-repair / --no-targeted-repair` | targeted repair | Retry only gaps exposed by coverage and validation audits |
 
 Docling is the default parser. PyMuPDF is an explicit lightweight

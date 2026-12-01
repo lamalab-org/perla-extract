@@ -57,6 +57,12 @@ docs = [
     "mkdocs-material>=9.4.0",
     "mkdocstrings[python]>=0.22.0",
 ]
+analysis = [
+    "lama-aesthetics @ git+https://github.com/lamalab-org/lama-aesthetics.git",
+    "matplotlib>=3.8",
+    "pandas>=2.0",
+    "scipy>=1.11",
+]
 
 [project.scripts]
 perla-extract = "perla_extract.study_extraction.cli:main"

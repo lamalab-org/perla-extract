@@ -1,0 +1,953 @@
+"""Paired multi-arm statistical comparison, non-inferiority testing, and Source Data export.
+
+All comparisons operate at the paper level: repeated runs on the same paper are
+averaged before resampling so repeated trials never inflate the effective sample
+size. Resampling is strictly paired across the shared paper set using deterministic
+seeds so every figure, table, and confidence interval is reproducible.
+"""
+
+from __future__ import annotations
+
+import csv
+import itertools
+import math
+import random
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+
+from .evaluation import EvaluationReport, FactScoreView
+from .models import StrictModel
+from .scoring_coverage import FACT_GROUPS, FactGroup
+
+
+class PairedMetricComparison(StrictModel):
+    """Paired baseline-vs-candidate summary for one paper-level metric."""
+
+    metric: str
+    paper_count: int = Field(ge=0)
+    baseline_mean: float | None = None
+    candidate_mean: float | None = None
+    delta_mean: float | None = None
+    ci95_lower: float | None = None
+    ci95_upper: float | None = None
+    p_value_two_sided: float | None = None
+    p_value_holm: float | None = None
+    non_inferiority_margin: float | None = None
+    non_inferior: bool | None = None
+
+
+class ErrorDecomposition(StrictModel):
+    """Partition reference facts into mutually exclusive match and error buckets.
+
+    Counts are averaged across repeats within each paper and summed across the
+    shared paper set (rounded to nearest integer for totals while preserving
+    exact repeat-averaged F1 rates), using disjoint truth-path sets so every
+    reference fact belongs to exactly one bucket:
+    ``strict_matched + attribution_only_errors + missing_or_value_errors == truth_facts``.
+    """
+
+    arm_id: str
+    paper_count: int = Field(ge=0)
+    truth_facts: int = Field(ge=0)
+    predicted_facts: int = Field(ge=0)
+    strict_matched: int = Field(ge=0)
+    attribution_only_errors: int = Field(ge=0)
+    missing_or_value_errors: int = Field(ge=0)
+    extra_predictions: int = Field(ge=0)
+    scoring_issue_count: int = Field(ge=0)
+    strict_f1: float | None = None
+    recovery_f1: float | None = None
+
+
+class GroupSummary(StrictModel):
+    """Micro and macro P/R/F1 for one scientific fact group across an arm."""
+
+    group: FactGroup
+    predicted: int = Field(ge=0)
+    truth: int = Field(ge=0)
+    matched: int = Field(ge=0)
+    micro_precision: float | None = None
+    micro_recall: float | None = None
+    micro_f1: float | None = None
+    macro_precision: float | None = None
+    macro_recall: float | None = None
+    macro_f1: float | None = None
+
+
+class ArmPaperMetrics(StrictModel):
+    """Per-paper summary after averaging any repeated runs on the same paper."""
+
+    arm_id: str
+    arm_label: str
+    paper_id: str
+    repeat_count: int = Field(ge=1)
+    core_macro_f1: float | None = None
+    core_micro_f1: float | None = None
+    core_micro_precision: float | None = None
+    core_micro_recall: float | None = None
+    recovery_macro_f1: float | None = None
+    group_f1: dict[FactGroup, float | None] = Field(default_factory=dict)
+    group_precision: dict[FactGroup, float | None] = Field(default_factory=dict)
+    group_recall: dict[FactGroup, float | None] = Field(default_factory=dict)
+    delta_core_macro_f1: float | None = None
+    cost_usd: float | None = None
+    total_tokens: float | None = None
+    prompt_tokens: float | None = None
+    completion_tokens: float | None = None
+    elapsed_seconds: float | None = None
+    live_calls: float | None = None
+    verified_rate: float | None = None
+    scoring_issues: float = 0.0
+
+
+class ArmComparisonSummary(StrictModel):
+    """Aggregate quality, efficiency, Pareto status, and non-inferiority verdict."""
+
+    arm_id: str
+    arm_label: str
+    is_baseline: bool = False
+    paper_count: int = Field(ge=1)
+    core_macro_f1: float | None = None
+    core_macro_f1_ci95_lower: float | None = None
+    core_macro_f1_ci95_upper: float | None = None
+    core_micro_precision: float | None = None
+    core_micro_recall: float | None = None
+    core_micro_f1: float | None = None
+    recovery_macro_f1: float | None = None
+    mean_cost_usd: float | None = None
+    total_cost_usd: float | None = None
+    cost_tracking_complete: bool = False
+    mean_total_tokens: float | None = None
+    mean_elapsed_seconds: float | None = None
+    mean_live_calls: float | None = None
+    cost_reduction_pct: float | None = None
+    token_reduction_pct: float | None = None
+    f1_retention_pct: float | None = None
+    pareto_optimal: bool = False
+    non_inferiority_verdict: Literal[
+        "baseline", "pass", "fail", "inconclusive"
+    ] = "inconclusive"
+    groups: dict[FactGroup, GroupSummary]
+    error_decomposition: ErrorDecomposition
+    paired_deltas: list[PairedMetricComparison] = Field(default_factory=list)
+
+
+class MultiArmComparisonReport(StrictModel):
+    """Complete multi-arm paired benchmark comparison ready for tables and plots."""
+
+    baseline_arm_id: str
+    shared_paper_ids: list[str]
+    bootstrap_samples: int = Field(ge=0)
+    permutation_samples: int = Field(ge=0)
+    seed: int
+    margin_macro_f1: float = Field(ge=0)
+    margin_group_pr: float = Field(ge=0)
+    arms: list[ArmComparisonSummary]
+    per_paper: list[ArmPaperMetrics]
+
+
+def _mean(values: Sequence[float | None]) -> float | None:
+    defined = [v for v in values if v is not None and math.isfinite(v)]
+    return sum(defined) / len(defined) if defined else None
+
+
+def _view_macro_f1(view: FactScoreView) -> float | None:
+    return _mean([score.f1 for score in view.groups.values()])
+
+
+def _bootstrap_ci95(
+    values: Sequence[float], *, n_samples: int, seed: int
+) -> tuple[float | None, float | None]:
+    if len(values) < 2 or n_samples <= 0:
+        return None, None
+    rng = random.Random(seed)
+    n = len(values)
+    means = sorted(
+        sum(rng.choice(values) for _ in range(n)) / n for _ in range(n_samples)
+    )
+    return (
+        means[int(0.025 * (n_samples - 1))],
+        means[int(0.975 * (n_samples - 1))],
+    )
+
+
+def _paired_sign_flip_pvalue(
+    diffs: Sequence[float], *, n_permutations: int, seed: int
+) -> float | None:
+    """Two-sided paired sign-flip permutation test on paper-level differences."""
+
+    n = len(diffs)
+    if n == 0:
+        return None
+    observed = abs(sum(diffs) / n)
+    if observed == 0.0:
+        return 1.0
+    if n <= 12:
+        total = 1 << n
+        extreme = 0
+        for signs in itertools.product((-1.0, 1.0), repeat=n):
+            stat = abs(sum(s * d for s, d in zip(signs, diffs)) / n)
+            if stat >= observed - 1e-12:
+                extreme += 1
+        return extreme / total
+    if n_permutations <= 0:
+        return None
+    rng = random.Random(seed)
+    extreme = 0
+    for _ in range(n_permutations):
+        stat = abs(
+            sum((1.0 if rng.random() < 0.5 else -1.0) * d for d in diffs) / n
+        )
+        if stat >= observed - 1e-12:
+            extreme += 1
+    return (extreme + 1) / (n_permutations + 1)
+
+
+def _holm_bonferroni(p_values: Sequence[float | None]) -> list[float | None]:
+    """Step-down Holm-Bonferroni family-wise error correction."""
+
+    indexed = [
+        (idx, p) for idx, p in enumerate(p_values) if p is not None and math.isfinite(p)
+    ]
+    if not indexed:
+        return [None] * len(p_values)
+    indexed.sort(key=lambda item: item[1])
+    m = len(indexed)
+    adjusted: list[float | None] = [None] * len(p_values)
+    running_max = 0.0
+    for rank, (idx, p) in enumerate(indexed):
+        val = min(1.0, (m - rank) * p)
+        running_max = max(running_max, val)
+        adjusted[idx] = running_max
+    return adjusted
+
+
+def _summarize_paper_repeats(
+    arm_id: str,
+    arm_label: str,
+    paper_id: str,
+    reports: Sequence[EvaluationReport],
+) -> ArmPaperMetrics:
+    group_f1: dict[FactGroup, float | None] = {}
+    group_precision: dict[FactGroup, float | None] = {}
+    group_recall: dict[FactGroup, float | None] = {}
+    for group in FACT_GROUPS:
+        group_f1[group] = _mean([r.core_facts.groups[group].f1 for r in reports])
+        group_precision[group] = _mean(
+            [r.core_facts.groups[group].precision for r in reports]
+        )
+        group_recall[group] = _mean(
+            [r.core_facts.groups[group].recall for r in reports]
+        )
+
+    eff = [r.run_efficiency for r in reports if r.run_efficiency is not None]
+    vals = [
+        r.prediction_validation
+        for r in reports
+        if r.prediction_validation is not None
+    ]
+    return ArmPaperMetrics(
+        arm_id=arm_id,
+        arm_label=arm_label,
+        paper_id=paper_id,
+        repeat_count=len(reports),
+        core_macro_f1=_mean([_view_macro_f1(r.core_facts) for r in reports]),
+        core_micro_f1=_mean([r.core_facts.micro.f1 for r in reports]),
+        core_micro_precision=_mean([r.core_facts.micro.precision for r in reports]),
+        core_micro_recall=_mean([r.core_facts.micro.recall for r in reports]),
+        recovery_macro_f1=_mean(
+            [_view_macro_f1(r.core_facts.recovery) for r in reports]
+        ),
+        group_f1=group_f1,
+        group_precision=group_precision,
+        group_recall=group_recall,
+        cost_usd=_mean([e.cost_usd for e in eff]) if eff else None,
+        total_tokens=_mean([float(e.total_tokens) for e in eff]) if eff else None,
+        prompt_tokens=_mean([float(e.prompt_tokens) for e in eff]) if eff else None,
+        completion_tokens=_mean([float(e.completion_tokens) for e in eff])
+        if eff
+        else None,
+        elapsed_seconds=_mean([e.elapsed_seconds for e in eff]) if eff else None,
+        live_calls=_mean([float(e.live_calls) for e in eff]) if eff else None,
+        verified_rate=(
+            sum(v.status == "verified" for v in vals) / len(vals) if vals else None
+        ),
+        scoring_issues=sum(len(r.core_facts.issues) for r in reports) / len(reports),
+    )
+
+
+def _error_decomposition(
+    arm_id: str,
+    reports_by_paper: Mapping[str, Sequence[EvaluationReport]],
+    shared_paper_ids: Sequence[str],
+) -> ErrorDecomposition:
+    """Decompose truth facts into disjoint sets, averaging repeats within each paper."""
+
+    truth_total = 0.0
+    pred_total = 0.0
+    strict_total = 0.0
+    recovery_total = 0.0
+    attr_only_err_total = 0.0
+    issue_total = 0.0
+
+    for pid in shared_paper_ids:
+        reps = reports_by_paper[pid]
+        inv_k = 1.0 / len(reps)
+        for rep in reps:
+            cf = rep.core_facts
+            strict_paths = {m.truth_path for m in cf.matches}
+            recovery_paths = {m.truth_path for m in cf.recovery.matches}
+            n_strict = len(strict_paths)
+            n_attr_err = len(recovery_paths - strict_paths)
+
+            truth_total += cf.micro.truth * inv_k
+            pred_total += cf.micro.predicted * inv_k
+            strict_total += n_strict * inv_k
+            recovery_total += cf.recovery.micro.matched * inv_k
+            attr_only_err_total += n_attr_err * inv_k
+            issue_total += len(cf.issues) * inv_k
+
+    def _f1(matched: float) -> float | None:
+        denom = pred_total + truth_total
+        return (2.0 * matched / denom) if denom > 0 else None
+
+    truth_int = round(truth_total)
+    strict_int = round(strict_total)
+    attr_err_int = round(attr_only_err_total)
+    missing_int = max(0, truth_int - strict_int - attr_err_int)
+    pred_int = round(pred_total)
+
+    return ErrorDecomposition(
+        arm_id=arm_id,
+        paper_count=len(shared_paper_ids),
+        truth_facts=truth_int,
+        predicted_facts=pred_int,
+        strict_matched=strict_int,
+        attribution_only_errors=attr_err_int,
+        missing_or_value_errors=missing_int,
+        extra_predictions=max(0, pred_int - strict_int),
+        scoring_issue_count=round(issue_total),
+        strict_f1=_f1(strict_total),
+        recovery_f1=_f1(recovery_total),
+    )
+
+
+def _group_summaries(
+    reports_by_paper: Mapping[str, Sequence[EvaluationReport]],
+    paper_rows: Sequence[ArmPaperMetrics],
+    shared_paper_ids: Sequence[str],
+) -> dict[FactGroup, GroupSummary]:
+    """Pool micro counts across all repeats (weighted equally per paper)."""
+
+    result: dict[FactGroup, GroupSummary] = {}
+    for group in FACT_GROUPS:
+        predicted_f = 0.0
+        truth_f = 0.0
+        matched_f = 0.0
+        for pid in shared_paper_ids:
+            reps = reports_by_paper[pid]
+            inv_k = 1.0 / len(reps)
+            for rep in reps:
+                g = rep.core_facts.groups[group]
+                predicted_f += g.predicted * inv_k
+                truth_f += g.truth * inv_k
+                matched_f += g.matched * inv_k
+        micro_p = matched_f / predicted_f if predicted_f > 0 else None
+        micro_r = matched_f / truth_f if truth_f > 0 else None
+        micro_f1 = (
+            2.0 * matched_f / (predicted_f + truth_f)
+            if (predicted_f + truth_f) > 0
+            else None
+        )
+        result[group] = GroupSummary(
+            group=group,
+            predicted=round(predicted_f),
+            truth=round(truth_f),
+            matched=round(matched_f),
+            micro_precision=micro_p,
+            micro_recall=micro_r,
+            micro_f1=micro_f1,
+            macro_precision=_mean([r.group_precision[group] for r in paper_rows]),
+            macro_recall=_mean([r.group_recall[group] for r in paper_rows]),
+            macro_f1=_mean([r.group_f1[group] for r in paper_rows]),
+        )
+    return result
+
+
+def _compare_paired_series(
+    metric: str,
+    baseline_vals: Sequence[float | None],
+    candidate_vals: Sequence[float | None],
+    *,
+    bootstrap_samples: int,
+    permutation_samples: int,
+    seed: int,
+    margin: float | None = None,
+) -> PairedMetricComparison:
+    pairs = [
+        (b, c)
+        for b, c in zip(baseline_vals, candidate_vals)
+        if b is not None and c is not None and math.isfinite(b) and math.isfinite(c)
+    ]
+    if not pairs:
+        return PairedMetricComparison(
+            metric=metric,
+            paper_count=0,
+            non_inferiority_margin=margin,
+        )
+    b_list = [b for b, _ in pairs]
+    c_list = [c for _, c in pairs]
+    diffs = [c - b for b, c in pairs]
+    b_mean = sum(b_list) / len(b_list)
+    c_mean = sum(c_list) / len(c_list)
+    d_mean = sum(diffs) / len(diffs)
+    ci_lo, ci_hi = _bootstrap_ci95(diffs, n_samples=bootstrap_samples, seed=seed)
+    p_val = _paired_sign_flip_pvalue(
+        diffs, n_permutations=permutation_samples, seed=seed + 17
+    )
+    non_inferior: bool | None = None
+    if margin is not None and ci_lo is not None:
+        non_inferior = ci_lo >= -margin
+    elif margin is not None and len(pairs) == 1:
+        non_inferior = d_mean >= -margin
+    return PairedMetricComparison(
+        metric=metric,
+        paper_count=len(pairs),
+        baseline_mean=b_mean,
+        candidate_mean=c_mean,
+        delta_mean=d_mean,
+        ci95_lower=ci_lo,
+        ci95_upper=ci_hi,
+        p_value_two_sided=p_val,
+        non_inferiority_margin=margin,
+        non_inferior=non_inferior,
+    )
+
+
+def _mark_pareto_frontier(arms: list[ArmComparisonSummary]) -> None:
+    """Flag arms that are non-dominated in (minimize cost, maximize core_macro_f1).
+
+    Only arms with complete cost accounting participate so missing provider
+    charges can never falsely appear as zero-cost Pareto winners.
+    """
+
+    eligible = [
+        arm
+        for arm in arms
+        if arm.cost_tracking_complete
+        and arm.mean_cost_usd is not None
+        and arm.core_macro_f1 is not None
+    ]
+    for arm in eligible:
+        assert arm.mean_cost_usd is not None and arm.core_macro_f1 is not None
+        dominated = any(
+            other.arm_id != arm.arm_id
+            and other.mean_cost_usd is not None
+            and other.core_macro_f1 is not None
+            and other.mean_cost_usd <= arm.mean_cost_usd + 1e-12
+            and other.core_macro_f1 >= arm.core_macro_f1 - 1e-12
+            and (
+                other.mean_cost_usd < arm.mean_cost_usd - 1e-12
+                or other.core_macro_f1 > arm.core_macro_f1 + 1e-12
+            )
+            for other in eligible
+        )
+        arm.pareto_optimal = not dominated
+
+
+def _validate_report_compatibility(
+    arm_reports: Mapping[str, Mapping[str, Sequence[EvaluationReport]]],
+    shared_paper_ids: Sequence[str],
+) -> None:
+    """Ensure paired comparisons share the same scoring config and per-paper truth."""
+
+    reference_config = None
+    truth_by_paper: dict[str, str] = {}
+    for arm_id, papers in arm_reports.items():
+        for pid in shared_paper_ids:
+            reps = papers[pid]
+            if not reps:
+                raise ValueError(f"arm {arm_id!r} has an empty report list for {pid!r}")
+            for rep in reps:
+                if reference_config is None:
+                    reference_config = rep.config
+                elif rep.config != reference_config:
+                    raise ValueError(
+                        f"incompatible evaluation config in arm {arm_id!r}, paper {pid!r}"
+                    )
+                expected_truth = truth_by_paper.setdefault(pid, rep.truth_content_sha256)
+                if rep.truth_content_sha256 != expected_truth:
+                    raise ValueError(
+                        f"paper {pid!r} was scored against different truth_content_sha256 in arm {arm_id!r}"
+                    )
+
+
+def compare_arms(
+    arm_reports: Mapping[str, Mapping[str, Sequence[EvaluationReport]]],
+    *,
+    baseline_arm_id: str,
+    arm_labels: Mapping[str, str] | None = None,
+    margin_macro_f1: float = 0.01,
+    margin_group_pr: float = 0.02,
+    bootstrap_samples: int = 5_000,
+    permutation_samples: int = 10_000,
+    seed: int = 42,
+) -> MultiArmComparisonReport:
+    """Compare one or more extraction arms against a baseline on shared papers.
+
+    Parameters
+    ----------
+    arm_reports:
+        Nested mapping ``arm_id -> paper_id -> list[EvaluationReport]``.
+        Accepts single or repeated reports per paper.
+    baseline_arm_id:
+        The reference arm (e.g. frontier teacher pipeline) used for paired deltas,
+        cost reduction ratios, and non-inferiority screening.
+    """
+
+    if baseline_arm_id not in arm_reports:
+        raise ValueError(
+            f"baseline_arm_id {baseline_arm_id!r} not found in arm_reports"
+        )
+    if not arm_reports:
+        raise ValueError("arm_reports must not be empty")
+
+    labels = dict(arm_labels or {})
+    shared_sets = [set(papers.keys()) for papers in arm_reports.values()]
+    shared_paper_ids = sorted(set.intersection(*shared_sets))
+    if not shared_paper_ids:
+        raise ValueError("arms share zero common paper_ids for paired comparison")
+    _validate_report_compatibility(arm_reports, shared_paper_ids)
+
+    paper_metrics_by_arm: dict[str, list[ArmPaperMetrics]] = {}
+    cost_complete_by_arm: dict[str, bool] = {}
+    for arm_id, papers in arm_reports.items():
+        label = labels.get(arm_id, arm_id)
+        rows = [
+            _summarize_paper_repeats(arm_id, label, pid, papers[pid])
+            for pid in shared_paper_ids
+        ]
+        paper_metrics_by_arm[arm_id] = rows
+        cost_complete_by_arm[arm_id] = all(
+            rep.run_efficiency is not None
+            and rep.run_efficiency.cost_tracking_complete is True
+            for pid in shared_paper_ids
+            for rep in papers[pid]
+        )
+
+    baseline_rows = paper_metrics_by_arm[baseline_arm_id]
+    baseline_by_pid = {row.paper_id: row for row in baseline_rows}
+    baseline_cost_complete = cost_complete_by_arm[baseline_arm_id]
+    baseline_mean_f1 = _mean([r.core_macro_f1 for r in baseline_rows])
+    baseline_mean_cost = (
+        _mean([r.cost_usd for r in baseline_rows]) if baseline_cost_complete else None
+    )
+    baseline_mean_tokens = _mean([r.total_tokens for r in baseline_rows])
+
+    all_per_paper: list[ArmPaperMetrics] = []
+    summaries: list[ArmComparisonSummary] = []
+
+    for arm_index, (arm_id, rows) in enumerate(paper_metrics_by_arm.items()):
+        is_baseline = arm_id == baseline_arm_id
+        for row in rows:
+            b_row = baseline_by_pid[row.paper_id]
+            if row.core_macro_f1 is not None and b_row.core_macro_f1 is not None:
+                row.delta_core_macro_f1 = row.core_macro_f1 - b_row.core_macro_f1
+            all_per_paper.append(row)
+
+        f1_vals = [r.core_macro_f1 for r in rows if r.core_macro_f1 is not None]
+        f1_ci_lo, f1_ci_hi = _bootstrap_ci95(
+            f1_vals, n_samples=bootstrap_samples, seed=seed + arm_index * 101
+        )
+        mean_f1 = _mean([r.core_macro_f1 for r in rows])
+        arm_cost_complete = cost_complete_by_arm[arm_id]
+        mean_cost = _mean([r.cost_usd for r in rows]) if arm_cost_complete else None
+        total_cost = (
+            sum(r.cost_usd for r in rows if r.cost_usd is not None)
+            if arm_cost_complete
+            else None
+        )
+        mean_tokens = _mean([r.total_tokens for r in rows])
+        mean_elapsed = _mean([r.elapsed_seconds for r in rows])
+        mean_calls = _mean([r.live_calls for r in rows])
+
+        cost_reduction_pct = (
+            (1.0 - mean_cost / baseline_mean_cost) * 100.0
+            if (
+                mean_cost is not None
+                and baseline_mean_cost is not None
+                and baseline_mean_cost > 0
+            )
+            else None
+        )
+        token_reduction_pct = (
+            (1.0 - mean_tokens / baseline_mean_tokens) * 100.0
+            if (
+                mean_tokens is not None
+                and baseline_mean_tokens is not None
+                and baseline_mean_tokens > 0
+            )
+            else None
+        )
+        f1_retention_pct = (
+            (mean_f1 / baseline_mean_f1) * 100.0
+            if (
+                mean_f1 is not None
+                and baseline_mean_f1 is not None
+                and baseline_mean_f1 > 0
+            )
+            else None
+        )
+
+        error_decomp = _error_decomposition(
+            arm_id, arm_reports[arm_id], shared_paper_ids
+        )
+        groups = _group_summaries(arm_reports[arm_id], rows, shared_paper_ids)
+        micro_pred = error_decomp.predicted_facts
+        micro_truth = error_decomp.truth_facts
+        micro_matched = error_decomp.strict_matched
+
+        paired_deltas: list[PairedMetricComparison] = []
+        verdict: Literal["baseline", "pass", "fail", "inconclusive"] = (
+            "baseline" if is_baseline else "inconclusive"
+        )
+        if not is_baseline:
+            metric_specs: list[
+                tuple[str, list[float | None], list[float | None], float | None]
+            ] = [
+                (
+                    "core_macro_f1",
+                    [r.core_macro_f1 for r in baseline_rows],
+                    [r.core_macro_f1 for r in rows],
+                    margin_macro_f1,
+                ),
+                (
+                    "core_micro_f1",
+                    [r.core_micro_f1 for r in baseline_rows],
+                    [r.core_micro_f1 for r in rows],
+                    margin_macro_f1,
+                ),
+                (
+                    "recovery_macro_f1",
+                    [r.recovery_macro_f1 for r in baseline_rows],
+                    [r.recovery_macro_f1 for r in rows],
+                    margin_macro_f1,
+                ),
+                (
+                    "cost_usd",
+                    [r.cost_usd for r in baseline_rows],
+                    [r.cost_usd for r in rows],
+                    None,
+                ),
+                (
+                    "total_tokens",
+                    [r.total_tokens for r in baseline_rows],
+                    [r.total_tokens for r in rows],
+                    None,
+                ),
+                (
+                    "elapsed_seconds",
+                    [r.elapsed_seconds for r in baseline_rows],
+                    [r.elapsed_seconds for r in rows],
+                    None,
+                ),
+            ]
+            for group in FACT_GROUPS:
+                metric_specs.append(
+                    (
+                        f"group:{group}:f1",
+                        [r.group_f1[group] for r in baseline_rows],
+                        [r.group_f1[group] for r in rows],
+                        margin_group_pr,
+                    )
+                )
+                metric_specs.append(
+                    (
+                        f"group:{group}:precision",
+                        [r.group_precision[group] for r in baseline_rows],
+                        [r.group_precision[group] for r in rows],
+                        margin_group_pr,
+                    )
+                )
+                metric_specs.append(
+                    (
+                        f"group:{group}:recall",
+                        [r.group_recall[group] for r in baseline_rows],
+                        [r.group_recall[group] for r in rows],
+                        margin_group_pr,
+                    )
+                )
+
+            for m_idx, (m_name, b_vals, c_vals, margin) in enumerate(metric_specs):
+                paired_deltas.append(
+                    _compare_paired_series(
+                        m_name,
+                        b_vals,
+                        c_vals,
+                        bootstrap_samples=bootstrap_samples,
+                        permutation_samples=permutation_samples,
+                        seed=seed + arm_index * 1000 + m_idx * 31,
+                        margin=margin,
+                    )
+                )
+
+            # Holm-Bonferroni correction across the group F1 comparisons
+            group_f1_indices = [
+                i
+                for i, item in enumerate(paired_deltas)
+                if item.metric.startswith("group:") and item.metric.endswith(":f1")
+            ]
+            group_adjusted = _holm_bonferroni(
+                [paired_deltas[i].p_value_two_sided for i in group_f1_indices]
+            )
+            for idx, adj in zip(group_f1_indices, group_adjusted):
+                paired_deltas[idx].p_value_holm = adj
+
+            macro_cmp = paired_deltas[0]
+            group_pr_checks = [
+                item.non_inferior
+                for item in paired_deltas
+                if item.metric.startswith("group:")
+                and (
+                    item.metric.endswith(":precision")
+                    or item.metric.endswith(":recall")
+                )
+                and item.paper_count >= 2
+            ]
+            if macro_cmp.non_inferior is None:
+                verdict = "inconclusive"
+            elif macro_cmp.non_inferior and all(
+                chk is not False for chk in group_pr_checks
+            ):
+                verdict = "pass"
+            else:
+                verdict = "fail"
+
+        summaries.append(
+            ArmComparisonSummary(
+                arm_id=arm_id,
+                arm_label=labels.get(arm_id, arm_id),
+                is_baseline=is_baseline,
+                paper_count=len(shared_paper_ids),
+                core_macro_f1=mean_f1,
+                core_macro_f1_ci95_lower=f1_ci_lo,
+                core_macro_f1_ci95_upper=f1_ci_hi,
+                core_micro_precision=(
+                    micro_matched / micro_pred if micro_pred else None
+                ),
+                core_micro_recall=(
+                    micro_matched / micro_truth if micro_truth else None
+                ),
+                core_micro_f1=error_decomp.strict_f1,
+                recovery_macro_f1=_mean([r.recovery_macro_f1 for r in rows]),
+                mean_cost_usd=mean_cost,
+                total_cost_usd=total_cost,
+                cost_tracking_complete=arm_cost_complete,
+                mean_total_tokens=mean_tokens,
+                mean_elapsed_seconds=mean_elapsed,
+                mean_live_calls=mean_calls,
+                cost_reduction_pct=cost_reduction_pct,
+                token_reduction_pct=token_reduction_pct,
+                f1_retention_pct=f1_retention_pct,
+                non_inferiority_verdict=verdict,
+                groups=groups,
+                error_decomposition=error_decomp,
+                paired_deltas=paired_deltas,
+            )
+        )
+
+    # Holm-Bonferroni correction on primary core_macro_f1 across non-baseline arms
+    candidate_indices = [i for i, a in enumerate(summaries) if not a.is_baseline]
+    primary_pvals = [
+        summaries[i].paired_deltas[0].p_value_two_sided
+        if summaries[i].paired_deltas
+        else None
+        for i in candidate_indices
+    ]
+    for arm_idx, adj in zip(candidate_indices, _holm_bonferroni(primary_pvals)):
+        if summaries[arm_idx].paired_deltas:
+            summaries[arm_idx].paired_deltas[0].p_value_holm = adj
+
+    _mark_pareto_frontier(summaries)
+
+    return MultiArmComparisonReport(
+        baseline_arm_id=baseline_arm_id,
+        shared_paper_ids=shared_paper_ids,
+        bootstrap_samples=bootstrap_samples,
+        permutation_samples=permutation_samples,
+        seed=seed,
+        margin_macro_f1=margin_macro_f1,
+        margin_group_pr=margin_group_pr,
+        arms=summaries,
+        per_paper=all_per_paper,
+    )
+
+
+def _write_csv(
+    path: Path, fieldnames: Sequence[str], rows: Sequence[dict[str, object]]
+) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(
+                {k: ("" if row.get(k) is None else row.get(k)) for k in fieldnames}
+            )
+    return path
+
+
+def export_source_data(
+    report: MultiArmComparisonReport, output_dir: Path | str
+) -> dict[str, Path]:
+    """Export tidy Source Data CSVs and full JSON report for plotting and tables."""
+
+    root = Path(output_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+
+    json_path = root / "comparison_report.json"
+    json_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    written["comparison_report"] = json_path
+
+    # 1. Arm summary table (Pareto frontier + headline numbers)
+    arm_rows = []
+    for arm in report.arms:
+        macro_delta = next(
+            (d for d in arm.paired_deltas if d.metric == "core_macro_f1"), None
+        )
+        arm_rows.append(
+            {
+                "arm_id": arm.arm_id,
+                "arm_label": arm.arm_label,
+                "is_baseline": arm.is_baseline,
+                "paper_count": arm.paper_count,
+                "core_macro_f1": arm.core_macro_f1,
+                "core_macro_f1_ci95_lower": arm.core_macro_f1_ci95_lower,
+                "core_macro_f1_ci95_upper": arm.core_macro_f1_ci95_upper,
+                "delta_macro_f1": 0.0
+                if arm.is_baseline
+                else (macro_delta.delta_mean if macro_delta else None),
+                "delta_macro_f1_ci95_lower": 0.0
+                if arm.is_baseline
+                else (macro_delta.ci95_lower if macro_delta else None),
+                "delta_macro_f1_ci95_upper": 0.0
+                if arm.is_baseline
+                else (macro_delta.ci95_upper if macro_delta else None),
+                "delta_macro_f1_p_value": 1.0
+                if arm.is_baseline
+                else (macro_delta.p_value_two_sided if macro_delta else None),
+                "delta_macro_f1_p_holm": 1.0
+                if arm.is_baseline
+                else (macro_delta.p_value_holm if macro_delta else None),
+                "core_micro_precision": arm.core_micro_precision,
+                "core_micro_recall": arm.core_micro_recall,
+                "core_micro_f1": arm.core_micro_f1,
+                "recovery_macro_f1": arm.recovery_macro_f1,
+                "mean_cost_usd": arm.mean_cost_usd,
+                "total_cost_usd": arm.total_cost_usd,
+                "cost_tracking_complete": arm.cost_tracking_complete,
+                "mean_total_tokens": arm.mean_total_tokens,
+                "mean_elapsed_seconds": arm.mean_elapsed_seconds,
+                "mean_live_calls": arm.mean_live_calls,
+                "cost_reduction_pct": arm.cost_reduction_pct,
+                "token_reduction_pct": arm.token_reduction_pct,
+                "f1_retention_pct": arm.f1_retention_pct,
+                "pareto_optimal": arm.pareto_optimal,
+                "non_inferiority_verdict": arm.non_inferiority_verdict,
+            }
+        )
+    written["arm_summary"] = _write_csv(
+        root / "arm_summary.csv", list(arm_rows[0].keys()), arm_rows
+    )
+
+    # 2. Group-level radar metrics
+    radar_rows = []
+    for arm in report.arms:
+        for group in FACT_GROUPS:
+            g = arm.groups[group]
+            radar_rows.append(
+                {
+                    "arm_id": arm.arm_id,
+                    "arm_label": arm.arm_label,
+                    "is_baseline": arm.is_baseline,
+                    "group": group,
+                    "predicted": g.predicted,
+                    "truth": g.truth,
+                    "matched": g.matched,
+                    "micro_precision": g.micro_precision,
+                    "micro_recall": g.micro_recall,
+                    "micro_f1": g.micro_f1,
+                    "macro_precision": g.macro_precision,
+                    "macro_recall": g.macro_recall,
+                    "macro_f1": g.macro_f1,
+                }
+            )
+    written["group_radar_metrics"] = _write_csv(
+        root / "group_radar_metrics.csv", list(radar_rows[0].keys()), radar_rows
+    )
+
+    # 3. Per-paper scores (violin + jittered strip distributions)
+    paper_rows = []
+    for row in report.per_paper:
+        record: dict[str, object] = {
+            "arm_id": row.arm_id,
+            "arm_label": row.arm_label,
+            "paper_id": row.paper_id,
+            "repeat_count": row.repeat_count,
+            "core_macro_f1": row.core_macro_f1,
+            "delta_core_macro_f1": row.delta_core_macro_f1,
+            "core_micro_f1": row.core_micro_f1,
+            "recovery_macro_f1": row.recovery_macro_f1,
+            "cost_usd": row.cost_usd,
+            "total_tokens": row.total_tokens,
+            "elapsed_seconds": row.elapsed_seconds,
+            "live_calls": row.live_calls,
+            "verified_rate": row.verified_rate,
+            "scoring_issues": row.scoring_issues,
+        }
+        for group in FACT_GROUPS:
+            record[f"f1_{group}"] = row.group_f1.get(group)
+            record[f"precision_{group}"] = row.group_precision.get(group)
+            record[f"recall_{group}"] = row.group_recall.get(group)
+        paper_rows.append(record)
+    written["per_paper_scores"] = _write_csv(
+        root / "per_paper_scores.csv", list(paper_rows[0].keys()), paper_rows
+    )
+
+    # 4. Paired statistical deltas (all metrics x treatment arms)
+    delta_rows = []
+    for arm in report.arms:
+        for delta in arm.paired_deltas:
+            delta_rows.append(
+                {
+                    "arm_id": arm.arm_id,
+                    "arm_label": arm.arm_label,
+                    "metric": delta.metric,
+                    "paper_count": delta.paper_count,
+                    "baseline_mean": delta.baseline_mean,
+                    "candidate_mean": delta.candidate_mean,
+                    "delta_mean": delta.delta_mean,
+                    "ci95_lower": delta.ci95_lower,
+                    "ci95_upper": delta.ci95_upper,
+                    "p_value_two_sided": delta.p_value_two_sided,
+                    "p_value_holm": delta.p_value_holm,
+                    "non_inferiority_margin": delta.non_inferiority_margin,
+                    "non_inferior": delta.non_inferior,
+                }
+            )
+    if delta_rows:
+        written["paired_deltas"] = _write_csv(
+            root / "paired_deltas.csv", list(delta_rows[0].keys()), delta_rows
+        )
+
+    # 5. Error decomposition table
+    error_rows = [arm.error_decomposition.model_dump() for arm in report.arms]
+    written["error_decomposition"] = _write_csv(
+        root / "error_decomposition.csv", list(error_rows[0].keys()), error_rows
+    )
+
+    return written

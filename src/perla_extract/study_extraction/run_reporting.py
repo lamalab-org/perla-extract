@@ -60,7 +60,7 @@ def _dry_run_report(
         "claim_mode": claim_mode,
         "assembly_mode": "single",
         "evidence_blocks": len(blocks),
-        "selected_evidence_blocks": len(blocks),
+        "selected_evidence_blocks": len(source.working_blocks or blocks),
         "approximate_request_tokens": approximate_tokens,
         "planned_calls": planned_calls,
         "planned_refinement_calls": (
@@ -82,6 +82,8 @@ def _dry_run_report(
         "source_parsing": source_events,
         "elapsed_seconds": round(time.monotonic() - journal.started_at, 3),
     }
+    if source.distillation is not None:
+        report["distillation"] = source.distillation.model_dump(mode="json")
     return report
 
 
@@ -176,4 +178,10 @@ def _completed_report(
         "source_parsing": source_events,
         "elapsed_seconds": round(time.monotonic() - journal.started_at, 3),
     }
+    if source.distillation is not None:
+        report["distillation"] = source.distillation.model_dump(mode="json")
+    if built.adaptive_refinement is not None:
+        report["adaptive_refinement"] = built.adaptive_refinement.model_dump(
+            mode="json"
+        )
     return report

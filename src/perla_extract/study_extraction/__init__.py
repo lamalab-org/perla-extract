@@ -10,6 +10,8 @@ from importlib import import_module
 from typing import Any
 
 _EXPORTS = {
+    "AdaptiveRefinementDecision": ("distillation", "AdaptiveRefinementDecision"),
+    "DistillationReport": ("distillation", "DistillationReport"),
     "EvidenceBlock": ("models", "EvidenceBlock"),
     "EnrichmentAudit": ("enrichment", "EnrichmentAudit"),
     "EvidenceWindow": ("partitioning", "EvidenceWindow"),
@@ -17,6 +19,8 @@ _EXPORTS = {
     "EvaluationConfig": ("evaluation", "EvaluationConfig"),
     "BenchmarkProvenance": ("evaluation", "BenchmarkProvenance"),
     "EvaluationReport": ("evaluation", "EvaluationReport"),
+    "JVConsistencyAudit": ("distillation", "JVConsistencyAudit"),
+    "MultiArmComparisonReport": ("multi_arm_comparison", "MultiArmComparisonReport"),
     "PredictionValidation": ("evaluation", "PredictionValidation"),
     "RunEfficiency": ("evaluation", "RunEfficiency"),
     "DatasetEvaluationReport": ("evaluation", "DatasetEvaluationReport"),
@@ -25,10 +29,15 @@ _EXPORTS = {
     "ReducedExport": ("compatibility", "ReducedExport"),
     "StudyExtraction": ("models", "StudyExtraction"),
     "audit_claim_coverage": ("claims", "audit_claim_coverage"),
+    "audit_jv_consistency": ("distillation", "audit_jv_consistency"),
+    "compare_arms": ("multi_arm_comparison", "compare_arms"),
+    "distill_evidence_blocks": ("distillation", "distill_evidence_blocks"),
     "evaluate_study": ("evaluation", "evaluate_study"),
     "aggregate_evaluations": ("evaluation", "aggregate_evaluations"),
+    "export_source_data": ("multi_arm_comparison", "export_source_data"),
     "plan_evidence_windows": ("partitioning", "plan_evidence_windows"),
     "run_enrichment": ("enrichment", "run_enrichment"),
+    "should_run_refinement": ("distillation", "should_run_refinement"),
     "to_nomad_with_report": ("nomad", "to_nomad_with_report"),
     "to_reduced": ("compatibility", "to_reduced"),
     "to_reduced_with_report": ("compatibility", "to_reduced_with_report"),

@@ -47,14 +47,27 @@ def _pint_unit(unit: str) -> str:
     )
     value = (
         printable_unit.strip()
+        .replace("\uf06d", "u")
+        .replace("\uf02d", "-")
         .replace("℃", "degree_Celsius")
         .replace("°C", "degree_Celsius")
         .replace("° C", "degree_Celsius")
         .replace("·", " * ")
+        .replace("•", " * ")
         .replace("−", "-")
         .replace("–", "-")
-        .replace("\uf02d", "-")
     )
+    # OCR often renders °C as "o C" / "º C" / "◦ C" and rpm as "r.p.m." / "r.p.m".
+    value = re.sub(r"[°º◦]\s*C\b", "degree_Celsius", value)
+    value = re.sub(r"(?<!\w)o\s*C\b", "degree_Celsius", value)
+    value = re.sub(r"\br\.?\s*p\.?\s*m\.?(?!\w)", "rpm", value, flags=re.IGNORECASE)
+    value = re.sub(r"\bsuns?\b", "sun", value, flags=re.IGNORECASE)
+    value = re.sub(r"\bOhms?\b", "ohm", value)
+    value = re.sub(r"\bCm\b", "cm", value)
+    value = re.sub(r"\bKV\b", "kV", value)
+    value = re.sub(r"\bKDa\b", "kDa", value)
+    value = re.sub(r"\bMl\b", "mL", value)
+    value = re.sub(r"\b([µμu])\s+([LlmgsA])\b", r"\1\2", value)
     value = re.sub(
         r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+",
         lambda match: "**" + match.group(0).translate(superscript),
@@ -123,6 +136,7 @@ def canonical_reported_quantity(value: ReportedValue) -> tuple[float, str] | Non
     return canonical_quantity(value.value_number, value.unit)
 
 
+@lru_cache(maxsize=8192)
 def canonical_quantity(number: float, unit: str) -> tuple[float, str] | None:
     """Convert an explicit magnitude; callers retain bounds and other qualifiers."""
 
@@ -146,6 +160,7 @@ def canonical_quantity(number: float, unit: str) -> tuple[float, str] | None:
         return None
 
 
+@lru_cache(maxsize=4096)
 def equivalent_unit_spelling(left: str, right: str) -> bool:
     """Recognize alternate spellings without accepting a changed scale or offset.
 
