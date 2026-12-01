@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Protocol, get_args
@@ -35,6 +36,7 @@ from review_workbench.comparison_scores import (
     similarity,
 )
 from review_workbench.run_sources import RunFolders, Source, payload_digest
+from review_workbench.scorers import SCORERS, Scored, Scorer
 from review_workbench.study_diffs import (
     Difference,
     Differences,
@@ -498,6 +500,7 @@ class SimpleComparisonService:
         self.storage = storage
         self.truth_name = truth_name
         self.runs = runs or RunFolders()
+        self._scored: dict[tuple[str, str, str], Scored] = {}
 
     @staticmethod
     def _require_assigned(source: SimpleComparisonSource, reviewer_id: str) -> None:
@@ -604,6 +607,27 @@ class SimpleComparisonService:
                 )
         return result
 
+    def scores(
+        self, source: SimpleComparisonSource, scorers: Sequence[Scorer] = SCORERS
+    ) -> list[dict[str, Any]]:
+        """Every scorer's result, always with its current version.
+
+        Scoring is deterministic and depends only on the two frozen extractions, so it
+        is kept in memory for as long as the server runs.
+        """
+
+        sides = _sides(source)
+        first, second = (source.candidates[sides[name]] for name in ("first", "second"))
+        results = []
+        for scorer in scorers:
+            key = (scorer.key, first.native_sha256, second.native_sha256)
+            if key not in self._scored:
+                self._scored[key] = scorer.score(
+                    first.native_payload, second.native_payload
+                )
+            results.append(similarity(scorer, self._scored[key], sides))
+        return results
+
     def list_transparent(self) -> list[dict[str, Any]]:
         """Every comparison with both sources and what each reviewer has done."""
 
@@ -703,7 +727,7 @@ class SimpleComparisonService:
                     source.differences.questions if source.differences else []
                 )
             ],
-            "results": {"similarity": similarity(*_pairs(source))},
+            "results": {"scorers": self.scores(source)},
             "reviews": reviews,
         }
 
@@ -846,7 +870,19 @@ class SimpleComparisonService:
                 label: item.model_dump(mode="json")
                 for label, item in self.sources(source).items()
             },
-            "similarity": similarity(*_pairs(source)),
+            "scores": [
+                {
+                    **result,
+                    "rows": [
+                        {
+                            name: row[name]
+                            for name in ("key", "title", "A_true", "B_true")
+                        }
+                        for row in result["rows"]
+                    ],
+                }
+                for result in self.scores(source)
+            ],
             "candidate_hashes": {
                 label: {
                     "native_sha256": item.native_sha256,
@@ -970,17 +1006,23 @@ class SimpleComparisonService:
         }
 
 
-def _pairs(
-    source: SimpleComparisonSource,
-) -> tuple[list[Pair], dict[Any, Label]]:
-    """Every tested pair, and which side was compiled first."""
+def _sides(source: SimpleComparisonSource) -> dict[Any, Label]:
+    """The ground truth is always compiled and scored first."""
 
     truth: Label = next(
         label
         for label, item in source.candidates.items()
         if item.origin == "ground_truth"
     )
-    sides: dict[Any, Label] = {"first": truth, "second": "B" if truth == "A" else "A"}
+    return {"first": truth, "second": "B" if truth == "A" else "A"}
+
+
+def _pairs(
+    source: SimpleComparisonSource,
+) -> tuple[list[Pair], dict[Any, Label]]:
+    """The pairs the questions were drawn from, for the reviewer's estimate."""
+
+    sides = _sides(source)
     pairs = source.differences.pairs if source.differences else []
     if not pairs:
         # Created before the pairs were stored with the questions.

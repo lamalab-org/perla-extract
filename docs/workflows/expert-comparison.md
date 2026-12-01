@@ -250,13 +250,21 @@ Similarity is shown at any time; the scores from a reviewer's answers follow onc
 are submitted.
 
 - **Similarity**, per domain, takes one extraction as true, chosen on the page, and
-  scores the other. Equal values and statements in other words count as correct,
-  another value lowers precision and recall, and a statement of one side only lowers one
-  of them. Choosing the other extraction swaps precision and recall. A click on a domain
-  opens what is compared, what counts as equal and what does not, and every tested pair,
-  coloured by its evaluation, with the reason. The pairs add up to the scores. This uses
-  the content-based pairing of `study_diffs` and is more lenient than `perla-evaluate`,
-  whose scores it does not replace.
+  scores the other. Choosing the other extraction swaps precision and recall. Buttons
+  select one or several scoring functions, which are then shown side by side:
+
+  | Scoring | A statement counts as correct if |
+  |---|---|
+  | Content matching | the matched record of the other extraction states the same value, or the same in other words |
+  | perla-evaluate, attributed | its value, its record and the conditions that define it match |
+  | perla-evaluate, recovery | the same property has the same value anywhere in the other extraction |
+
+  A click on a domain opens, for every chosen scoring, what is compared, what counts as
+  equal and what does not, and every tested pair, coloured by its evaluation, with the
+  reason. The pairs add up to the scores. Every scoring shows its version and always
+  runs with the current code on the frozen extractions. The facts of `perla-evaluate`
+  are regrouped by the record they belong to; its totals stay the same as on the
+  command line without a benchmark manifest.
 - **Reviewer precision and recall** use only the answers of page 2, over all domains.
   Precision is the share of an extraction's checked statements that were found correct;
   recall is the share of confirmed facts that it states correctly. "Cannot judge" and
@@ -266,6 +274,10 @@ are submitted.
 - **Estimate for the whole paper** extends the shares of every kind of difference to all
   differences of that kind and takes agreeing values as correct. It is left out when a
   kind that occurs was not checked. With few questions it is rough.
+
+To add a scoring function, implement `Scorer` in `review_workbench/scorers.py`: it turns
+two extractions into tested pairs, each with a domain, a result and a reason. Append it
+to `SCORERS`; its button, scores, explanations and lists follow from the pairs.
 
 Comparisons created before page 2 existed keep their single submission and show only
 the similarity.

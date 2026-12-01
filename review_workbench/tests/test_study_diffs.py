@@ -345,6 +345,73 @@ def test_different_words_are_a_wording_difference():
     }
 
 
+@pytest.mark.parametrize(
+    "first, second, result",
+    [
+        ("planar", "planar structure", "wording"),
+        ("FTO", "Fluorine-doped tin oxide (FTO)", "wording"),
+        ("annealed film", "annealing of the film", "wording"),
+        ("without sealing", "no sealing", "wording"),
+        # One changed digit is another material.
+        ("Cs0.05FA0.95PbI3", "Cs0.15FA0.85PbI3", "value"),
+        ("MAPbI3", "FAPbI3", "value"),
+        ("2D PEA2PbI4 layer", "2D BA2PbI4 layer", "value"),
+        # A shared word does not make two texts the same.
+        ("p-type doped oxide", "undoped metal oxide stack", "value"),
+        ("with sealing", "without sealing", "value"),
+        ("methylammonium salt", "methylimidazolium salt", "value"),
+    ],
+)
+def test_what_counts_as_the_same_text_in_other_words(first, second, result):
+    payload, other = study(), study("y")
+    for content, material in ((payload, first), (other, second)):
+        content["device_families"][0]["layers"][1]["material"] = material
+
+    pairs = compile_differences(payload, BLOCKS, other, BLOCKS).pairs
+
+    found = [pair for pair in pairs if pair.first == first]
+    if result == "value":
+        assert all(
+            pair.result in {"value", "first"}
+            for pair in pairs
+            if pair.first and first in pair.first
+        )
+    else:
+        assert [pair.result for pair in found] == ["wording"]
+
+
+def test_polarity_must_be_equal():
+    other = study("y")
+    other["device_families"][0]["polarity"] = "p-i-n"
+
+    (different,) = results(study(), other)["value"]
+
+    assert (different.first, different.second) == ("n-i-p", "p-i-n")
+    assert different.reason == "The polarity has fixed values, and these differ."
+
+
+def test_treatments_and_constituent_amounts_are_compared():
+    first, second = study(), study("y")
+    for payload, raw in ((first, "1"), (second, "2")):
+        payload["individual_devices"][0]["subject_context"] = {
+            "treatment_stage": "before_device_completion",
+            "treated_material": "absorber film",
+            "conditions": [value("salt concentration", raw, "mg/mL")],
+        }
+        payload["device_families"][0]["layers"][1]["constituents"] = [
+            {
+                "name": "additive",
+                "role": None,
+                "amount": value("content", raw, "mol%"),
+                "evidence": CITED,
+            }
+        ]
+
+    found = {pair.first: pair.second for pair in results(first, second)["value"]}
+
+    assert found == {"1 mg/mL": "2 mg/mL", "1 mol%": "2 mol%"}
+
+
 def test_split_steps_and_repeated_values_are_not_missing():
     second = study("y")
     family = second["device_families"][0]

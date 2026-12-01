@@ -1,5 +1,5 @@
 import {
-  alignBlocks, citationLineIndexes, doiFromPaperId, missingVotes, paperFromCrossref,
+  alignBlocks, citationLineIndexes, doiFromPaperId, mergeScorers, missingVotes, paperFromCrossref,
   openQuestions, questionTexts, renderBlock, renderCountTable, renderPairs, renderReferences,
   renderScoreTable, sectionsOf,
   sideMarks, sourceDetails, sourceModels, sourceName, sourceTitle, statementBlocks, voteText,
@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = "review-token";
 const PAPER_HEIGHT_KEY = "simple-comparison-paper-height";
 const DRAFT_KEY = "simple-comparison-draft";
+const SCORER_KEY = "simple-comparison-scorers";
 const LABELS = ["A", "B"];
 const VOTES = [["A", "A is better"], ["B", "B is better"], ["equal", "Equal"], ["cannot_judge", "Cannot judge"]];
 // The same page shows both views; the server decides who may see the transparent one.
@@ -19,7 +20,7 @@ const state = {
   comparisons: [], current: null, source: "main", page: 1, pageCount: 1, pdfUrl: null,
   pageLines: null, activeCitation: null, activeSeconds: 0, lastTick: Date.now(),
   pageRequest: 0, votes: {}, sections: [],
-  answers: {}, step: 1, truth: "A", openDomains: new Set(),
+  answers: {}, step: 1, truth: "A", openDomains: new Set(), scorers: null,
 };
 
 // ---- Transport and sign-in (same contract as the other review pages) ----
@@ -518,21 +519,64 @@ function showStep(step) {
 
 // ---- Page 3: scores ----
 
+/** The chosen scoring functions; at least one, and all of them at first. */
+function chosenScorers() {
+  const available = state.current.results.scorers;
+  if (!state.scorers) {
+    try { state.scorers = JSON.parse(localStorage.getItem(SCORER_KEY) || "null"); } catch { /* storage is optional */ }
+  }
+  const chosen = available.filter(({ key }) => !Array.isArray(state.scorers) || state.scorers.includes(key));
+  return chosen.length ? chosen : available;
+}
+
+function renderScorerButtons(chosen) {
+  const keys = chosen.map(({ key }) => key);
+  $("scorer-buttons").replaceChildren(...state.current.results.scorers.map((scorer) => {
+    const button = element("button", "scorer-button", scorer.title);
+    button.type = "button";
+    button.title = `${scorer.summary} Version: ${scorer.version}.`;
+    button.setAttribute("aria-pressed", String(keys.includes(scorer.key)));
+    button.onclick = () => {
+      const next = keys.includes(scorer.key) ? keys.filter((key) => key !== scorer.key) : [...keys, scorer.key];
+      if (!next.length) return;
+      state.scorers = next;
+      try { localStorage.setItem(SCORER_KEY, JSON.stringify(next)); } catch { /* storage is optional */ }
+      renderSimilarity();
+    };
+    return button;
+  }));
+  $("scorer-notes").replaceChildren(...chosen.map((scorer) => {
+    const line = element("li");
+    line.append(element("strong", "", `${scorer.title} `), document.createTextNode(`(version ${scorer.version}): ${[scorer.summary, ...scorer.notes].join(" ")}`));
+    return line;
+  }));
+}
+
 /** The scores of one extraction against the one that is taken as true. */
 function renderSimilarity() {
-  const { results } = state.current;
   const scored = state.truth === "A" ? "B" : "A";
+  const chosen = chosenScorers();
+  renderScorerButtons(chosen);
   document.querySelectorAll('input[name="truth"]').forEach((input) => { input.checked = input.value === state.truth; });
   document.querySelectorAll(".truth-choice label").forEach((label) => {
     const input = label.querySelector("input");
     label.replaceChildren(input, document.createTextNode(` ${sideTitle(input.value)}`));
   });
-  $("similarity-intro").textContent = `Scores of ${sideTitle(scored)}. Labels do not matter, and the same statement in other words counts as correct. Point at a score to read how it came about. Click a domain to see what was compared and every tested pair.`;
+  $("similarity-intro").textContent = `Scores of ${sideTitle(scored)}. Point at a score to read how it came about. Click a domain to see what each scoring compares, and every tested pair.`;
   $("similarity-scores").replaceChildren(renderScoreTable(document, {
-    groups: [{ key: `${state.truth}_true`, title: `Scores of ${sideTitle(scored)}` }],
+    groups: chosen.map(({ key, title }) => ({ key, title })),
     metrics: [["precision", "Precision"], ["recall", "Recall"], ["f1", "F1"]],
-    rows: results.similarity,
-    details: (row) => renderPairs(document, row, state.truth),
+    rows: mergeScorers(chosen, state.truth),
+    details: (row) => {
+      const all = element("div");
+      for (const scorer of chosen) {
+        if (!row.rows[scorer.key]) continue;
+        const part = element("section", "scorer-details");
+        part.append(element("h4", "", scorer.title), renderPairs(document, row.rows[scorer.key], state.truth, scorer.result_titles));
+        all.append(part);
+      }
+      return all;
+    },
     open: state.openDomains,
   }));
 }

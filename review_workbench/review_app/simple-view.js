@@ -389,12 +389,12 @@ export function renderScoreTable(document, { groups, metrics, rows, heading = "D
 }
 
 /** How each kind of pair counts when one extraction is taken as true. */
-export function pairEffects(truth) {
+export function pairEffects(truth, titles = {}) {
   const scored = truth === "A" ? "B" : "A";
   return {
     equal: { title: "Equal", tone: "good", effect: `counts as correct for ${scored}` },
     wording: { title: "Same in other words", tone: "fair", effect: `counts as correct for ${scored}` },
-    value: { title: "Different", tone: "bad", effect: `lowers precision and recall of ${scored}` },
+    value: { title: titles.value || "Different", tone: "bad", effect: `lowers precision and recall of ${scored}` },
     [`only_${scored}`]: { title: `Only in ${scored}`, tone: "extra", effect: `lowers the precision of ${scored}` },
     [`only_${truth}`]: { title: `Only in ${truth}`, tone: "missed", effect: `lowers the recall of ${scored}` },
     repeated: { title: "Repeated", tone: "none", effect: "not counted again" },
@@ -402,16 +402,17 @@ export function pairEffects(truth) {
 }
 
 /** The description of a domain and every pair that was tested in it. */
-export function renderPairs(document, row, truth) {
+export function renderPairs(document, row, truth, titles = {}) {
   const make = maker(document);
   const root = make("div", "pairs");
   root.append(make("p", "", row.about.compared));
-  const effects = pairEffects(truth);
+  const effects = pairEffects(truth, titles);
   for (const [title, tone, lines] of [
     ["Counts as equal", "good", row.about.equal],
     ["Counts as the same in other words (also correct)", "fair", row.about.words],
     ["Does not count as equal", "bad", row.about.unequal],
   ]) {
+    if (!lines.length) continue;
     const block = make("div", "pair-rule");
     block.dataset.tone = tone;
     block.append(make("strong", "", title));
@@ -528,4 +529,21 @@ export function sourceDetails(source) {
     ["Run ID", source.run_id],
     ["Identified", found],
   ].filter(([, value]) => value != null);
+}
+
+/**
+ * One row per domain with the scores of every chosen scorer.
+ *
+ * Scorers share their domains, but a domain only one of them has still gets a row.
+ */
+export function mergeScorers(scorers, truth) {
+  const keys = [...new Set(scorers.flatMap(scorer => scorer.rows.map(row => row.key)))];
+  const none = { value: null, explanation: "This scoring does not have this domain." };
+  return keys.map(key => {
+    const found = Object.fromEntries(scorers.map(scorer => [scorer.key, scorer.rows.find(row => row.key === key)]));
+    const title = Object.values(found).find(Boolean).title;
+    return { key, title, rows: found, ...Object.fromEntries(scorers.map(({ key: name }) => [
+      name, found[name]?.[`${truth}_true`] || { precision: none, recall: none, f1: none },
+    ])) };
+  });
 }

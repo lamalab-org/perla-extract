@@ -33,7 +33,7 @@ def run_javascript(script: str) -> None:
     module = (APP / "simple-view.js").as_uri()
     imports = (
         "import assert from 'node:assert/strict';\n"
-        "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, missingVotes, "
+        "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, mergeScorers, missingVotes, "
         "openQuestions, pairEffects, paperFromCrossref, questionTexts, renderBlock, renderReferences, "
         "renderCountTable, renderPairs, renderScoreTable, sectionsOf, sideMarks, sourceDetails, sourceModels, sourceTitle, statementBlocks, voteText } from "
         f"{json.dumps(module)};\n"
@@ -319,4 +319,22 @@ assert.equal(details.Time, '1.5 min');
 assert.equal(details['Values removed as not literally cited'], 0);
 assert.equal(details.Identified, 'recognized by its hash in the run folders');
 assert.deepEqual(sourceDetails({kind: 'run', name: 'x', found: 'recorded', models: {}}), []);
+""")
+
+
+def test_scorers_are_shown_side_by_side_per_domain():
+    run_javascript("""
+const score = value => ({precision: {value, explanation: ''}, recall: {value, explanation: ''}, f1: {value, explanation: ''}});
+const scorers = [
+  {key: 'one', rows: [{key: 'metrics', title: 'Device metrics', A_true: score(0.5), B_true: score(0.25)}, {key: 'total', title: 'All domains', A_true: score(1), B_true: score(1)}]},
+  {key: 'two', rows: [{key: 'metrics', title: 'Device metrics', A_true: score(0.1), B_true: score(0.2)}, {key: 'own', title: 'Own domain', A_true: score(0.3), B_true: score(0.4)}]},
+];
+const rows = mergeScorers(scorers, 'A');
+assert.deepEqual(rows.map(row => row.title), ['Device metrics', 'All domains', 'Own domain']);
+assert.equal(rows[0].one.f1.value, 0.5);
+assert.equal(rows[0].two.f1.value, 0.1);
+assert.equal(rows[2].one.f1.value, null);
+assert.equal(rows[2].rows.one, undefined);
+assert.equal(mergeScorers(scorers, 'B')[0].one.f1.value, 0.25);
+assert.equal(pairEffects('A', {value: 'Right value, not credited'}).value.title, 'Right value, not credited');
 """)

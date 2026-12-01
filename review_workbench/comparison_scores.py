@@ -2,9 +2,8 @@
 
 Two kinds of scores answer different questions and are never mixed:
 
-* **Similarity** takes one extraction as true and scores the other against it. It uses
-  the pairing of ``study_diffs``, which is lenient: labels and identifiers do not
-  matter, and statements in different words count as the same.
+* **Similarity** takes one extraction as true and scores the other against it, with any
+  of the interchangeable ``scorers``.
 * **Reviewer** scores use only the answers to the questions on page 2, so they say
   which extraction is right. They describe the checked differences; the estimate for
   the whole paper extends them to all differences and takes agreeing values as correct.
@@ -19,6 +18,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from review_workbench.scorers import Scored, Scorer
 from review_workbench.study_diffs import Pair, Tally, tally
 from review_workbench.study_prose import SUBHEADS, ViewKey
 
@@ -39,48 +39,6 @@ class Checked:
     outcomes: dict[Label, str]
     subject: str = ""
     texts: dict[Label, str] = field(default_factory=dict)
-
-
-# What is compared in each domain, and what counts as equal or not.
-EQUAL = [
-    "The same number, however it is written (19 and 19.00, 4,000 and 4000), with the "
-    "same or no conflicting unit, for the same record.",
-    "The same text, apart from capitals, spaces and punctuation.",
-    "The names of the values may differ. Labels and identifiers of records do not "
-    "matter: records are matched by their values, family, layers and similar labels.",
-]
-WORDS = [
-    "The same thing in other words: texts that share a word, other labels, other names "
-    "or splitting of the same steps.",
-    "The same main value with and without an uncertainty, a bound such as “over”, or "
-    "further numbers in the same value.",
-]
-UNEQUAL = [
-    "Another number, another unit, or texts without a common word for the same thing.",
-    "The same value or measurement for records that do not correspond to each other.",
-    "Something only one extraction states. If a whole record has no counterpart, every "
-    "value in it counts.",
-]
-COMPARED: dict[str, str] = {
-    "devices": "Compared: layers with their materials, roles and properties; absorber "
-    "formulas, amounts and properties; polarity and architecture; devices with their "
-    "labels, families, champion status and properties. Roles and labels count only if "
-    "both extractions give them. Constituents are compared only for absorbers and only "
-    "with an amount.",
-    "fabrication": "Compared: every condition of every step within the same layer, and "
-    "the sequence of operations per layer. A value given for another layer of the same "
-    "family still counts as equal, because extractions assign steps differently. A "
-    "material counts only if the other extraction mentions it nowhere.",
-    "metrics": "Compared: every metric and measurement condition of J–V scans, "
-    "stabilized output and certified measurements, for the same device and scan "
-    "direction; and the values, statistic and sample size of device populations.",
-    "characterization": "Compared: EQE, impedance and other measurements with their "
-    "conditions, and populations without a number. Findings in words of a matched J–V "
-    "measurement are counted under device metrics.",
-    "stability": "Compared: every aging condition, every time and every outcome of "
-    "tests that belong to matching families and share values.",
-    "total": "All domains together. Open a domain to see every pair that was tested.",
-}
 
 
 def _score(numerator: float, denominator: float, explanation: str) -> dict[str, Any]:
@@ -145,6 +103,7 @@ def _against(
     only: dict[Label, int],
     pairs: list[dict[str, Any]],
     truth: Label,
+    titles: dict[str, str],
 ) -> dict[str, Any]:
     """Score the other extraction with ``truth`` taken as true."""
 
@@ -159,15 +118,17 @@ def _against(
             f"{name} of {scored}, with {truth} taken as true: {meaning} "
             f"{owner} states {stated} values that were compared. {alike} count as "
             f"matched: {counts.agreed} are equal and {counts.wording} say the same in "
-            f"other words. {bad} count against it: {counts.value} differ in {other}, "
-            f"and {only[owner]} are not in {other}. "
+            f"other words. {bad} count against it: {counts.value} "
+            f"{titles.get('value', 'differ').lower()} in {other}, and {only[owner]} are "
+            f"not in {other}. "
         )
         missing = [p[owner] for p in pairs if p["result"] == f"only_{owner}"]
         different = [f"{p['A']} / {p['B']}" for p in pairs if p["result"] == "value"]
         if missing:
             text += f"Not in {other}, for example: {_examples(missing)}. "
         if different:
-            text += f"Different, for example: {_examples(different, 1)}. "
+            named = titles.get("value", "Different")
+            text += f"{named}, for example: {_examples(different, 1)}. "
         if bad:
             text += (
                 "This says only that the extractions differ, not which one the paper "
@@ -194,21 +155,25 @@ ORDER = ["value", "only_A", "only_B", "wording", "equal", "repeated"]
 
 
 def similarity(
-    pairs: Sequence[Pair], sides: dict[Literal["first", "second"], Label]
-) -> list[dict[str, Any]]:
-    """Both directions per domain, with every pair that was tested.
+    scorer: Scorer,
+    scored: Scored,
+    sides: dict[Literal["first", "second"], Label],
+) -> dict[str, Any]:
+    """One scorer's result in both directions per domain, with every tested pair.
 
-    ``sides`` says which extraction was compiled first.
+    ``sides`` says which extraction was scored as the first one.
     """
 
-    tallies = tally(pairs)
+    tallies = tally(scored.pairs)
     rows = [(key, title, tallies.get(key, Tally())) for key, title in SUBHEADS]
     total = sum((counts for _, _, counts in rows), Tally())
     result = []
     for key, title, counts in [*rows, ("total", TOTAL, total)]:
         only = {sides["first"]: counts.first, sides["second"]: counts.second}
         shown = [
-            _labelled(pair, sides) for pair in pairs if key in {"total", pair.subhead}
+            _labelled(pair, sides)
+            for pair in scored.pairs
+            if key in {"total", pair.subhead}
         ]
         shown.sort(
             key=lambda p: (
@@ -223,19 +188,29 @@ def similarity(
                 "key": key,
                 "title": title,
                 "about": {
-                    "compared": COMPARED[key],
-                    "equal": EQUAL,
-                    "words": WORDS,
-                    "unequal": UNEQUAL,
+                    "compared": scorer.rules.compared[key],
+                    "equal": scorer.rules.equal,
+                    "words": scorer.rules.words,
+                    "unequal": scorer.rules.unequal,
                 },
                 "pairs": [] if key == "total" else shown,
                 **{
-                    f"{truth}_true": _against(counts, only, shown, truth)
+                    f"{truth}_true": _against(
+                        counts, only, shown, truth, scorer.result_titles
+                    )
                     for truth in LABELS
                 },
             }
         )
-    return result
+    return {
+        "key": scorer.key,
+        "title": scorer.title,
+        "version": scorer.version,
+        "summary": scorer.summary,
+        "notes": scored.notes,
+        "result_titles": scorer.result_titles,
+        "rows": result,
+    }
 
 
 # ---- Reviewer ----

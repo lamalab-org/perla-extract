@@ -431,7 +431,7 @@ def test_results_of_older_comparisons_are_compiled_when_opened(app):
     )
     view = service.open_transparent("simple-unpaired", "admin")
 
-    assert view["results"]["similarity"][0]["pairs"]
+    assert view["results"]["scorers"][0]["rows"][0]["pairs"]
 
 
 def test_the_number_of_questions_can_be_chosen(tmp_path, empty_study, document_payload):
@@ -496,7 +496,7 @@ def test_the_reviewer_view_never_shows_sources_or_results(run_app):
             "some-model",
             "ground_truth",
             "native",
-            "similarity",
+            "scorers",
             "stated_by",
         ):
             assert hidden not in rendered
@@ -519,7 +519,13 @@ def test_the_transparent_view_names_both_sources_and_shows_results(run_app):
         for label, item in view["candidates"].items()
         if item["source"]["kind"] == "ground_truth"
     )
-    devices = view["results"]["similarity"][0]
+    scorers = view["results"]["scorers"]
+    assert [item["key"] for item in scorers] == [
+        "content",
+        "pipeline-attributed",
+        "pipeline-recovery",
+    ]
+    devices = scorers[0]["rows"][0]
     assert devices[f"{truth}_true"]["scored"] != truth
     assert {item["result"] for item in devices["pairs"]} & {"only_A", "only_B"}
     assert all(
@@ -566,6 +572,8 @@ def test_opening_the_transparent_view_before_finishing_is_recorded_once(app):
         for item in export["preferences"]
     }
     assert stages == {"ada": ["before_verdict", "before_answers"], "grace": []}
+    assert [item["key"] for item in export["scores"]][0] == "content"
+    assert "pairs" not in export["scores"][0]["rows"][0]
     assert {item["kind"] for item in export["sources"].values()} == {
         "ground_truth",
         "seed",

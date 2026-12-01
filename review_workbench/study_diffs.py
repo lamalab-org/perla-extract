@@ -56,6 +56,10 @@ GENERIC = set(
     "the a an and or for to in on at by as with from per during".split()
 )
 UNIT_ALIASES = {"hr": "h", "hour": "h", "hours": "h", "sec": "s", "rmin": "rpm"}
+NEGATIONS = {"no", "not", "non", "without", "never", "neither", "unencapsulated", "un"}
+SMALL = set("of the a an and or for to in on at by as with from per".split())
+# Share of the shorter text's words that the other must contain.
+MOST_WORDS = 0.6
 # How alike two names must be to mean the same thing.
 SAME_NAME = 0.5
 QUALIFIER = (
@@ -198,6 +202,31 @@ def _items(values: Sequence[dict[str, Any]] | None, context: str = "") -> list[_
     return [_item(value, context) for value in values or []]
 
 
+def _amounts(record: dict[str, Any]) -> list[_Item]:
+    """Amounts of the constituents of a layer or an absorber."""
+
+    items = []
+    for constituent in record.get("constituents") or []:
+        if constituent.get("amount"):
+            item = _item(constituent["amount"])
+            item.name = f"{constituent.get('name')} {item.name}"
+            items.append(item)
+    return items
+
+
+def _treatments(subjects: Sequence[dict[str, Any] | None]) -> list[_Item]:
+    """What distinguishes a device or population, such as its treatment."""
+
+    return [
+        item
+        for subject in subjects
+        if subject
+        for item in _items(
+            subject.get("conditions"), str(subject.get("treated_material") or "")
+        )
+    ]
+
+
 def _same_unit(a: _Item, b: _Item) -> bool:
     """Units are compatible unless both are readable and name different units."""
 
@@ -250,15 +279,39 @@ def _same_value(a: _Item, b: _Item) -> float:
     return float(_squashed(a.text) == _squashed(b.text))
 
 
-def _words(text: object, *, generic: bool = False) -> set[str]:
-    """Word stems, so "annealing" and "annealed" are the same word."""
+def _stem(word: str) -> str:
+    """Without a common ending, so "annealing" and "annealed" are the same word."""
 
-    words = re.findall(r"[^\W_]+", _compact(str(text or "")).casefold())
-    return {
-        word[:5] if word.isalpha() else word
-        for word in words
-        if generic or word not in GENERIC
-    }
+    if not word.isalpha() or len(word) < 6:
+        return word
+    return re.sub(r"(?:ations?|ing|ed|es|s)$", "", word)
+
+
+def _words(text: object, *, generic: bool = False) -> set[str]:
+    """Word stems; a formula such as Cs0.05FA0.95PbI3 stays one word."""
+
+    words = re.findall(r"[^\W_]+(?:\.\d[^\W_]*)*", _compact(str(text or "")).casefold())
+    return {_stem(word) for word in words if generic or word not in GENERIC}
+
+
+def _other_words(a: str, b: str) -> bool:
+    """Whether two texts plausibly say the same thing in different words.
+
+    All words of the shorter text, or most of them, occur in the other one. A negation
+    in only one of them, or different numbers or formulas, make them different.
+    """
+
+    first, second = _words(a, generic=True), _words(b, generic=True)
+    if bool(first & NEGATIONS) != bool(second & NEGATIONS):
+        return False
+    numbers = [
+        {word for word in words if any(c.isdigit() for c in word)}
+        for words in (first, second)
+    ]
+    if all(numbers) and not (numbers[0] <= numbers[1] or numbers[1] <= numbers[0]):
+        return False
+    ignored = SMALL | NEGATIONS
+    return _overlap(first - ignored, second - ignored) >= MOST_WORDS
 
 
 def _overlap(a: set[str], b: set[str]) -> float:
@@ -320,6 +373,15 @@ def _quoted(a: str, b: str) -> str:
     return ", ".join(f"“{word}”" for word in dict.fromkeys(shared))
 
 
+def _why_other_text(a: str, b: str) -> str:
+    first, second = _words(a, generic=True), _words(b, generic=True)
+    if bool(first & NEGATIONS) != bool(second & NEGATIONS):
+        return "Only one of the two texts has a negation."
+    if first & second:
+        return "The texts share words, but too few of them, or they have different numbers."
+    return "Both state this property, but their texts share no word."
+
+
 def _names(a: _Item, b: _Item) -> str:
     if _squashed(a.name) == _squashed(b.name):
         return ""
@@ -339,9 +401,9 @@ def _why_different(a: _Item, b: _Item) -> str:
     """Why two values of the same thing are not equal."""
 
     if not a.numbers:
-        if _words(a.text) & _words(b.text):
+        if _other_words(a.text, b.text):
             return f"Not the same text, but both contain {_quoted(a.text, b.text)}."
-        return "Both state this property, but their texts share no word."
+        return _why_other_text(a.text, b.text)
     if _same_numbers(a, b) and not _same_unit(a, b):
         return f"The same number, but in different units ({a.unit} and {b.unit})."
     if _same_numbers(a, b):
@@ -449,6 +511,7 @@ class _Compiler:
         *,
         missing: bool = True,
         naming: bool = False,
+        exact: bool = False,
     ) -> None:
         """Compare one textual property that each record has at most once."""
 
@@ -473,7 +536,7 @@ class _Compiler:
             shown = [f"{topic}: {text}" for text in (a, b)]
             self.settle("equal", subhead, subject, shown, SAME_TEXT)
             return
-        shared = _words(a, generic=True) & _words(b, generic=True)
+        shared = not exact and _other_words(a, b)
         kind: Kind = "wording" if naming or shared else "value"
         if naming:
             reason = (
@@ -483,8 +546,10 @@ class _Compiler:
             )
         elif shared:
             reason = f"Not the same text, but both contain {_quoted(a, b)}."
+        elif exact:
+            reason = f"The {topic} has fixed values, and these differ."
         else:
-            reason = f"The two texts for the {topic} share no word."
+            reason = _why_other_text(a, b)
         self.add(kind, subhead, subject, topic, (a, b), evidence, reason=reason)
 
     def compare_items(
@@ -563,7 +628,7 @@ class _Compiler:
                     or (_same_numbers(a, b) and _same_unit(a, b))
                 )
             else:
-                worded = bool(_words(a.text) & _words(b.text))
+                worded = _other_words(a.text, b.text)
             same = _squashed(a.name) == _squashed(b.name)
             self.add(
                 "wording" if worded else "value",
@@ -740,6 +805,7 @@ class _Compiler:
                     for family in pair
                 ],
                 evidence,
+                exact=True,
             )
             self.compare_text(
                 "devices",
@@ -849,12 +915,14 @@ class _Compiler:
                 else ""
                 for layer in (a, b)
             ]
-            self.compare_text("devices", where, "role", roles, evidence, missing=False)
+            self.compare_text(
+                "devices", where, "role", roles, evidence, missing=False, exact=True
+            )
             self.compare(
                 "devices",
                 where,
-                _items(a.get("reported_properties")),
-                _items(b.get("reported_properties")),
+                [*_items(a.get("reported_properties")), *_amounts(a)],
+                [*_items(b.get("reported_properties")), *_amounts(b)],
             )
         used = ({i for i, _ in matched}, {j for _, j in matched})
         for index, side_layers in enumerate(layers):
@@ -876,11 +944,7 @@ class _Compiler:
             for absorber in family.get("absorbers") or []:
                 values = [absorber.get("formula"), *(absorber.get("properties") or [])]
                 items += _items([value for value in values if value])
-                for constituent in absorber.get("constituents") or []:
-                    if constituent.get("amount"):
-                        item = _item(constituent["amount"])
-                        item.name = f"{constituent.get('name')} {item.name}"
-                        items.append(item)
+                items += _amounts(absorber)
             sides.append(items)
         self.compare("devices", f"absorber of {name}", *sides)
 
@@ -1099,8 +1163,13 @@ class _Compiler:
             self.compare(
                 "devices",
                 name,
-                _items(pair[0].get("reported_properties")),
-                _items(pair[1].get("reported_properties")),
+                *(
+                    [
+                        *_items(device.get("reported_properties")),
+                        *_treatments([device.get("subject_context")]),
+                    ]
+                    for device in pair
+                ),
             )
             rest = self._compare_observations(name, pair)
             for index in (0, 1):
@@ -1291,7 +1360,7 @@ class _Compiler:
                 else ""
                 for r in (a, b)
             ]
-            self.compare_text("metrics", name, "statistic", kinds, evidence)
+            self.compare_text("metrics", name, "statistic", kinds, evidence, exact=True)
             for field_name in ("metrics", "measurement_conditions"):
                 self.compare(
                     "metrics",
@@ -1299,6 +1368,12 @@ class _Compiler:
                     _items(a.get(field_name)),
                     _items(b.get(field_name)),
                 )
+            self.compare(
+                "metrics",
+                f"treatment of {name}",
+                _treatments(a.get("subjects") or []),
+                _treatments(b.get("subjects") or []),
+            )
         used = ({i for i, _ in pairs}, {j for _, j in pairs})
         for index in (0, 1):
             for item in _left(records[index], used[index]):

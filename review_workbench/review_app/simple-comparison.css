@@ -77,6 +77,13 @@
 .review-choice { display:grid; gap:2px; font-size:.78rem; color:var(--muted); }
 .unblinded-note { margin:0 0 8px; padding:6px 10px; border:1px solid #c59100; border-radius:8px; background:#fff7d6; font-size:.85rem; }
 .statement-source { display:block; color:var(--muted); font-size:.75rem; }
+.scorer-choice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 14px 0; }
+#scorer-buttons { display:flex; flex-wrap:wrap; gap:6px; }
+.scorer-button { padding:.35rem .7rem; }
+.scorer-button[aria-pressed="true"] { border-color:var(--brand); background:var(--brand); color:white; font-weight:700; }
+.scorer-notes { margin:8px 14px 0; padding-left:18px; font-size:.82rem; line-height:1.45; }
+.scorer-details + .scorer-details { margin-top:16px; padding-top:10px; border-top:2px solid var(--line); }
+.scorer-details h4 { margin:0 0 6px; color:var(--brand); }
 .truth-choice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 14px 0; padding:0; border:0; }
 .truth-choice label { display:flex; align-items:center; gap:6px; padding:.35rem .7rem; border:1px solid var(--line); border-radius:9px; cursor:pointer; }
 .truth-choice label:has(input:checked) { border-color:var(--brand); background:var(--brand-soft); color:var(--brand); font-weight:700; }

@@ -1,6 +1,8 @@
 import pytest
 
-from review_workbench.comparison_scores import Checked, estimated, reviewer, similarity
+from review_workbench.comparison_scores import Checked, estimated, reviewer
+from review_workbench.comparison_scores import similarity as score_rows
+from review_workbench.scorers import ContentScorer, Scored
 from review_workbench.study_diffs import Pair
 
 SIDES = {"first": "A", "second": "B"}
@@ -29,6 +31,10 @@ PAIRS = [
     *pair("repeated", 1, weight=0),
     *pair("second", 4, "stability"),
 ]
+
+
+def similarity(pairs: list[Pair], sides: dict) -> list[dict]:
+    return score_rows(ContentScorer(), Scored(pairs), sides)["rows"]
 
 
 def values(scores: dict) -> dict:
