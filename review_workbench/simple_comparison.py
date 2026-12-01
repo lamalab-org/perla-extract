@@ -1,8 +1,10 @@
 """Simplified A/B comparison: workbench ground truth against an extractor output.
 
 A reviewer reads both candidates side by side under the paper, votes on every
-subhead, and finally chooses the better extraction overall with a written
-justification. These are quick preferences; they complement, and never replace, the
+subhead, and chooses the better extraction overall with a written justification.
+That first evaluation is then locked, and the reviewer checks a sample of the
+differences between both extractions (``study_diffs``) against the paper before giving
+a final verdict. These are quick preferences; they complement, and never replace, the
 claim-level expert comparison in ``expert_comparison``. Like that study, it is blind
 and auditable:
 
@@ -27,6 +29,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from perla_extract.study_extraction.artifacts import write_json_exclusive
 from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
+from review_workbench.study_diffs import (
+    Difference,
+    Differences,
+    Statement,
+    choose_questions,
+    compile_differences,
+)
 from review_workbench.study_prose import (
     SUBHEADS,
     PaperInfo,
@@ -42,6 +51,14 @@ Origin = Literal["ground_truth", "extractor_seed", "extractor_run"]
 Vote = Literal["A", "B", "equal", "cannot_judge"]
 Split = Literal["calibration", "dev", "test"]
 MINIMUM_JUSTIFICATION = 10
+DEFAULT_QUESTIONS = 12
+MAXIMUM_QUESTIONS = 100
+# Answers to a question. "1" and "2" are the statements in the order they are shown.
+ANSWERS: dict[str, list[str]] = {
+    "value": ["1", "2", "both", "neither", "cannot_judge"],
+    "missing": ["correct", "wrong", "not_in_paper", "not_relevant", "cannot_judge"],
+    "wording": ["1", "2", "both", "neither", "cannot_judge"],
+}
 # The first two path parts of every route this study answers.
 ROUTES = [["api", "simple-comparisons"], ["api", "simple-comparison-export"]]
 
@@ -75,12 +92,46 @@ class SimpleCandidate(BaseModel):
         return self
 
 
+class Question(BaseModel):
+    """One difference to check; ``shown`` is the order of its statements."""
+
+    model_config = ConfigDict(extra="forbid")
+    difference: Difference
+    shown: list[Label] = Field(min_length=1, max_length=2)
+    statements: dict[Label, Statement]
+
+    def blinded(self) -> dict[str, Any]:
+        """What a reviewer sees: never which extraction says what."""
+
+        return {
+            "id": self.difference.id,
+            "kind": self.difference.kind,
+            "subhead": self.difference.subhead,
+            "subject": self.difference.subject,
+            "records": self.difference.records,
+            "statements": [
+                self.statements[label].model_dump(mode="json") for label in self.shown
+            ],
+            "answers": ANSWERS[self.difference.kind],
+        }
+
+
+class QuestionSet(BaseModel):
+    """The questions, and how many differences and agreements they were drawn from."""
+
+    model_config = ConfigDict(extra="forbid")
+    questions: list[Question]
+    agreed: dict[ViewKey, int]
+    available: dict[str, int]
+
+
 class SimpleComparisonSource(BaseModel):
     """Freeze the paper, both candidates, and the reviewers before anyone reviews."""
 
     model_config = ConfigDict(extra="forbid")
-    # Version 1 has one prose per candidate and no votes per subhead.
-    format_version: Literal[1, 2] = 1
+    # Version 1 has one prose per candidate and no votes per subhead; version 2 has
+    # votes but no differences to check before the final verdict.
+    format_version: Literal[1, 2, 3] = 1
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
     paper_id: str = Field(pattern=IDENTIFIER_PATTERN)
     split: Split
@@ -91,6 +142,7 @@ class SimpleComparisonSource(BaseModel):
     created_at: datetime
     candidates: dict[Label, SimpleCandidate]
     reviewer_ids: list[str] = Field(min_length=1)
+    differences: QuestionSet | None = None
 
     @model_validator(mode="after")
     def validate_design(self) -> SimpleComparisonSource:
@@ -102,17 +154,19 @@ class SimpleComparisonSource(BaseModel):
         if len(set(self.reviewer_ids)) != len(self.reviewer_ids):
             raise ValueError("reviewers must be unique")
         if any(
-            isinstance(candidate.prose, StudyView) != (self.format_version == 2)
+            isinstance(candidate.prose, StudyView) != (self.format_version > 1)
             for candidate in self.candidates.values()
         ):
             raise ValueError("the rendered text does not match the format version")
+        if (self.differences is not None) != (self.format_version == 3):
+            raise ValueError("the questions do not match the format version")
         return self
 
     @property
     def voted_subheads(self) -> list[ViewKey]:
         """Subheads that need a vote before the overall choice."""
 
-        return [key for key, _ in SUBHEADS] if self.format_version == 2 else []
+        return [key for key, _ in SUBHEADS] if self.format_version > 1 else []
 
 
 class SubheadVote(BaseModel):
@@ -126,8 +180,8 @@ class SubheadVote(BaseModel):
     opened_details: list[str] = Field(default_factory=list, max_length=200)
 
 
-class SimplePreference(BaseModel):
-    """One reviewer's immutable votes, bound to the two texts they were shown."""
+class SimpleEvaluation(BaseModel):
+    """The votes and overall choice given before any difference was shown."""
 
     model_config = ConfigDict(extra="forbid")
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
@@ -140,7 +194,7 @@ class SimplePreference(BaseModel):
     submitted_at: datetime
 
     @model_validator(mode="after")
-    def require_justification(self) -> SimplePreference:
+    def require_justification(self) -> SimpleEvaluation:
         if len(self.justification.strip()) < MINIMUM_JUSTIFICATION:
             raise ValueError(
                 "explain your choice in at least "
@@ -149,6 +203,20 @@ class SimplePreference(BaseModel):
         if set(self.candidate_hashes) != {"A", "B"}:
             raise ValueError("a preference requires the hashes of A and B")
         return self
+
+
+class DifferenceAnswer(BaseModel):
+    """What a reviewer found in the paper for one question."""
+
+    model_config = ConfigDict(extra="forbid")
+    answer: str = Field(max_length=40)
+    comment: str = Field(default="", max_length=5000)
+
+
+class SimplePreference(SimpleEvaluation):
+    """One reviewer's immutable final verdict, with the answers that preceded it."""
+
+    answers: dict[str, DifferenceAnswer] = Field(default_factory=dict)
 
 
 class SimpleComparisonStorage(Protocol):
@@ -161,6 +229,10 @@ class SimpleComparisonStorage(Protocol):
         self, comparison_id: str, reviewer_id: str
     ) -> SimplePreference | None: ...
     def save_preference(self, preference: SimplePreference) -> None: ...
+    def load_evaluation(
+        self, comparison_id: str, reviewer_id: str
+    ) -> SimpleEvaluation | None: ...
+    def save_evaluation(self, evaluation: SimpleEvaluation) -> None: ...
 
 
 class LocalSimpleComparisonStorage:
@@ -175,6 +247,11 @@ class LocalSimpleComparisonStorage:
     def _preference(self, comparison_id: str, reviewer_id: str) -> Path:
         return (
             self.root / "preferences" / comparison_id / f"{_digest(reviewer_id)}.json"
+        )
+
+    def _evaluation(self, comparison_id: str, reviewer_id: str) -> Path:
+        return (
+            self.root / "evaluations" / comparison_id / f"{_digest(reviewer_id)}.json"
         )
 
     def create(self, source: SimpleComparisonSource) -> None:
@@ -216,6 +293,25 @@ class LocalSimpleComparisonStorage:
             raise ValueError(
                 "your choice for this comparison is already submitted"
             ) from error
+
+    def load_evaluation(
+        self, comparison_id: str, reviewer_id: str
+    ) -> SimpleEvaluation | None:
+        path = self._evaluation(comparison_id, reviewer_id)
+        return (
+            SimpleEvaluation.model_validate_json(path.read_text(encoding="utf-8"))
+            if path.exists()
+            else None
+        )
+
+    def save_evaluation(self, evaluation: SimpleEvaluation) -> None:
+        try:
+            write_json_exclusive(
+                self._evaluation(evaluation.comparison_id, evaluation.reviewer_id),
+                evaluation.model_dump(mode="json"),
+            )
+        except FileExistsError as error:
+            raise ValueError("your first evaluation is already submitted") from error
 
 
 class CandidateInput(BaseModel):
@@ -269,16 +365,42 @@ def build_simple_comparison(
     ground_truth_revision: int,
     reviewer_ids: list[str],
     randomization_seed: str,
+    differences: Differences,
+    question_count: int = DEFAULT_QUESTIONS,
     source_hashes: dict[str, str] | None = None,
 ) -> SimpleComparisonSource:
-    """Randomize which candidate is A without storing the seed itself."""
+    """Randomize A and B and the questions without storing the seed itself.
+
+    ``differences`` states the ground truth first and the extractor second.
+    """
 
     if not randomization_seed.strip():
         raise ValueError("a randomization seed is required")
+    if not 0 <= question_count <= MAXIMUM_QUESTIONS:
+        raise ValueError(
+            f"the number of difference questions must be 0 to {MAXIMUM_QUESTIONS}"
+        )
     labels: list[Label] = ["A", "B"]
     random.Random(f"{randomization_seed}:{comparison_id}").shuffle(labels)
+    seed = f"{randomization_seed}:{comparison_id}"
+    label_of = {"first": labels[0], "second": labels[1]}
+    order = random.Random(f"{seed}:statements")
+    questions = []
+    for difference in choose_questions(differences.differences, question_count, seed):
+        statements = {
+            label_of[side]: statement
+            for side, statement in difference.statements.items()
+        }
+        shown = sorted(statements)
+        order.shuffle(shown)
+        questions.append(
+            Question(difference=difference, shown=shown, statements=statements)
+        )
+    available = {kind: 0 for kind in ANSWERS}
+    for difference in differences.differences:
+        available[difference.kind] += 1
     return SimpleComparisonSource(
-        format_version=2,
+        format_version=3,
         comparison_id=comparison_id,
         paper_id=paper_id,
         split=split,
@@ -292,6 +414,9 @@ def build_simple_comparison(
         candidates={labels[0]: ground_truth, labels[1]: extractor},
         reviewer_ids=sorted(
             {reviewer.strip() for reviewer in reviewer_ids if reviewer.strip()}
+        ),
+        differences=QuestionSet(
+            questions=questions, agreed=differences.agreed, available=available
         ),
     )
 
@@ -348,7 +473,17 @@ class SimpleComparisonService:
         source = self.storage.load_source(comparison_id)
         self._require_assigned(source, reviewer_id)
         preference = self.storage.load_preference(comparison_id, reviewer_id)
+        evaluation = self.storage.load_evaluation(comparison_id, reviewer_id)
+        # Questions would influence the first evaluation, so they follow it.
+        questions = (
+            [question.blinded() for question in source.differences.questions]
+            if source.differences and evaluation
+            else []
+        )
         return {
+            "two_steps": source.differences is not None,
+            "evaluation": evaluation.model_dump(mode="json") if evaluation else None,
+            "questions": questions,
             "comparison_id": comparison_id,
             "paper_id": source.paper_id,
             "split": source.split,
@@ -365,10 +500,10 @@ class SimpleComparisonService:
             "preference": preference.model_dump(mode="json") if preference else None,
         }
 
-    def save(
+    def _submission(
         self, comparison_id: str, reviewer_id: str, payload: object
-    ) -> dict[str, Any]:
-        """Store all votes of one reviewer; they cannot be changed afterwards."""
+    ) -> tuple[SimpleComparisonSource, dict[str, Any], dict[str, Any]]:
+        """Check what every submission needs, and return its common fields."""
 
         if not isinstance(payload, dict):
             raise ValueError("the choice must be a JSON object")
@@ -382,6 +517,21 @@ class SimpleComparisonService:
         }
         if shown is not None and shown != expected:
             raise ValueError("the comparison changed since you opened it; reload it")
+        common = {
+            "choice": payload.get("choice"),
+            "justification": str(payload.get("justification") or ""),
+            "active_seconds": int(payload.get("active_seconds") or 0),
+            "comparison_id": comparison_id,
+            "reviewer_id": reviewer_id,
+            "candidate_hashes": expected,
+            "submitted_at": _now(),
+        }
+        return source, payload, common
+
+    @staticmethod
+    def _votes(
+        source: SimpleComparisonSource, payload: dict[str, Any]
+    ) -> dict[str, Any]:
         votes = payload.get("subheads") or {}
         if not isinstance(votes, dict):
             raise ValueError("the subhead votes must be a JSON object")
@@ -392,20 +542,58 @@ class SimpleComparisonService:
         unexpected = sorted(set(votes) - set(source.voted_subheads))
         if unexpected:
             raise ValueError(f"unexpected subhead votes: {', '.join(unexpected)}")
+        return votes
+
+    def evaluate(
+        self, comparison_id: str, reviewer_id: str, payload: object
+    ) -> dict[str, Any]:
+        """Store the first evaluation and return the questions it unlocks."""
+
+        source, body, common = self._submission(comparison_id, reviewer_id, payload)
+        if source.differences is None:
+            raise ValueError("this comparison has no questions after the evaluation")
+        evaluation = SimpleEvaluation.model_validate(
+            {**common, "subheads": self._votes(source, body)}
+        )
+        self.storage.save_evaluation(evaluation)
+        return self.open(comparison_id, reviewer_id)
+
+    def save(
+        self, comparison_id: str, reviewer_id: str, payload: object
+    ) -> dict[str, Any]:
+        """Store the final verdict of one reviewer; it cannot be changed afterwards."""
+
+        source, body, common = self._submission(comparison_id, reviewer_id, payload)
+        if source.differences is None:
+            votes: object = self._votes(source, body)
+            answers: dict[str, Any] = {}
+        else:
+            evaluation = self.storage.load_evaluation(comparison_id, reviewer_id)
+            if evaluation is None:
+                raise ValueError("submit your first evaluation before the verdict")
+            votes = evaluation.model_dump(mode="json")["subheads"]
+            answers = self._answers(source.differences, body.get("answers") or {})
         preference = SimplePreference.model_validate(
-            {
-                "subheads": votes,
-                "choice": payload.get("choice"),
-                "justification": str(payload.get("justification") or ""),
-                "active_seconds": int(payload.get("active_seconds") or 0),
-                "comparison_id": comparison_id,
-                "reviewer_id": reviewer_id,
-                "candidate_hashes": expected,
-                "submitted_at": _now(),
-            }
+            {**common, "subheads": votes, "answers": answers}
         )
         self.storage.save_preference(preference)
         return preference.model_dump(mode="json")
+
+    @staticmethod
+    def _answers(questions: QuestionSet, answers: object) -> dict[str, Any]:
+        if not isinstance(answers, dict):
+            raise ValueError("the answers must be a JSON object")
+        known = {item.difference.id: item for item in questions.questions}
+        missing = len(set(known) - set(answers))
+        if missing:
+            raise ValueError(f"answer every question first: {missing} open")
+        if set(answers) - set(known):
+            raise ValueError("unexpected answers")
+        for key, question in known.items():
+            given = answers[key].get("answer") if isinstance(answers[key], dict) else ""
+            if given not in ANSWERS[question.difference.kind]:
+                raise ValueError(f"unknown answer to a question: {given!r}")
+        return answers
 
     def export(self, comparison_id: str) -> dict[str, Any]:
         """Reveal origins and every choice once all assigned reviewers submitted."""
@@ -451,10 +639,12 @@ class SimpleComparisonService:
             },
             "preferred_by_origin": preferred,
             "subhead_votes_by_origin": by_subhead,
+            **self._checked(source, submitted, origins),
             "preferences": [
                 {
                     **item.model_dump(mode="json"),
                     "chosen_origin": origins[item.choice],
+                    **self._first_choice(source, item, origins),
                     "subhead_origins": {
                         key: origins.get(vote.choice, vote.choice)  # type: ignore[call-overload]
                         for key, vote in item.subheads.items()
@@ -464,6 +654,113 @@ class SimpleComparisonService:
             ],
         }
 
+    def _first_choice(
+        self,
+        source: SimpleComparisonSource,
+        item: SimplePreference,
+        origins: dict[Label, Origin],
+    ) -> dict[str, Any]:
+        """The choice before the questions, to see whether they changed it."""
+
+        first = self.storage.load_evaluation(source.comparison_id, item.reviewer_id)
+        if first is None:
+            return {}
+        return {
+            "first_evaluation": {
+                **first.model_dump(mode="json", exclude={"subheads"}),
+                "chosen_origin": origins[first.choice],
+            },
+            "verdict_changed": first.choice != item.choice,
+        }
+
+    @staticmethod
+    def _checked(
+        source: SimpleComparisonSource,
+        submitted: list[SimplePreference],
+        origins: dict[Label, Origin],
+    ) -> dict[str, Any]:
+        """Answers per origin: what each extraction stated correctly, wrongly or not.
+
+        These counts describe the sampled differences only. ``agreed`` values were not
+        checked, and ``available`` says how many differences could have been asked.
+        """
+
+        if source.differences is None:
+            return {}
+        outcomes = (
+            "correct",
+            "wrong",
+            "less_accurate",
+            "missed",
+            "rightly_absent",
+            "undecided",
+        )
+        results: dict[str, dict[str, dict[str, int]]] = {
+            origin: {kind: dict.fromkeys(outcomes, 0) for kind in ANSWERS}
+            for origin in origins.values()
+        }
+        questions = []
+        for question in source.differences.questions:
+            kind = question.difference.kind
+            answers = []
+            for item in submitted:
+                given = item.answers[question.difference.id]
+                outcome = _outcomes(question, given.answer)
+                for label, result in outcome.items():
+                    results[origins[label]][kind][result] += 1
+                answers.append(
+                    {
+                        "reviewer_id": item.reviewer_id,
+                        **given.model_dump(mode="json"),
+                        "outcome_by_origin": {
+                            origins[label]: result for label, result in outcome.items()
+                        },
+                    }
+                )
+            questions.append(
+                {
+                    "id": question.difference.id,
+                    "kind": kind,
+                    "subhead": question.difference.subhead,
+                    "subject": question.difference.subject,
+                    "records": question.difference.records,
+                    "shown": [origins[label] for label in question.shown],
+                    "statements": {
+                        origins[label]: statement.text
+                        for label, statement in question.statements.items()
+                    },
+                    "answers": answers,
+                }
+            )
+        return {
+            "checked_differences_by_origin": results,
+            "differences_available": source.differences.available,
+            "values_agreed": source.differences.agreed,
+            "questions": questions,
+        }
+
+
+def _outcomes(question: Question, answer: str) -> dict[Label, str]:
+    """What one answer says about each extraction."""
+
+    labels: tuple[Label, Label] = ("A", "B")
+    if answer == "cannot_judge":
+        return {label: "undecided" for label in labels}
+    if question.difference.kind == "missing":
+        stating = question.shown[0]
+        stated, absent = {
+            "correct": ("correct", "missed"),
+            "not_relevant": ("correct", "rightly_absent"),
+        }.get(answer, ("wrong", "rightly_absent"))
+        return {label: stated if label == stating else absent for label in labels}
+    if answer in {"both", "neither"}:
+        result = "correct" if answer == "both" else "wrong"
+        return {label: result for label in labels}
+    chosen = question.shown[int(answer) - 1]
+    # The other wording may still be right, only less accurate.
+    other = "less_accurate" if question.difference.kind == "wording" else "wrong"
+    return {label: "correct" if label == chosen else other for label in labels}
+
 
 def _blocks(document: object, what: str) -> list[EvidenceBlock]:
     raw = document.get("blocks") if isinstance(document, dict) else document
@@ -472,13 +769,22 @@ def _blocks(document: object, what: str) -> list[EvidenceBlock]:
     return [EvidenceBlock.model_validate(block) for block in raw]
 
 
+def _question_count(value: object) -> int:
+    if value is None or value == "":
+        return DEFAULT_QUESTIONS
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("question_count must be a whole number")
+    return value
+
+
 def create_from_workbench(
     store: Any, payload: object, *, source_hashes: dict[str, str]
 ) -> SimpleComparisonSource:
     """Freeze finalized ground truth against the seed run or an uploaded run.
 
     ``payload`` holds ``comparison_id``, ``paper_id``, ``split``, ``reviewer_ids``,
-    ``randomization_seed``, optional ``paper`` metadata, and ``extractor``: either
+    ``randomization_seed``, optional ``paper`` metadata and ``question_count`` (how many
+    differences to ask about, as far as that many exist), and ``extractor``: either
     ``{"kind": "seed"}`` for the run the paper was imported from, or
     ``{"kind": "run", "extraction": {...}, "document": {...}}`` for another run.
     """
@@ -549,6 +855,10 @@ def create_from_workbench(
         ground_truth_revision=revision.revision,
         reviewer_ids=[str(reviewer) for reviewer in reviewers],
         randomization_seed=str(payload["randomization_seed"]),
+        differences=compile_differences(
+            truth, truth_blocks, extraction, extractor_blocks
+        ),
+        question_count=_question_count(payload.get("question_count")),
         source_hashes=source_hashes,
     )
 
@@ -591,7 +901,8 @@ def post_route(
     """Answer the POST routes of this study; None when the path is not one of them.
 
     * ``/api/simple-comparisons``: create a comparison (admins only)
-    * ``/api/simple-comparisons/<id>/preference``: submit the user's choice
+    * ``/api/simple-comparisons/<id>/evaluation``: lock the user's first evaluation
+    * ``/api/simple-comparisons/<id>/preference``: submit the user's final verdict
     """
 
     if parts == ["api", "simple-comparisons"]:
@@ -600,7 +911,9 @@ def post_route(
     if (
         len(parts) == 4
         and parts[:2] == ["api", "simple-comparisons"]
-        and parts[3] == "preference"
+        and parts[3] in {"evaluation", "preference"}
     ):
-        return application.simple_comparisons.save(parts[2], user["id"], read_json())
+        service = application.simple_comparisons
+        submit = service.save if parts[3] == "preference" else service.evaluate
+        return submit(parts[2], user["id"], read_json())
     return None

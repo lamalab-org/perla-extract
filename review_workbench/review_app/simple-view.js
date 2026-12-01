@@ -254,3 +254,46 @@ export function renderReferences(document, prose, { label, onCite = () => {} }) 
   list.append(ordered);
   return list;
 }
+
+const ANSWERS = {
+  value: { 1: "Statement 1 is correct", 2: "Statement 2 is correct", both: "Both are correct", neither: "Neither is correct", cannot_judge: "Cannot judge" },
+  missing: { correct: "Correct", wrong: "Wrong", not_in_paper: "Not in the paper", not_relevant: "Correct, but not relevant", cannot_judge: "Cannot judge" },
+  wording: { 1: "Statement 1 is more accurate", 2: "Statement 2 is more accurate", both: "Equally accurate", neither: "Neither is accurate", cannot_judge: "Cannot judge" },
+};
+const QUESTIONS = {
+  value: "The extractions state different things. Which is correct?",
+  missing: "Only one extraction states this. Is it correct?",
+  wording: "The extractions use different words. Which is more accurate?",
+};
+
+/** The text of a question and of its possible answers. */
+export function questionTexts(question) {
+  return {
+    title: QUESTIONS[question.kind],
+    answers: question.answers.map(value => [value, ANSWERS[question.kind][value] || value]),
+  };
+}
+
+/**
+ * The statements of a question as blocks, with references numbered from 1.
+ *
+ * The numbers of the original lists would reveal which extraction a statement is from.
+ */
+export function statementBlocks(question) {
+  return question.statements.map((statement, index) => {
+    const references = statement.references.map((reference, position) => ({ ...reference, number: position + 1 }));
+    return {
+      references: new Map(references.map(reference => [reference.number, reference])),
+      block: {
+        kind: "text", key: `${question.id}-${index}`,
+        label: question.statements.length > 1 ? `Statement ${index + 1}` : "Statement",
+        segments: [{ text: statement.text, citations: references.map(reference => reference.number) }],
+      },
+    };
+  });
+}
+
+/** How many questions still need an answer. */
+export function openQuestions(questions, answers) {
+  return questions.filter(question => !answers[question.id]?.answer).length;
+}

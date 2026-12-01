@@ -1,0 +1,1302 @@
+"""Find the differences between two extractions of one paper, and choose questions.
+
+The compiler pairs records of both extractions by their content, because identifiers
+and labels are chosen freely by every extractor, and then compares their values:
+
+* ``value``: both state the same thing, with different values or assignments;
+* ``missing``: only one extraction states it; and
+* ``wording``: both state it, in different words.
+
+Pairing is deterministic and treats both extractions alike: swapping them swaps the
+statements and changes nothing else. Values that agree are only counted. The same
+difference repeated over several records, such as a condition of every scan, is one
+difference that names how many records it concerns.
+
+Pairing is approximate. It decides which question a reviewer is asked, never what is
+correct, so every question can be answered "both" or "cannot judge".
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import re
+from collections import Counter, defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
+from review_workbench.study_prose import (
+    MEASUREMENTS,
+    Reference,
+    ViewKey,
+    _Candidate,
+    _compact,
+    _metric,
+    _quantity,
+    _reported,
+    _split_quantity,
+    _squashed,
+)
+
+Kind = Literal["value", "missing", "wording"]
+Side = Literal["first", "second"]
+SIDES: tuple[Side, Side] = ("first", "second")
+KINDS: list[Kind] = ["value", "missing", "wording"]
+# Share of the questions per kind; unused places go to the other kinds in this order.
+QUOTA: dict[Kind, float] = {"value": 0.45, "missing": 0.4, "wording": 0.15}
+
+# Words that name a kind of quantity rather than what it belongs to.
+GENERIC = set(
+    "temperature duration time speed volume thickness concentration value amount of "
+    "the a an and or for to in on at by as with from per during".split()
+)
+UNIT_ALIASES = {"hr": "h", "hour": "h", "hours": "h", "sec": "s", "rmin": "rpm"}
+# How alike two names must be to mean the same thing.
+SAME_NAME = 0.5
+QUALIFIER = (
+    r"(?:over|about|approximately|around|nearly|almost|up to|at least|more than|"
+    r"less than|below|above|ca\.?|[~≈<>≤≥±(]|\s)*"
+)
+MAX_STATEMENT = 600
+T = TypeVar("T")
+
+
+class Statement(BaseModel):
+    """What one extraction says, with the quotes it cites for it."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: str
+    references: list[Reference] = []
+
+
+class Difference(BaseModel):
+    """One disagreement; ``statements`` has one side when the other says nothing."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    kind: Kind
+    subhead: ViewKey
+    subject: str
+    records: int = Field(default=1, ge=1)
+    statements: dict[Side, Statement]
+
+
+class Differences(BaseModel):
+    """Every difference of two extractions, and how many values agree."""
+
+    model_config = ConfigDict(extra="forbid")
+    differences: list[Difference]
+    agreed: dict[ViewKey, int]
+
+
+# ---- Comparing values ----
+
+
+@dataclass
+class _Item:
+    """One stated value with everything needed to find its counterpart."""
+
+    name: str
+    text: str
+    numbers: tuple[float, ...]
+    unit: str
+    evidence: list[dict[str, Any]]
+    context: str = ""
+
+    @property
+    def shown(self) -> str:
+        return f"{self.name} {self.text}".strip()
+
+
+def _numbers(value: dict[str, Any]) -> tuple[float, ...]:
+    """The numbers of a value; none when its wording does not start with a number."""
+
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", _split_quantity(value)[0])
+    if not re.match(QUALIFIER + r"[-−–]?\d", text, re.IGNORECASE):
+        return ()
+    if value.get("value_number") is not None:
+        return (float(value["value_number"]),)
+    found = re.findall(r"\d+(?:\.\d+)?(?:[eE][-+−–]?\d+)?", text)
+    return tuple(float(re.sub("[−–]", "-", number)) for number in found)
+
+
+def _item(value: dict[str, Any], context: str = "") -> _Item:
+    unit = re.sub(r"1$", "", _squashed(value.get("unit")))
+    return _Item(
+        name=_metric(value.get("name")),
+        text=_quantity(value),
+        numbers=_numbers(value),
+        unit=UNIT_ALIASES.get(unit, unit),
+        evidence=list(value.get("evidence") or []),
+        context=context,
+    )
+
+
+def _items(values: Sequence[dict[str, Any]] | None, context: str = "") -> list[_Item]:
+    return [_item(value, context) for value in values or []]
+
+
+def _same_unit(a: _Item, b: _Item) -> bool:
+    """Units are compatible unless both are readable and name different units."""
+
+    if not a.unit or not b.unit or "�" in a.text + b.text:
+        return True
+    return a.unit in b.unit or b.unit in a.unit
+
+
+def _qualifier(item: _Item) -> str:
+    """ "over" or "~" before a number; such a bound is part of the statement."""
+
+    match = re.match(QUALIFIER, item.text, re.IGNORECASE)
+    return re.sub(r"[\s(]", "", match.group(0)).casefold() if match else ""
+
+
+def _central(item: _Item) -> float | None:
+    """The value without its uncertainty; ± is often lost when a PDF is parsed."""
+
+    uncertain = "±" in item.text or "\ufffd" in item.text
+    return item.numbers[0] if item.numbers and uncertain else None
+
+
+def _same_central(a: _Item, b: _Item) -> bool:
+    if not a.numbers or not b.numbers or _central(a) is _central(b) is None:
+        return False
+    return abs(a.numbers[0] - b.numbers[0]) <= 1e-6 * max(abs(a.numbers[0]), 1e-12)
+
+
+def _contained(a: _Item, b: _Item) -> bool:
+    """One value combines several numbers, such as "5000 rpm for 30 s"."""
+
+    first, second = set(a.numbers), set(b.numbers)
+    return bool(first and second) and (first < second or second < first)
+
+
+def _same_numbers(a: _Item, b: _Item) -> bool:
+    return (
+        bool(a.numbers)
+        and len(a.numbers) == len(b.numbers)
+        and all(
+            abs(x - y) <= 1e-6 * max(abs(x), abs(y), 1e-12)
+            for x, y in zip(a.numbers, b.numbers)
+        )
+    )
+
+
+def _same_value(a: _Item, b: _Item) -> float:
+    if a.numbers or b.numbers:
+        return float(_same_numbers(a, b) and _same_unit(a, b))
+    return float(_squashed(a.text) == _squashed(b.text))
+
+
+def _words(text: object, *, generic: bool = False) -> set[str]:
+    """Word stems, so "annealing" and "annealed" are the same word."""
+
+    words = re.findall(r"[^\W_]+", _compact(str(text or "")).casefold())
+    return {
+        word[:5] if word.isalpha() else word
+        for word in words
+        if generic or word not in GENERIC
+    }
+
+
+def _overlap(a: set[str], b: set[str]) -> float:
+    """Shared words relative to the shorter text."""
+
+    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+
+
+def _likeness(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def _same_name(a: _Item, b: _Item) -> float:
+    if _squashed(a.name) == _squashed(b.name):
+        return 1.0
+    own = _overlap(_words(a.name), _words(b.name))
+    if not _words(a.name) or not _words(b.name):
+        # "temperature" may be any temperature of the same record.
+        shared = _words(a.name, generic=True) & _words(b.name, generic=True)
+        own = SAME_NAME if shared else 0.0
+    wide = _overlap(_words(f"{a.name} {a.context}"), _words(f"{b.name} {b.context}"))
+    return max(own, 0.9 * wide if a.context and b.context else 0.0)
+
+
+def _greedy(
+    first: Sequence[T], second: Sequence[T], score: Callable[[T, T], float]
+) -> list[tuple[int, int]]:
+    """Pair the most similar items first; ties do not depend on the order of sides."""
+
+    scored = [
+        (-value, i + j, abs(i - j), min(i, j), i, j)
+        for i, a in enumerate(first)
+        for j, b in enumerate(second)
+        if (value := score(a, b)) > 0
+    ]
+    used: tuple[set[int], set[int]] = (set(), set())
+    pairs = []
+    for *_, i, j in sorted(scored):
+        if i not in used[0] and j not in used[1]:
+            used[0].add(i)
+            used[1].add(j)
+            pairs.append((i, j))
+    return sorted(pairs)
+
+
+def _left(items: Sequence[T], used: set[int]) -> list[T]:
+    return [item for index, item in enumerate(items) if index not in used]
+
+
+@dataclass
+class _Found:
+    """One difference before equal ones are merged."""
+
+    kind: Kind
+    subhead: ViewKey
+    subject: str
+    topic: str
+    texts: dict[Side, str]
+    evidence: dict[Side, list[dict[str, Any]]]
+    places: list[str] = field(default_factory=list)
+    item: _Item | None = None
+
+
+class _Compiler:
+    def __init__(self, first: _Candidate, second: _Candidate) -> None:
+        self.sides = (first, second)
+        self.found: list[_Found] = []
+        self.agreed: Counter[ViewKey] = Counter()
+        self.mentioned = tuple(
+            _squashed(json.dumps(_stated(side.study), ensure_ascii=False))
+            for side in self.sides
+        )
+        self.families = self._pair_families()
+        self.devices = self._pair_devices()
+
+    # ---- Reporting ----
+
+    def add(
+        self,
+        kind: Kind,
+        subhead: ViewKey,
+        subject: str,
+        topic: str,
+        texts: Sequence[str | None],
+        evidence: Sequence[list[dict[str, Any]]],
+        item: _Item | None = None,
+    ) -> None:
+        stated = {side: text for side, text in zip(SIDES, texts) if text}
+        if stated:
+            self.found.append(
+                _Found(
+                    kind=kind,
+                    subhead=subhead,
+                    subject=subject,
+                    topic=topic,
+                    texts=stated,
+                    evidence=dict(zip(SIDES, evidence)),
+                    item=item,
+                )
+            )
+
+    def compare_text(
+        self,
+        subhead: ViewKey,
+        subject: str,
+        topic: str,
+        texts: Sequence[object],
+        evidence: Sequence[list[dict[str, Any]]],
+        *,
+        missing: bool = True,
+        naming: bool = False,
+    ) -> None:
+        """Compare one textual property that each record has at most once."""
+
+        a, b = (_compact(str(text or "")) for text in texts)
+        if not a and not b:
+            return
+        if not a or not b:
+            if missing:
+                stated = [f"{topic}: {text}" if text else "" for text in (a, b)]
+                self.add("missing", subhead, subject, topic, stated, evidence)
+            return
+        if _squashed(a) == _squashed(b):
+            self.agreed[subhead] += 1
+            return
+        worded = naming or _words(a, generic=True) & _words(b, generic=True)
+        kind: Kind = "wording" if worded else "value"
+        self.add(kind, subhead, subject, topic, (a, b), evidence)
+
+    def compare_items(
+        self,
+        subhead: ViewKey,
+        subject: str,
+        first: list[_Item],
+        second: list[_Item],
+    ) -> tuple[list[_Item], list[_Item]]:
+        """Compare the values of two paired records; return what has no counterpart."""
+
+        def equal(a: _Item, b: _Item) -> float:
+            likeness = _same_name(a, b)
+            if a.numbers and b.numbers:
+                if not _same_numbers(a, b) or not _same_unit(a, b):
+                    return 0
+                if _qualifier(a) != _qualifier(b):
+                    return 0
+                # A bare number can mean anything, so it needs a related name.
+                return 1 + likeness if likeness or (a.unit and b.unit) else 0
+            if a.numbers or b.numbers:
+                return 0
+            return 1 + likeness if _squashed(a.text) == _squashed(b.text) else 0
+
+        pairs = _greedy(first, second, equal)
+        self.agreed[subhead] += len(pairs)
+        agreed = ([first[i] for i, _ in pairs], [second[j] for _, j in pairs])
+        first, second = (
+            _left(first, {i for i, _ in pairs}),
+            _left(second, {j for _, j in pairs}),
+        )
+
+        def restated(item: _Item, others: list[_Item]) -> bool:
+            """One extraction may split what the other states once."""
+
+            return any(equal(item, other) >= 1 + SAME_NAME for other in others)
+
+        first, second = (
+            [item for item in first if not restated(item, agreed[1])],
+            [item for item in second if not restated(item, agreed[0])],
+        )
+
+        def related(a: _Item, b: _Item) -> float:
+            if bool(a.numbers) != bool(b.numbers):
+                return 0
+            likeness = _same_name(a, b)
+            if a.numbers and (_same_numbers(a, b) or _same_central(a, b)):
+                # Equal numbers in different units are still the same statement.
+                return likeness if likeness >= SAME_NAME else 0
+            if a.numbers and not _same_unit(a, b) and likeness < 1:
+                return 0
+            if not a.numbers and _overlap(_words(a.text), _words(b.text)) >= SAME_NAME:
+                return max(likeness, SAME_NAME)
+            return likeness if likeness >= SAME_NAME else 0
+
+        pairs = _greedy(first, second, related)
+        for i, j in pairs:
+            a, b = first[i], second[j]
+            if a.numbers:
+                worded = (
+                    _same_central(a, b)
+                    or _contained(a, b)
+                    or (_same_numbers(a, b) and _same_unit(a, b))
+                )
+            else:
+                worded = bool(_words(a.text) & _words(b.text))
+            same = _squashed(a.name) == _squashed(b.name)
+            self.add(
+                "wording" if worded else "value",
+                subhead,
+                subject,
+                a.name if same else min(a.name, b.name),
+                (a.text, b.text) if same else (a.shown, b.shown),
+                (a.evidence, b.evidence),
+            )
+        return (
+            _left(first, {i for i, _ in pairs}),
+            _left(second, {j for _, j in pairs}),
+        )
+
+    def missing_items(
+        self, subhead: ViewKey, subject: str, rest: Sequence[list[_Item]]
+    ) -> None:
+        for index, items in enumerate(rest):
+            for item in items:
+                sides: list[str | None] = [None, None]
+                sides[index] = item.shown
+                evidence: list[list[dict[str, Any]]] = [[], []]
+                evidence[index] = item.evidence
+                self.add("missing", subhead, subject, item.name, sides, evidence, item)
+
+    def compare(
+        self, subhead: ViewKey, subject: str, first: list[_Item], second: list[_Item]
+    ) -> None:
+        self.missing_items(
+            subhead, subject, self.compare_items(subhead, subject, first, second)
+        )
+
+    def missing_record(
+        self,
+        index: int,
+        subhead: ViewKey,
+        subject: str,
+        text: str,
+        evidence: list[dict[str, Any]],
+    ) -> None:
+        sides: list[str | None] = [None, None]
+        sides[index] = text
+        all_evidence: list[list[dict[str, Any]]] = [[], []]
+        all_evidence[index] = evidence
+        self.add("missing", subhead, subject, text, sides, all_evidence)
+
+    # ---- Pairing records ----
+
+    def _pair_families(self) -> list[tuple[int, int]]:
+        def described(side: _Candidate, family: dict[str, Any]) -> tuple[Any, ...]:
+            layers = [
+                _words(layer.get("material"), generic=True)
+                for layer in family.get("layers") or []
+            ]
+            label = _words(
+                f"{family.get('label')} {family.get('variant') or ''}", generic=True
+            )
+            values = {
+                number
+                for step in family.get("processing_steps") or []
+                for value in step.get("conditions") or []
+                for number in _numbers(value)
+            }
+            return layers, label, values
+
+        def score(a: tuple[Any, ...], b: tuple[Any, ...]) -> float:
+            layers = _greedy(a[0], b[0], _overlap)
+            count = max(len(a[0]), len(b[0]))
+            shared = len(layers) / count if count else 0
+            return (
+                0.01 + 3 * shared + 1.5 * _likeness(a[1], b[1]) + _likeness(a[2], b[2])
+            )
+
+        sides = [
+            [described(side, family) for family in side.families] for side in self.sides
+        ]
+        return _greedy(sides[0], sides[1], score)
+
+    def _family_match(self, a: dict[str, Any], b: dict[str, Any]) -> bool:
+        """Whether two records belong to paired families."""
+
+        numbers = tuple(
+            side.number.get(record.get("family_id"))
+            for side, record in zip(self.sides, (a, b))
+        )
+        return None not in numbers and (numbers[0] - 1, numbers[1] - 1) in self.families  # type: ignore[operator]
+
+    def _measured(
+        self, side: _Candidate, device: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        return [
+            item
+            for item in side.study["performance_observations"]
+            if item.get("device_id") == device["device_id"]
+        ]
+
+    def _pair_devices(self) -> list[tuple[int, int]]:
+        def described(side: _Candidate, device: dict[str, Any]) -> tuple[Any, ...]:
+            values = {
+                (_metric(value.get("name")), number)
+                for item in self._measured(side, device)
+                for value in item.get("metrics") or []
+                for number in _numbers(value)
+            }
+            return device, values, _words(device.get("label"), generic=True)
+
+        def score(a: tuple[Any, ...], b: tuple[Any, ...]) -> float:
+            fewest = min(len(a[1]), len(b[1]))
+            total = 3 * len(a[1] & b[1]) / fewest if fewest else 0
+            total += _likeness(a[2], b[2])
+            if not a[1] and not b[1] and a[2] == b[2]:
+                total += 1
+            if self._family_match(a[0], b[0]):
+                total += 0.5
+            if a[0]["champion_status"] == b[0]["champion_status"] == "yes":
+                total += 0.25
+            return total if total >= 1 else 0
+
+        sides = [
+            [described(side, device) for device in side.devices] for side in self.sides
+        ]
+        return _greedy(sides[0], sides[1], score)
+
+    @staticmethod
+    def _names(*records: dict[str, Any]) -> str:
+        """One name for a record that both extractions label in their own way."""
+
+        return _shorter([record.get("label") for record in records])
+
+    # ---- Families ----
+
+    def compile_families(self) -> None:
+        for i, j in self.families:
+            pair = (self.sides[0].families[i], self.sides[1].families[j])
+            name = f"device family {self._names(*pair)}"
+            evidence = [family.get("evidence") or [] for family in pair]
+            self.compare_text(
+                "devices",
+                name,
+                "polarity",
+                [
+                    family["polarity"] if _reported(family.get("polarity")) else ""
+                    for family in pair
+                ],
+                evidence,
+            )
+            self.compare_text(
+                "devices",
+                name,
+                "architecture",
+                [family.get("architecture") for family in pair],
+                evidence,
+                missing=False,
+            )
+            self.compare_text(
+                "devices",
+                "device family",
+                "label",
+                [family.get("label") for family in pair],
+                evidence,
+                missing=False,
+                naming=True,
+            )
+            # A stack that is already given as layers is not missing.
+            self.compare_text(
+                "devices",
+                name,
+                "stack as written",
+                [family.get("full_stack_raw") for family in pair],
+                evidence,
+                missing=not all(family.get("layers") for family in pair),
+                naming=True,
+            )
+            self._compare_layers(name, pair)
+            self._compare_absorbers(name, pair)
+            self._compare_steps(pair)
+        paired = ({i for i, _ in self.families}, {j for _, j in self.families})
+        for index, side in enumerate(self.sides):
+            for family in _left(side.families, paired[index]):
+                stack = " | ".join(
+                    str(layer.get("material")) for layer in family.get("layers") or []
+                )
+                variant = f" ({family['variant']})" if family.get("variant") else ""
+                text = f"There is a device family “{family.get('label')}”{variant}"
+                self.missing_record(
+                    index,
+                    "devices",
+                    "device family",
+                    f"{text}: {stack}" if stack else text,
+                    family.get("evidence") or [],
+                )
+
+    def _pair_layers(
+        self, pair: tuple[dict[str, Any], dict[str, Any]]
+    ) -> tuple[list[list[dict[str, Any]]], list[tuple[int, int]]]:
+        layers = [list(family.get("layers") or []) for family in pair]
+
+        def score(a: dict[str, Any], b: dict[str, Any]) -> float:
+            total = 2 * _overlap(
+                _words(a.get("material"), generic=True),
+                _words(b.get("material"), generic=True),
+            )
+            if _squashed(a.get("material")) == _squashed(b.get("material")):
+                total += 1
+            if _reported(a.get("role")) and a.get("role") == b.get("role"):
+                total += 1
+            return total if total >= 1 else 0
+
+        return layers, _greedy(layers[0], layers[1], score)
+
+    def _compare_layers(
+        self, name: str, pair: tuple[dict[str, Any], dict[str, Any]]
+    ) -> None:
+        layers, matched = self._pair_layers(pair)
+        for i, j in matched:
+            a, b = layers[0][i], layers[1][j]
+            evidence = (a.get("evidence") or [], b.get("evidence") or [])
+            subject = f"layer stack of {name}"
+            self.compare_text(
+                "devices",
+                subject,
+                "layer material",
+                [a.get("material"), b.get("material")],
+                evidence,
+            )
+            where = f"{a.get('material')} layer of {name}"
+            roles = [
+                str(layer.get("role")).replace("_", " ")
+                if _reported(layer.get("role"))
+                else ""
+                for layer in (a, b)
+            ]
+            self.compare_text("devices", where, "role", roles, evidence, missing=False)
+            self.compare(
+                "devices",
+                where,
+                _items(a.get("reported_properties")),
+                _items(b.get("reported_properties")),
+            )
+        used = ({i for i, _ in matched}, {j for _, j in matched})
+        for index, side_layers in enumerate(layers):
+            for layer in _left(side_layers, used[index]):
+                self.missing_record(
+                    index,
+                    "devices",
+                    f"layer stack of {name}",
+                    f"The stack contains a layer of {layer.get('material')}",
+                    layer.get("evidence") or [],
+                )
+
+    def _compare_absorbers(
+        self, name: str, pair: tuple[dict[str, Any], dict[str, Any]]
+    ) -> None:
+        sides: list[list[_Item]] = []
+        for family in pair:
+            items = []
+            for absorber in family.get("absorbers") or []:
+                values = [absorber.get("formula"), *(absorber.get("properties") or [])]
+                items += _items([value for value in values if value])
+                for constituent in absorber.get("constituents") or []:
+                    if constituent.get("amount"):
+                        item = _item(constituent["amount"])
+                        item.name = f"{constituent.get('name')} {item.name}"
+                        items.append(item)
+            sides.append(items)
+        self.compare("devices", f"absorber of {name}", *sides)
+
+    def _compare_steps(self, pair: tuple[dict[str, Any], dict[str, Any]]) -> None:
+        rows = [side._layer_rows(family)[0] for side, family in zip(self.sides, pair)]
+
+        def score(a: Any, b: Any) -> float:
+            if a.key == b.key:
+                return 2.0
+            if "general" in (a.key, b.key):
+                return 0
+            return _overlap(
+                _words(a.label, generic=True), _words(b.label, generic=True)
+            )
+
+        def items(row: Any) -> list[_Item]:
+            return [
+                item
+                for step, _ in row.steps
+                for item in _items(step.get("conditions"), str(step.get("operation")))
+            ]
+
+        matched = _greedy(rows[0], rows[1], score)
+        rest: list[list[tuple[str, _Item]]] = [[], []]
+        for i, j in matched:
+            a, b = rows[0][i], rows[1][j]
+            label = min((a.label, b.label), key=lambda text: (len(text), text))
+            subject = (
+                "general fabrication"
+                if a.key == "general"
+                else f"fabrication of {label}"
+            )
+            for index, left in enumerate(
+                self.compare_items("fabrication", subject, items(a), items(b))
+            ):
+                rest[index] += [(subject, item) for item in left]
+            operations = [
+                " → ".join(
+                    _compact(str(step.get("operation"))) for step, _ in row.steps
+                )
+                for row in (a, b)
+            ]
+            evidence = [
+                [c for step, _ in row.steps for c in step.get("evidence") or []]
+                for row in (a, b)
+            ]
+            self._compare_operations(subject, operations, evidence)
+            self._missing_materials(subject, (a, b))
+        used = ({i for i, _ in matched}, {j for _, j in matched})
+        for index, side_rows in enumerate(rows):
+            for row in _left(side_rows, used[index]):
+                if not row.steps:
+                    continue
+                subject = (
+                    "general fabrication"
+                    if row.key == "general"
+                    else f"fabrication of {row.label}"
+                )
+                operations_only = [s for s, _ in row.steps if not s.get("conditions")]
+                rest[index] += [(subject, item) for item in items(row)]
+                for step in operations_only:
+                    self._missing_step(index, subject, step)
+        # An extraction may put the same value under another layer.
+        pairs = _greedy(
+            rest[0],
+            rest[1],
+            lambda a, b: (
+                _same_name(a[1], b[1])
+                if _same_numbers(a[1], b[1]) and _same_unit(a[1], b[1])
+                else 0
+            ),
+        )
+        self.agreed["fabrication"] += len(pairs)
+        for index in (0, 1):
+            for subject, item in _left(rest[index], {p[index] for p in pairs}):
+                sides: list[list[_Item]] = [[], []]
+                shown = f"{item.context}: {item.name}" if item.context else item.name
+                sides[index] = [replace(item, name=shown, context="")]
+                self.missing_items("fabrication", subject, sides)
+
+    def _compare_operations(
+        self, subject: str, texts: list[str], evidence: list[list[dict[str, Any]]]
+    ) -> None:
+        if not all(texts):
+            self.compare_text("fabrication", subject, "steps", texts, evidence)
+        elif _squashed(texts[0]) == _squashed(texts[1]):
+            self.agreed["fabrication"] += 1
+        else:
+            self.add("wording", "fabrication", subject, "steps", texts, evidence)
+
+    def _missing_step(self, index: int, subject: str, step: dict[str, Any]) -> None:
+        operation = _compact(str(step.get("operation")))
+        if not _words(operation) or _squashed(operation) in self.mentioned[1 - index]:
+            return
+        self.missing_record(
+            index,
+            "fabrication",
+            subject,
+            f"Step: {operation}",
+            step.get("evidence") or [],
+        )
+
+    def _missing_materials(self, subject: str, rows: Sequence[Any]) -> None:
+        """Materials that the other extraction does not mention anywhere."""
+
+        used = [
+            [
+                _words(m, generic=True)
+                for step, _ in row.steps
+                for m in step["materials"]
+            ]
+            for row in rows
+        ]
+        for index, row in enumerate(rows):
+            for step, _ in row.steps:
+                for material in step.get("materials") or []:
+                    words = _words(material, generic=True)
+                    if _squashed(material) in self.mentioned[1 - index] or any(
+                        _overlap(words, other) >= SAME_NAME for other in used[1 - index]
+                    ):
+                        continue
+                    self.missing_record(
+                        index,
+                        "fabrication",
+                        subject,
+                        f"{material} is used in: {step.get('operation')}",
+                        step.get("evidence") or [],
+                    )
+
+    # ---- Devices and measurements ----
+
+    def compile_devices(self) -> None:
+        unpaired: list[list[tuple[str, dict[str, Any]]]] = [[], []]
+        for i, j in self.devices:
+            pair = (self.sides[0].devices[i], self.sides[1].devices[j])
+            name = f"device {self._names(*pair)}"
+            evidence = [device.get("evidence") or [] for device in pair]
+            self.compare_text(
+                "devices",
+                "device",
+                "label",
+                [device.get("label") for device in pair],
+                evidence,
+                missing=False,
+                naming=True,
+            )
+            champion = [
+                {"yes": "champion", "no": "not the champion"}.get(
+                    str(device.get("champion_status")), ""
+                )
+                for device in pair
+            ]
+            if all(champion) and champion[0] != champion[1]:
+                self.add("value", "devices", name, "champion", champion, evidence)
+            families = [
+                side.families[side.number[device["family_id"]] - 1]
+                if device.get("family_id") in side.number
+                else None
+                for side, device in zip(self.sides, pair)
+            ]
+            if all(families) and not self._family_match(*pair):
+                self.add(
+                    "value",
+                    "devices",
+                    name,
+                    "device family",
+                    [f"belongs to “{f['label']}”" for f in families if f],
+                    evidence,
+                )
+            self.compare(
+                "devices",
+                name,
+                _items(pair[0].get("reported_properties")),
+                _items(pair[1].get("reported_properties")),
+            )
+            rest = self._compare_observations(name, pair)
+            for index in (0, 1):
+                unpaired[index] += [
+                    (_compact(str(pair[index].get("label"))), item)
+                    for item in rest[index]
+                ]
+        used = ({i for i, _ in self.devices}, {j for _, j in self.devices})
+        alone: list[list[dict[str, Any]]] = [[], []]
+        for index, side in enumerate(self.sides):
+            for device in _left(side.devices, used[index]):
+                measured = self._measured(side, device)
+                if not measured:
+                    alone[index].append(device)
+                unpaired[index] += [
+                    (_compact(str(device.get("label"))), item) for item in measured
+                ]
+        # The same measurement of another device is an assignment difference.
+        pairs = _greedy(unpaired[0], unpaired[1], self._same_measurement)
+        for i, j in pairs:
+            (label_a, a), (label_b, b) = unpaired[0][i], unpaired[1][j]
+            subject = f"{self._observation(a)}: {self._values(a)}"
+            self.add(
+                "value",
+                self._subhead(a),
+                subject,
+                "measured device",
+                [f"measured on “{label_a}”", f"measured on “{label_b}”"],
+                [a.get("evidence") or [], b.get("evidence") or []],
+            )
+        for index in (0, 1):
+            for label, item in _left(unpaired[index], {p[index] for p in pairs}):
+                self.missing_record(
+                    index,
+                    self._subhead(item),
+                    f"{self._observation(item)} of device “{label}”",
+                    self._values(item),
+                    item.get("evidence") or [],
+                )
+            for device in alone[index]:
+                self.missing_record(
+                    index,
+                    "devices",
+                    "device",
+                    f"There is a device “{device.get('label')}”",
+                    device.get("evidence") or [],
+                )
+
+    @staticmethod
+    def _observation(item: dict[str, Any]) -> str:
+        kind = MEASUREMENTS[str(item.get("measurement_type"))].removesuffix("s")
+        direction = item.get("scan_direction")
+        scan = f" ({direction})" if direction in {"forward", "reverse"} else ""
+        return f"{kind}{scan}"
+
+    @staticmethod
+    def _values(item: dict[str, Any]) -> str:
+        return ", ".join(
+            f"{_metric(value.get('name'))} {_quantity(value)}"
+            for value in item.get("metrics") or []
+        )
+
+    @staticmethod
+    def _subhead(item: dict[str, Any]) -> ViewKey:
+        kind = item.get("measurement_type")
+        core = {"PCE", "Voc", "Jsc", "FF"}
+        named = {_metric(value.get("name")) for value in item.get("metrics") or []}
+        if kind == "eqe_integrated_current":
+            return "characterization"
+        if kind in {"jv_scan", "stabilized_power_output", "certified_measurement"}:
+            return "metrics"
+        return "metrics" if core & named else "characterization"
+
+    @staticmethod
+    def _shared_metrics(a: dict[str, Any], b: dict[str, Any]) -> float:
+        first, second = _items(a.get("metrics")), _items(b.get("metrics"))
+        pairs = _greedy(first, second, _same_value)
+        return len(pairs) / min(len(first), len(second))
+
+    def _same_measurement(
+        self, a: tuple[str, dict[str, Any]], b: tuple[str, dict[str, Any]]
+    ) -> float:
+        shared = self._shared_metrics(a[1], b[1])
+        alike = a[1].get("measurement_type") == b[1].get("measurement_type")
+        return shared if shared >= 0.75 and alike else 0
+
+    def _compare_observations(
+        self, name: str, devices: tuple[dict[str, Any], dict[str, Any]]
+    ) -> list[list[dict[str, Any]]]:
+        measured = [
+            self._measured(side, device) for side, device in zip(self.sides, devices)
+        ]
+
+        def score(a: dict[str, Any], b: dict[str, Any]) -> float:
+            alike = a.get("measurement_type") == b.get("measurement_type")
+            directions = {a.get("scan_direction"), b.get("scan_direction")}
+            if directions == {"forward", "reverse"}:
+                return 0
+            shared = self._shared_metrics(a, b)
+            if not alike and shared < SAME_NAME:
+                return 0
+            return 2 * shared + alike + (len(directions) == 1)
+
+        pairs = _greedy(measured[0], measured[1], score)
+        for i, j in pairs:
+            a, b = measured[0][i], measured[1][j]
+            subhead = self._subhead(a)
+            evidence = (a.get("evidence") or [], b.get("evidence") or [])
+            subject = f"{self._observation(a)} of {name}"
+            kinds = [
+                MEASUREMENTS[str(item.get("measurement_type"))].removesuffix("s")
+                if _reported(item.get("measurement_type"))
+                else ""
+                for item in (a, b)
+            ]
+            if all(kinds) and kinds[0] != kinds[1]:
+                self.add("value", subhead, subject, "measurement type", kinds, evidence)
+            self.compare(
+                subhead, subject, _items(a.get("metrics")), _items(b.get("metrics"))
+            )
+            self.compare(
+                subhead,
+                f"conditions of {self._observation(a)} of {name}",
+                _items(a.get("measurement_conditions")),
+                _items(b.get("measurement_conditions")),
+            )
+        return [
+            _left(measured[0], {i for i, _ in pairs}),
+            _left(measured[1], {j for _, j in pairs}),
+        ]
+
+    # ---- Populations and stability ----
+
+    def compile_populations(self) -> None:
+        records = [side.study["population_statistics"] for side in self.sides]
+
+        def score(a: dict[str, Any], b: dict[str, Any]) -> float:
+            total = 2 * self._shared_metrics(a, b)
+            total += _likeness(_words(a.get("label")), _words(b.get("label")))
+            total += 0.5 * self._family_match(a, b)
+            return total if total >= 1 else 0
+
+        pairs = _greedy(records[0], records[1], score)
+        for i, j in pairs:
+            a, b = records[0][i], records[1][j]
+            name = f"population {self._names(a, b)}"
+            evidence = (a.get("evidence") or [], b.get("evidence") or [])
+            sizes = [
+                f"n = {r['sample_size']}" if r.get("sample_size") else ""
+                for r in (a, b)
+            ]
+            if sizes[0] and sizes[0] == sizes[1]:
+                self.agreed["metrics"] += 1
+            elif any(sizes):
+                kind: Kind = "value" if all(sizes) else "missing"
+                self.add(kind, "metrics", name, "sample size", sizes, evidence)
+            kinds = [
+                str(r["statistic_type"]).replace("_", " ")
+                if _reported(r.get("statistic_type"))
+                else ""
+                for r in (a, b)
+            ]
+            self.compare_text("metrics", name, "statistic", kinds, evidence)
+            for field_name in ("metrics", "measurement_conditions"):
+                self.compare(
+                    "metrics",
+                    name,
+                    _items(a.get(field_name)),
+                    _items(b.get(field_name)),
+                )
+        used = ({i for i, _ in pairs}, {j for _, j in pairs})
+        for index in (0, 1):
+            for item in _left(records[index], used[index]):
+                numeric = any(_numbers(value) for value in item.get("metrics") or [])
+                size = (
+                    f" (n = {item['sample_size']})" if item.get("sample_size") else ""
+                )
+                self.missing_record(
+                    index,
+                    "metrics" if numeric else "characterization",
+                    f"population “{item.get('label')}”{size}",
+                    self._values(item),
+                    item.get("evidence") or [],
+                )
+
+    def compile_stability(self) -> None:
+        records = [side.study["stability_tests"] for side in self.sides]
+
+        def owner(index: int, test: dict[str, Any]) -> dict[str, Any]:
+            return self.sides[index].device.get(test.get("device_id")) or test
+
+        def numbers(test: dict[str, Any]) -> set[float]:
+            points = test.get("checkpoints") or []
+            values = [
+                *(test.get("conditions") or []),
+                *(point["time"] for point in points if point.get("time")),
+                *(value for point in points for value in point.get("outcomes") or []),
+            ]
+            return {number for value in values for number in _numbers(value)}
+
+        def score(a: dict[str, Any], b: dict[str, Any]) -> float:
+            shared = _overlap_numbers(numbers(a), numbers(b))
+            labels = [_words(t.get("specimen_label"), generic=True) for t in (a, b)]
+            total = 2 * shared + self._family_match(owner(0, a), owner(1, b))
+            return (
+                total + 0.9 * _likeness(*labels)
+                if total or labels[0] == labels[1]
+                else 0
+            )
+
+        pairs = _greedy(records[0], records[1], score)
+        for i, j in pairs:
+            a, b = records[0][i], records[1][j]
+            name = f"stability test of {_specimens(a, b)}"
+            self.compare(
+                "stability",
+                f"conditions of {name}",
+                _items(a.get("conditions")),
+                _items(b.get("conditions")),
+            )
+            self._compare_checkpoints(name, a, b)
+        used = ({i for i, _ in pairs}, {j for _, j in pairs})
+        for index in (0, 1):
+            for test in _left(records[index], used[index]):
+                conditions = ", ".join(
+                    _item(value).shown for value in test.get("conditions") or []
+                )
+                points = "; ".join(
+                    _checkpoint(p) for p in test.get("checkpoints") or []
+                )
+                self.missing_record(
+                    index,
+                    "stability",
+                    f"stability test of “{test.get('specimen_label')}”",
+                    f"{conditions}: {points}" if conditions else points,
+                    test.get("evidence") or [],
+                )
+
+    def _compare_checkpoints(
+        self, name: str, a: dict[str, Any], b: dict[str, Any]
+    ) -> None:
+        points = [list(test.get("checkpoints") or []) for test in (a, b)]
+
+        def score(x: dict[str, Any], y: dict[str, Any]) -> float:
+            times = [_item(p["time"]) if p.get("time") else None for p in (x, y)]
+            outcomes = [_items(p.get("outcomes")) for p in (x, y)]
+            shared = _greedy(*outcomes, _same_value)
+            total = 2.0 * bool(
+                times[0] and times[1] and _same_numbers(times[0], times[1])
+            )
+            return total + len(shared) / min(len(outcomes[0]), len(outcomes[1]))
+
+        pairs = _greedy(points[0], points[1], score)
+        for i, j in pairs:
+            x, y = points[0][i], points[1][j]
+            times = [_items([p["time"]]) if p.get("time") else [] for p in (x, y)]
+            for item in (*times[0], *times[1]):
+                item.name = "time"
+            self.compare("stability", f"checkpoint of {name}", times[0], times[1])
+            when = (times[0] or times[1] or [None])[0]
+            subject = f"{name} after {when.text}" if when else name
+            self.compare(
+                "stability",
+                subject,
+                _items(x.get("outcomes")),
+                _items(y.get("outcomes")),
+            )
+            self.compare(
+                "stability",
+                subject,
+                _items(x.get("conditions")),
+                _items(y.get("conditions")),
+            )
+        used = ({i for i, _ in pairs}, {j for _, j in pairs})
+        for index in (0, 1):
+            for point in _left(points[index], used[index]):
+                self.missing_record(
+                    index,
+                    "stability",
+                    name,
+                    _checkpoint(point),
+                    point.get("evidence") or [],
+                )
+
+    # ---- Result ----
+
+    def _moved_values(self) -> None:
+        """Join a value that each extraction states for a different record."""
+
+        single = [f for f in self.found if f.kind == "missing" and f.item]
+        sides = [
+            sorted(
+                (f for f in single if side in f.texts),
+                key=lambda f: (f.subject, f.topic, sorted(f.texts.values())),
+            )
+            for side in SIDES
+        ]
+
+        def score(a: _Found, b: _Found) -> float:
+            x, y = a.item, b.item
+            if x is None or y is None or a.subject == b.subject or not x.unit:
+                return 0
+            if not _same_numbers(x, y) or not _same_unit(x, y):
+                return 0
+            likeness = _overlap(_words(x.name), _words(y.name))
+            return likeness if likeness >= SAME_NAME else 0
+
+        for i, j in _greedy(sides[0], sides[1], score):
+            pair = (sides[0][i], sides[1][j])
+            self.found = [f for f in self.found if f not in pair]
+            self.add(
+                "value",
+                min(f.subhead for f in pair),
+                "a value that applies to different records",
+                "",
+                [f"{f.subject}: {f.item.shown}" for f in pair if f.item],
+                [pair[0].evidence["first"], pair[1].evidence["second"]],
+            )
+
+    def result(self) -> Differences:
+        self._moved_values()
+        merged: dict[tuple[Any, ...], _Found] = {}
+        for item in self.found:
+            texts = tuple(_squashed(item.texts.get(side)) for side in SIDES)
+            key = (item.kind, item.subhead, _squashed(item.topic), texts)
+            kept = merged.setdefault(key, item)
+            if item.subject not in kept.places:
+                kept.places.append(item.subject)
+            for side in SIDES:
+                known = kept.evidence[side]
+                known += [c for c in item.evidence[side] if c not in known]
+        differences = []
+        for item in merged.values():
+            places = sorted(item.places)
+            more = f" (and {len(places) - 1} more)" if len(places) > 1 else ""
+            named = item.topic and item.kind != "missing"
+            topic = f": {item.topic}" if named else ""
+            statements = {
+                side: Statement(
+                    text=text
+                    if len(text) <= MAX_STATEMENT
+                    else f"{text[:MAX_STATEMENT]} …",
+                    references=_references(self.sides[index], item.evidence[side]),
+                )
+                for index, side in enumerate(SIDES)
+                if (text := item.texts.get(side))
+            }
+            subject = f"{places[0]}{more}{topic}"
+            identity = [
+                item.kind,
+                item.subhead,
+                subject,
+                *(f"{side}: {statements[side].text}" for side in sorted(statements)),
+            ]
+            differences.append(
+                Difference(
+                    id=hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:12],
+                    kind=item.kind,
+                    subhead=item.subhead,
+                    subject=subject[:1].upper() + subject[1:],
+                    records=len(places),
+                    statements=statements,
+                )
+            )
+        unique = {difference.id: difference for difference in differences}
+        return Differences(
+            differences=sorted(
+                unique.values(), key=lambda d: (KINDS.index(d.kind), d.subhead, d.id)
+            ),
+            agreed={key: count for key, count in sorted(self.agreed.items())},
+        )
+
+
+def _stated(value: object, key: str = "") -> object:
+    """Everything an extraction states, without its quotes and identifiers."""
+
+    if isinstance(value, dict):
+        return [
+            _stated(item, name)
+            for name, item in value.items()
+            if name not in {"evidence", "unresolved_notes", "paper"}
+            and not name.endswith(("_id", "_ids"))
+        ]
+    if isinstance(value, list):
+        return [_stated(item, key) for item in value]
+    return value
+
+
+def _overlap_numbers(a: set[float], b: set[float]) -> float:
+    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+
+
+def _shorter(labels: Sequence[object]) -> str:
+    texts = [_compact(str(label or "")) for label in labels]
+    return f"“{min(texts, key=lambda text: (len(text), text))}”"
+
+
+def _specimens(a: dict[str, Any], b: dict[str, Any]) -> str:
+    return _shorter([test.get("specimen_label") for test in (a, b)])
+
+
+def _checkpoint(point: dict[str, Any]) -> str:
+    when = f"after {_quantity(point['time'])}" if point.get("time") else "at some time"
+    return f"{when}: " + ", ".join(
+        _item(value).shown for value in point.get("outcomes") or []
+    )
+
+
+def _references(side: _Candidate, evidence: list[dict[str, Any]]) -> list[Reference]:
+    numbers = side.writer.cite(evidence)
+    by_number = {reference.number: reference for reference in side.writer.references}
+    return [by_number[number] for number in numbers]
+
+
+def compile_differences(
+    first: StudyExtraction | dict[str, Any],
+    first_blocks: list[EvidenceBlock],
+    second: StudyExtraction | dict[str, Any],
+    second_blocks: list[EvidenceBlock],
+) -> Differences:
+    """All differences between two extractions, with the quotes of each side."""
+
+    compiler = _Compiler(
+        _Candidate(first, first_blocks), _Candidate(second, second_blocks)
+    )
+    compiler.compile_families()
+    compiler.compile_devices()
+    compiler.compile_populations()
+    compiler.compile_stability()
+    return compiler.result()
+
+
+def choose_questions(
+    differences: list[Difference], count: int, seed: str
+) -> list[Difference]:
+    """Draw up to ``count`` differences at random, balanced over what they concern.
+
+    Values and missing statements come first; wording gets a small share. Within a
+    kind, subheads take turns, and missing statements also alternate between the
+    extractions, so a long list of one sort cannot fill all questions.
+    """
+
+    draw = random.Random(f"{seed}:questions")
+    queues: dict[Kind, list[Difference]] = {}
+    for kind in KINDS:
+        groups: dict[tuple[str, ...], list[Difference]] = defaultdict(list)
+        for difference in sorted(differences, key=lambda item: item.id):
+            if difference.kind == kind:
+                sides = sorted(difference.statements) if kind == "missing" else []
+                groups[(difference.subhead, *sides)].append(difference)
+        keys = sorted(groups)
+        for key in keys:
+            draw.shuffle(groups[key])
+        draw.shuffle(keys)
+        queue: list[Difference] = []
+        while any(groups[key] for key in keys):
+            queue += [groups[key].pop() for key in keys if groups[key]]
+        queues[kind] = queue
+    taken = {kind: min(len(queues[kind]), int(count * QUOTA[kind])) for kind in KINDS}
+    while sum(taken.values()) < count:
+        free = [kind for kind in KINDS if taken[kind] < len(queues[kind])]
+        if not free:
+            break
+        taken[free[0]] += 1
+    chosen = [item for kind in KINDS for item in queues[kind][: taken[kind]]]
+    draw.shuffle(chosen)
+    return chosen

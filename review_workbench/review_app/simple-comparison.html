@@ -75,6 +75,10 @@
 
         <form id="decision" class="simple-candidates" aria-label="Extractions">
           <div class="comparison-bar">
+            <div class="step-tabs" hidden>
+              <button type="button" data-step="1">Page 1 · Compare</button>
+              <button type="button" data-step="2">Page 2 · Check differences</button>
+            </div>
             <div class="candidate-tabs" role="tablist">
               <button type="button" role="tab" data-show="A" aria-selected="true">Extraction A</button>
               <button type="button" role="tab" data-show="B" aria-selected="false">Extraction B</button>
@@ -108,6 +112,38 @@
             <details class="comparison-references"><summary>References</summary><div id="references" class="comparison-row"></div></details>
           </div>
         </form>
+        <form id="verdict" class="simple-candidates" aria-label="Differences" hidden>
+          <div class="comparison-bar">
+            <div class="step-tabs" hidden>
+              <button type="button" data-step="1">Page 1 · Compare</button>
+              <button type="button" data-step="2">Page 2 · Check differences</button>
+            </div>
+            <span class="bar-space"></span>
+            <span id="question-progress" class="pill" role="status"></span>
+          </div>
+          <div id="verdict-scroll" class="comparison-scroll" tabindex="0">
+            <p id="question-intro" class="muted"></p>
+            <div id="questions"></div>
+            <section class="overall" aria-labelledby="verdict-title">
+              <h3 id="verdict-title">Final verdict</h3>
+              <p id="verdict-hint" class="muted"></p>
+              <fieldset id="verdict-fields">
+                <legend class="visually-hidden">Your final verdict</legend>
+                <strong id="verdict-question" class="decision-question">Which extraction is better?</strong>
+                <div class="decision-choices" role="radiogroup" aria-labelledby="verdict-question">
+                  <label><input type="radio" name="verdict" value="A" required /> A is better</label>
+                  <label><input type="radio" name="verdict" value="B" /> B is better</label>
+                </div>
+                <label class="decision-justification">Justification
+                  <textarea id="verdict-justification" rows="2" minlength="10" required
+                            placeholder="Why, after checking the differences?"></textarea>
+                </label>
+                <button id="submit-verdict" type="submit" class="primary">Submit final verdict</button>
+              </fieldset>
+              <p id="verdict-status" role="status"></p>
+            </section>
+          </div>
+        </form>
       </section>
     </main>
   </div>
@@ -139,6 +175,7 @@
           <label>Year<input name="year" type="number" min="1900" max="2100" /></label>
           <label class="wide">DOI<input name="doi" /></label>
         </fieldset>
+        <label>Differences to check<input name="question_count" type="number" min="0" max="100" value="12" required /></label>
         <label class="wide">Reviewer IDs, comma separated<input name="reviewer_ids" required /></label>
         <label class="wide">Randomization seed (recorded only as a hash)<input name="randomization_seed" required /></label>
       </div>

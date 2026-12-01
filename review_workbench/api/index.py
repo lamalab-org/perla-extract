@@ -38,6 +38,7 @@ from review_workbench.review_storage import (  # noqa: E402
 from review_workbench.server import ReviewApplication, make_handler  # noqa: E402
 from review_workbench.simple_comparison import (  # noqa: E402
     SimpleComparisonSource,
+    SimpleEvaluation,
     SimplePreference,
 )
 
@@ -424,6 +425,7 @@ class BlobSimpleComparisonStorage:
 
     source_prefix = "workbench/simple-comparison-sources/"
     preference_prefix = "workbench/simple-comparison-preferences/"
+    evaluation_prefix = "workbench/simple-comparison-evaluations/"
 
     def __init__(self, blob: BlobStore):
         self.blob = blob
@@ -440,11 +442,18 @@ class BlobSimpleComparisonStorage:
     def _source_path(self, comparison_id: str) -> str:
         return f"{self.source_prefix}{comparison_id}.json"
 
-    def _preference_path(self, comparison_id: str, reviewer_id: str) -> str:
+    @staticmethod
+    def _reviewer_file(comparison_id: str, reviewer_id: str) -> str:
         reviewer = hashlib.sha256(
             json.dumps(reviewer_id, ensure_ascii=False).encode()
         ).hexdigest()
-        return f"{self.preference_prefix}{comparison_id}/{reviewer}.json"
+        return f"{comparison_id}/{reviewer}.json"
+
+    def _preference_path(self, comparison_id: str, reviewer_id: str) -> str:
+        return self.preference_prefix + self._reviewer_file(comparison_id, reviewer_id)
+
+    def _evaluation_path(self, comparison_id: str, reviewer_id: str) -> str:
+        return self.evaluation_prefix + self._reviewer_file(comparison_id, reviewer_id)
 
     def create(self, source: SimpleComparisonSource) -> None:
         try:
@@ -487,6 +496,25 @@ class BlobSimpleComparisonStorage:
             raise ValueError(
                 "your choice for this comparison is already submitted"
             ) from error
+
+    def load_evaluation(
+        self, comparison_id: str, reviewer_id: str
+    ) -> SimpleEvaluation | None:
+        item = self.blob.find(self._evaluation_path(comparison_id, reviewer_id))
+        return (
+            SimpleEvaluation.model_validate_json(self.blob.download(item))
+            if item
+            else None
+        )
+
+    def save_evaluation(self, evaluation: SimpleEvaluation) -> None:
+        try:
+            self._put_exclusive(
+                self._evaluation_path(evaluation.comparison_id, evaluation.reviewer_id),
+                evaluation.model_dump(mode="json"),
+            )
+        except FileExistsError as error:
+            raise ValueError("your first evaluation is already submitted") from error
 
 
 class VercelReviewApplication(ReviewApplication):

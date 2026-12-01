@@ -179,15 +179,45 @@ values that do not fit a table's columns, measurement conditions of other
 characterization, and findings without a value are collapsed, with the number of values
 they contain. They open on both sides together. Nothing is removed.
 
-### Votes
+### Page 1: votes and first evaluation
 
 Each subhead is voted on with **A is better**, **B is better**, **Equal** or **Cannot
 judge**, and an optional comment. The overall choice between A and B unlocks after all
 subheads are voted, is not calculated from them, and needs a justification of at least
-ten characters. Everything is submitted together and cannot be changed afterwards;
-until then, votes are kept as a draft in the browser. The active time per subhead
-and the collapsed parts a reviewer opened are recorded.
+ten characters. Submitting locks page 1; until then, votes are kept as a draft in the
+browser. The active time per subhead and the collapsed parts a reviewer opened are
+recorded.
 
+### Page 2: differences and final verdict
+
+After the first evaluation, the reviewer checks up to *n* differences between both
+extractions in the paper. `review_workbench/study_diffs.py` finds them when the
+comparison is created:
+
+| Kind | Meaning | Answers |
+|---|---|---|
+| value | both state the same thing with different values or assignments | statement 1, 2, both, neither |
+| missing | only one extraction states it | correct, wrong, not in the paper, correct but not relevant |
+| wording | both state it in different words, or with and without an uncertainty | statement 1 or 2 is more accurate, equally, neither |
+
+Every question can also be answered **Cannot judge**. Records are paired by content,
+because identifiers and labels differ between extractors. Values that agree are counted
+and not asked; a difference that repeats over several records is asked once. Pairing is
+approximate: it decides what is asked, never what is correct.
+
+Questions are drawn at random with the comparison's seed: about 45% values, 40% missing
+and 15% wording, balanced over subheads and, for missing statements, over both
+extractions. Places a kind cannot fill go to the others, values first. Statements appear
+in random order and without A or B. A reviewer who returns to page 1 may still recognize
+their origin.
+
+The **final verdict** unlocks when every question is answered. The export contains both
+choices, whether the verdict changed, and per extraction how many checked statements
+were correct, wrong, less accurate, missed or rightly absent. These counts describe the
+checked sample; the numbers of available differences and of agreeing values are given
+with them.
+
+Comparisons created before page 2 existed keep their single submission.
 Comparisons created before subheads existed keep their frozen prose and single vote.
 
 ### Blinding
@@ -214,7 +244,8 @@ Administrators use **Create comparison** on the page. A comparison needs:
    each side's citations resolve against its own evidence blocks;
 3. publication metadata, which **Look up the DOI on Crossref** can prefill from the
    paper ID (this sends only the DOI to Crossref) and which the administrator checks;
-4. reviewer IDs and a randomization seed.
+4. the number of differences to check (12 unless changed), reviewer IDs and a
+   randomization seed.
 
 Both candidates are validated against the current study schema, rendered, hashed and
 frozen. `GET /api/simple-comparison-export/<comparison_id>` (or **Download results**)

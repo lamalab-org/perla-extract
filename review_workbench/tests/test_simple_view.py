@@ -33,7 +33,8 @@ def run_javascript(script: str) -> None:
     imports = (
         "import assert from 'node:assert/strict';\n"
         "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, missingVotes, "
-        "paperFromCrossref, renderBlock, renderReferences, sectionsOf } from "
+        "openQuestions, paperFromCrossref, questionTexts, renderBlock, renderReferences, "
+        "sectionsOf, statementBlocks } from "
         f"{json.dumps(module)};\n"
     )
     result = subprocess.run(
@@ -187,4 +188,25 @@ const paper = paperFromCrossref({
 assert.deepEqual(paper, {title: 'A synthetic study', authors: ['Ada Lovelace', 'PERLA Consortium'],
   journal: 'Synthetic Letters', year: 2026, doi: '10.0000/x'});
 assert.deepEqual(paperFromCrossref({}), {title: null, authors: [], journal: null, year: null, doi: null});
+""")
+
+
+def test_questions_show_statements_without_their_origin():
+    run_javascript("""
+const question = {id: 'q', kind: 'value', answers: ['1', '2', 'both', 'neither', 'cannot_judge'],
+  statements: [
+    {text: '85 °C', references: [{number: 31, source: 'main', page: 3, quote: 'at 85'}, {number: 7, source: 'main', page: 4, quote: 'again'}]},
+    {text: '65 °C', references: []},
+  ]};
+const texts = questionTexts(question);
+assert.equal(texts.title, 'The extractions state different things. Which is correct?');
+assert.deepEqual(texts.answers[0], ['1', 'Statement 1 is correct']);
+const [first, second] = statementBlocks(question);
+assert.equal(first.block.label, 'Statement 1');
+assert.deepEqual(first.block.segments, [{text: '85 °C', citations: [1, 2]}]);
+assert.equal(first.references.get(2).quote, 'again');
+assert.deepEqual(second.block.segments[0].citations, []);
+assert.equal(statementBlocks({...question, kind: 'missing', statements: [question.statements[0]]})[0].block.label, 'Statement');
+for (const kind of ['value', 'missing', 'wording']) assert.ok(questionTexts({kind, answers: ['cannot_judge']}).title);
+assert.equal(openQuestions([question, {id: 'r'}], {q: {answer: '1'}, r: {answer: null, comment: 'x'}}), 1);
 """)
