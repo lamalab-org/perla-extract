@@ -23,9 +23,9 @@ import json
 import random
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,12 +35,21 @@ from review_workbench.study_prose import (
     Reference,
     ViewKey,
     _Candidate,
-    _compact,
     _metric,
     _quantity,
     _reported,
-    _split_quantity,
+)
+from review_workbench.study_text import (
+    QUALIFIER,
+    T,
+    _compact,
+    _greedy,
+    _likeness,
+    _numbers,
+    _overlap,
     _squashed,
+    _words,
+    pair_families,
 )
 
 Kind = Literal["value", "missing", "wording"]
@@ -50,11 +59,6 @@ KINDS: list[Kind] = ["value", "missing", "wording"]
 # Share of the questions per kind; unused places go to the other kinds in this order.
 QUOTA: dict[Kind, float] = {"value": 0.45, "missing": 0.4, "wording": 0.15}
 
-# Words that name a kind of quantity rather than what it belongs to.
-GENERIC = set(
-    "temperature duration time speed volume thickness concentration value amount of "
-    "the a an and or for to in on at by as with from per during".split()
-)
 # Other spellings of a unit, squashed as in ``_item``.
 UNIT_ALIASES = {
     spelling: unit
@@ -84,12 +88,7 @@ SMALL = set("of the a an and or for to in on at by as with from per".split())
 MOST_WORDS = 0.6
 # How alike two names must be to mean the same thing.
 SAME_NAME = 0.5
-QUALIFIER = (
-    r"(?:over|about|approximately|around|nearly|almost|up to|at least|more than|"
-    r"less than|below|above|ca\.?|[~≈<>≤≥±(]|\s)*"
-)
 MAX_STATEMENT = 600
-T = TypeVar("T")
 
 
 class Statement(BaseModel):
@@ -202,18 +201,6 @@ class _Item:
         return f"{self.name} {self.text}".strip()
 
 
-def _numbers(value: dict[str, Any]) -> tuple[float, ...]:
-    """The numbers of a value; none when its wording does not start with a number."""
-
-    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", _split_quantity(value)[0])
-    if not re.match(QUALIFIER + r"[-−–]?\d", text, re.IGNORECASE):
-        return ()
-    if value.get("value_number") is not None:
-        return (float(value["value_number"]),)
-    found = re.findall(r"\d+(?:\.\d+)?(?:[eE][-+−–]?\d+)?", text)
-    return tuple(float(re.sub("[−–]", "-", number)) for number in found)
-
-
 def _item(value: dict[str, Any], context: str = "") -> _Item:
     unit = re.sub(r"1$", "", _squashed(value.get("unit")))
     return _Item(
@@ -314,21 +301,6 @@ def _same_value(a: _Item, b: _Item) -> float:
     return float(_squashed(a.text) == _squashed(b.text))
 
 
-def _stem(word: str) -> str:
-    """Without a common ending, so "annealing" and "annealed" are the same word."""
-
-    if not word.isalpha() or len(word) < 6:
-        return word
-    return re.sub(r"(?:ations?|ing|ed|es|s)$", "", word)
-
-
-def _words(text: object, *, generic: bool = False) -> set[str]:
-    """Word stems; a formula such as Cs0.05FA0.95PbI3 stays one word."""
-
-    words = re.findall(r"[^\W_]+(?:\.\d[^\W_]*)*", _compact(str(text or "")).casefold())
-    return {_stem(word) for word in words if generic or word not in GENERIC}
-
-
 def _other_words(a: str, b: str) -> bool:
     """Whether two texts plausibly say the same thing in different words.
 
@@ -349,16 +321,6 @@ def _other_words(a: str, b: str) -> bool:
     return _overlap(first - ignored, second - ignored) >= MOST_WORDS
 
 
-def _overlap(a: set[str], b: set[str]) -> float:
-    """Shared words relative to the shorter text."""
-
-    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
-
-
-def _likeness(a: set[str], b: set[str]) -> float:
-    return len(a & b) / len(a | b) if a | b else 0.0
-
-
 def _same_name(a: _Item, b: _Item) -> float:
     if _squashed(a.name) == _squashed(b.name):
         return 1.0
@@ -369,27 +331,6 @@ def _same_name(a: _Item, b: _Item) -> float:
         own = SAME_NAME if shared else 0.0
     wide = _overlap(_words(f"{a.name} {a.context}"), _words(f"{b.name} {b.context}"))
     return max(own, 0.9 * wide if a.context and b.context else 0.0)
-
-
-def _greedy(
-    first: Sequence[T], second: Sequence[T], score: Callable[[T, T], float]
-) -> list[tuple[int, int]]:
-    """Pair the most similar items first; ties do not depend on the order of sides."""
-
-    scored = [
-        (-value, i + j, abs(i - j), min(i, j), i, j)
-        for i, a in enumerate(first)
-        for j, b in enumerate(second)
-        if (value := score(a, b)) > 0
-    ]
-    used: tuple[set[int], set[int]] = (set(), set())
-    pairs = []
-    for *_, i, j in sorted(scored):
-        if i not in used[0] and j not in used[1]:
-            used[0].add(i)
-            used[1].add(j)
-            pairs.append((i, j))
-    return sorted(pairs)
 
 
 def _left(items: Sequence[T], used: set[int]) -> list[T]:
@@ -530,7 +471,7 @@ class _Compiler:
             for side in self.sides
         )
         self.places = [_places(side.study) for side in self.sides]
-        self.families = self._pair_families()
+        self.families = pair_families(*(side.families for side in self.sides))
         self.devices = self._pair_devices()
 
     # ---- Places ----
@@ -839,36 +780,6 @@ class _Compiler:
         )
 
     # ---- Pairing records ----
-
-    def _pair_families(self) -> list[tuple[int, int]]:
-        def described(side: _Candidate, family: dict[str, Any]) -> tuple[Any, ...]:
-            layers = [
-                _words(layer.get("material"), generic=True)
-                for layer in family.get("layers") or []
-            ]
-            label = _words(
-                f"{family.get('label')} {family.get('variant') or ''}", generic=True
-            )
-            values = {
-                number
-                for step in family.get("processing_steps") or []
-                for value in step.get("conditions") or []
-                for number in _numbers(value)
-            }
-            return layers, label, values
-
-        def score(a: tuple[Any, ...], b: tuple[Any, ...]) -> float:
-            layers = _greedy(a[0], b[0], _overlap)
-            count = max(len(a[0]), len(b[0]))
-            shared = len(layers) / count if count else 0
-            return (
-                0.01 + 3 * shared + 1.5 * _likeness(a[1], b[1]) + _likeness(a[2], b[2])
-            )
-
-        sides = [
-            [described(side, family) for family in side.families] for side in self.sides
-        ]
-        return _greedy(sides[0], sides[1], score)
 
     def _family_match(self, a: dict[str, Any], b: dict[str, Any]) -> bool:
         """Whether two records belong to paired families."""

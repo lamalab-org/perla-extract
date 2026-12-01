@@ -173,6 +173,8 @@ absorbers and steps with an earlier, fully written family is written as its diff
 from it ("As F1: FTO, SnO2"; "Without: passivation layer"; "as F1, except annealing:
 temperature 150 °C (F1: 100 °C)"). Families whose steps do not follow the layer order,
 or have no layers, are written in full in the fabrication workflow.
+Matching families of A and B share a number. A family that one side hardly describes
+comes after the others, so the families written in full stand next to each other.
 
 **Collapsed parts.** The stack as written in the paper, compositions and layer details,
 values that do not fit a table's columns, measurement conditions of other

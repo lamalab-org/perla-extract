@@ -642,6 +642,79 @@ def test_a_dissimilar_family_is_written_in_full():
     )
 
 
+def two_families(sparse: str, prefix: str, stack: list[str]) -> dict:
+    """Two families with three steps; the one labelled ``sparse`` is nearly empty."""
+
+    payload = similar_families()
+    for family, label in zip(payload["device_families"], ("Reference", "Treated")):
+        family["label"] = label
+        family["layers"][-1]["material"] = "Au" if label == "Reference" else "Cu"
+        if label == sparse:
+            family["layers"] = [
+                {**family["layers"][0], "material": m, "role": "absorber"}
+                for m in stack
+            ]
+            family["processing_steps"] = []
+    payload["device_families"].reverse()
+    return payload
+
+
+@pytest.mark.parametrize("stack", [["2D film"], ["Zr film"], []])
+def test_matching_families_share_a_number_and_sparse_ones_come_last(stack):
+    """Otherwise a full text stands next to an empty one, and the reverse below it."""
+
+    full, sparse = similar_families(), two_families("Reference", "y", stack)
+    for family, label in zip(full["device_families"], ("Reference", "Treated")):
+        family["label"] = label
+        family["layers"][-1]["material"] = "Au" if label == "Reference" else "Cu"
+
+    for swapped in (False, True):
+        pair = (sparse, full) if swapped else (full, sparse)
+        views = render_pair(pair[0], BLOCKS, pair[1], BLOCKS)
+        for view in views:
+            heads = [
+                written(item.segments)
+                for item in view.sections[1].blocks
+                if item.kind == "heading"
+            ]
+            assert [head.split("“")[1].split("”")[0] for head in heads] == [
+                "Treated",
+                "Reference",
+            ]
+        rich, poor = reversed(views) if swapped else views
+        # Both write the first family in full; the second is a difference or empty.
+        assert "family-1:absorber-1" in keys(rich, "fabrication")
+        assert "family-1:absorber-1" in keys(poor, "fabrication")
+        assert "family-2:same" in keys(rich, "fabrication")
+
+
+def test_families_only_one_extraction_has_get_numbers_of_their_own():
+    first, second = similar_families(), similar_families()
+    second["device_families"].pop()
+    second["individual_devices"] = []
+
+    one, other = render_pair(first, BLOCKS, second, BLOCKS)
+
+    def numbers(view):
+        blocks = view.sections[1].blocks
+        return [item.key for item in blocks if item.kind == "heading"]
+
+    assert numbers(one) == ["family-1", "family-2"]
+    assert numbers(other) == ["family-1"]
+
+
+def test_no_family_is_lost_when_identifiers_repeat():
+    payload = similar_families()
+    payload["device_families"][1]["family_id"] = payload["device_families"][0][
+        "family_id"
+    ]
+    payload["individual_devices"] = []
+
+    view = render(payload)
+
+    assert "family-2" in keys(view, "devices")
+
+
 def test_changed_steps_show_only_what_changed():
     old = step(
         1,

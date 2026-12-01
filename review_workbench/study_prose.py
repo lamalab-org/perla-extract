@@ -24,7 +24,6 @@ similar earlier family, and secondary details are collapsed but never dropped.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -35,6 +34,12 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
+from review_workbench.study_text import (
+    _compact,
+    _split_quantity,
+    _squashed,
+    pair_families,
+)
 
 # Section keys of comparisons frozen before subheads were voted on.
 SectionKey = Literal["study", "devices", "results", "stability"]
@@ -213,11 +218,6 @@ def _reported(value: object) -> bool:
     return bool(value) and value not in {"not_reported", "other"}
 
 
-def _compact(text: str) -> str:
-    normalized = unicodedata.normalize("NFC", text)
-    return re.sub(r"\s+", " ", normalized).strip()
-
-
 def _sequence_order(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep the reported sequence; unsequenced items follow in their given order."""
 
@@ -297,39 +297,6 @@ def _natural(*parts: object) -> tuple[tuple[tuple[int, int, str], ...], ...]:
         )
         for part in parts
     )
-
-
-def _squashed(text: object) -> str:
-    """Letters, digits and % only, for comparing typographic variants of units."""
-
-    folded = unicodedata.normalize("NFKC", str(text or "")).casefold()
-    return re.sub(r"[^\w%]|_", "", folded)
-
-
-def _split_quantity(value: dict[str, Any]) -> tuple[str, str]:
-    """The reported value and its unit, without writing the unit twice.
-
-    The raw text is the source wording, so it is kept exactly unless its end is the
-    unit in other typography ("0.09 cm 2" with unit "cm2"). Characters a parser
-    could not read are shown, because they are part of the extraction.
-    """
-
-    raw = _compact(str(value.get("raw_value") or ""))
-    unit = _compact(str(value.get("unit") or ""))
-    if not unit:
-        return raw, ""
-    if raw.endswith(unit) and not raw[: -len(unit)][-1:].isalpha():
-        number = raw[: -len(unit)].rstrip()
-        return (raw, "") if unit in number else (number, unit)
-    if any(character.isalpha() for character in unit) and unit in raw:
-        return raw, ""
-    number = re.match(r"[\d\s.,:×x±~≈<>≤≥()+–−-]*\d", raw)
-    rest = raw[number.end() :] if number else ""
-    if rest and "�" not in raw and _squashed(rest) == _squashed(unit):
-        return raw[: number.end()], unit
-    if _squashed(unit) and _squashed(raw).endswith(_squashed(unit)) and rest:
-        return raw, ""
-    return raw, unit
 
 
 def _quantity(value: dict[str, Any]) -> str:
@@ -937,10 +904,17 @@ def _step_places(family: dict[str, Any]) -> list[tuple[dict[str, Any], str | Non
 
 
 class _Candidate:
-    """One extraction in display order, with its records grouped but not yet written."""
+    """One extraction in display order, with its records grouped but not yet written.
+
+    Families are numbered by their own content, or get the numbers in ``slots``, which
+    follow that order.
+    """
 
     def __init__(
-        self, extraction: StudyExtraction | dict[str, Any], blocks: list[EvidenceBlock]
+        self,
+        extraction: StudyExtraction | dict[str, Any],
+        blocks: list[EvidenceBlock],
+        slots: list[int] | None = None,
     ) -> None:
         self.study = (
             extraction.model_dump(mode="json")
@@ -949,7 +923,12 @@ class _Candidate:
         )
         self.writer = _Writer(blocks)
         self.families = sorted(self.study["device_families"], key=self._family_key)
-        self.number = {f["family_id"]: i for i, f in enumerate(self.families, 1)}
+        numbers = slots or range(1, len(self.families) + 1)
+        self.numbered = dict(
+            sorted(zip(numbers, self.families), key=lambda entry: entry[0])
+        )
+        self.families = list(self.numbered.values())
+        self.number = {f["family_id"]: n for n, f in self.numbered.items()}
         self.devices = sorted(
             self.study["individual_devices"],
             key=lambda device: (
@@ -983,7 +962,8 @@ class _Candidate:
         )
 
     def _family_rank(self, record: dict[str, Any]) -> int:
-        return self.number.get(record.get("family_id"), len(self.families) + 1)
+        unknown = max(self.numbered, default=0) + 1
+        return self.number.get(record.get("family_id"), unknown)
 
     def _family_name(self, record: dict[str, Any]) -> str:
         number = self.number.get(record.get("family_id"))
@@ -1035,7 +1015,7 @@ class _Candidate:
         groups: dict[int, _Group] = {}
         for device in self.devices:
             rank = self._family_rank(device)
-            known = rank <= len(self.families)
+            known = rank in self.numbered
             group = groups.setdefault(
                 rank,
                 _Group(
@@ -1281,16 +1261,15 @@ class _Candidate:
             }
             return {item.casefold() for item in layers | steps | absorbers}
 
-        contents = [content(family) for family in self.families]
+        contents = {n: content(family) for n, family in self.numbered.items()}
         bases: dict[int, int] = {}
-        for number in range(2, len(contents) + 1):
-            mine = contents[number - 1]
+        for number, mine in contents.items():
             best, similarity = 0, 0.0
-            for earlier in range(1, number):
-                union = mine | contents[earlier - 1]
-                if earlier in bases or not union:
+            for earlier, other in contents.items():
+                union = mine | other
+                if earlier >= number or earlier in bases or not union:
                     continue
-                share = len(mine & contents[earlier - 1]) / len(union)
+                share = len(mine & other) / len(union)
                 if share > similarity:
                     best, similarity = earlier, share
             if best and similarity >= MIN_SIMILARITY:
@@ -1484,10 +1463,10 @@ class _Candidate:
     def devices_section(self, tables: dict[str, _Table | None]) -> list[Block]:
         blocks: list[Block] = []
         names = _Names()
-        for number, family in enumerate(self.families, 1):
+        for number, family in self.numbered.items():
             key = f"family-{number}"
             base_number = self.bases.get(number)
-            base = self.families[base_number - 1] if base_number else None
+            base = self.numbered[base_number] if base_number else None
             of = f"F{base_number}"
             heading = _Line(self.writer)
             heading.add(self._family_head(number, family), family.get("evidence"))
@@ -1645,7 +1624,7 @@ class _Candidate:
 
     def fabrication_section(self, by_layer: bool) -> list[Block]:
         blocks: list[Block] = []
-        for number, family in enumerate(self.families, 1):
+        for number, family in self.numbered.items():
             key = f"family-{number}"
             blocks.append(
                 HeadingBlock(
@@ -1688,7 +1667,7 @@ class _Candidate:
             rows, numbered = self._layer_rows(family)
             base = self.bases.get(number)
             if base:
-                base_rows, base_numbered = self._layer_rows(self.families[base - 1])
+                base_rows, base_numbered = self._layer_rows(self.numbered[base])
                 # Differences leave out sequence numbers, so both must read in order.
                 if not numbered and not base_numbered and base_rows:
                     blocks += self._family_changes(key, rows, base_rows, f"F{base}")
@@ -1878,6 +1857,64 @@ class _Candidate:
         )
 
 
+# A family counts as nearly empty if one side states less than this share of the most
+# that both sides state about a family.
+NEARLY_EMPTY = 0.5
+
+
+def _family_size(family: dict[str, Any]) -> int:
+    """How much an extraction states about a family."""
+
+    steps = family.get("processing_steps") or []
+    return (
+        len(family.get("layers") or [])
+        + len(family.get("absorbers") or [])
+        + sum(
+            1 + len(step.get("conditions") or []) + len(step.get("materials") or [])
+            for step in steps
+        )
+    )
+
+
+def family_slots(first: _Candidate, second: _Candidate) -> tuple[list[int], list[int]]:
+    """Numbers for the families of two extractions, so that matching ones share one.
+
+    The first families are written in full and later ones as differences. Families that
+    one side hardly describes therefore come last: the full text of one side then stands
+    next to the full text of the other. The numbers do not depend on which side is first.
+    """
+
+    sides = (first.families, second.families)
+    matched = pair_families(*sides)
+    sizes = [
+        min(_family_size(sides[0][i]), _family_size(sides[1][j])) for i, j in matched
+    ]
+    most = max(sizes, default=0)
+
+    def order(entry: tuple[tuple[int, int], int]) -> tuple[Any, ...]:
+        (i, j), size = entry
+        keys = sorted(_Candidate._family_key(f) for f in (sides[0][i], sides[1][j]))
+        return size < NEARLY_EMPTY * most, keys
+
+    slots: tuple[dict[int, int], dict[int, int]] = ({}, {})
+    ordered = sorted(zip(matched, sizes), key=order)
+    for number, (pair, _) in enumerate(ordered, 1):
+        for side, position in zip(slots, pair):
+            side[position] = number
+    alone = [
+        (_Candidate._family_key(family), side, position)
+        for side, families in enumerate(sides)
+        for position, family in enumerate(families)
+        if position not in slots[side]
+    ]
+    for number, (_, side, position) in enumerate(sorted(alone), len(matched) + 1):
+        slots[side][position] = number
+    return (
+        [slots[0][position] for position in range(len(sides[0]))],
+        [slots[1][position] for position in range(len(sides[1]))],
+    )
+
+
 def render_pair(
     first: StudyExtraction | dict[str, Any],
     first_blocks: list[EvidenceBlock],
@@ -1894,6 +1931,11 @@ def render_pair(
 
     paper = paper or PaperInfo()
     sides = (_Candidate(first, first_blocks), _Candidate(second, second_blocks))
+    slots = family_slots(*sides)
+    sides = (
+        _Candidate(first, first_blocks, slots[0]),
+        _Candidate(second, second_blocks, slots[1]),
+    )
     tables: dict[str, _Table | None] = {}
     for key in {key for side in sides for key in side.by_key}:
         groups = [side.by_key.get(key) for side in sides]
