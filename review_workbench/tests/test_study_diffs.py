@@ -6,6 +6,8 @@ from perla_extract.study_extraction.models import EvidenceBlock
 from review_workbench.study_diffs import (
     Difference,
     Statement,
+    _item,
+    _same_unit,
     choose_questions,
     compile_differences,
 )
@@ -185,6 +187,47 @@ def test_the_same_number_written_differently_agrees(raw, unit, number):
     )
 
     assert compare(study(), second) == []
+
+
+@pytest.mark.parametrize(
+    "first, second, same",
+    [
+        ("V", "mV", False),
+        ("mA cm-2", "A cm-2", False),
+        ("rpm", "rpm s-1", False),
+        ("nm", "m", False),
+        ("mV s-1", "mV", False),
+        ("% RH", "wt%", False),
+        ("mA cm-2", "mA/cm²", True),
+        ("mg mL-1", "mg/mL", True),
+        ("min", "minutes", True),
+        ("h", "hours", True),
+        ("°C", "o C", True),
+        ("% RH", "%", True),
+        ("% RH", "RH%", True),
+        ("devices", "devices per type", True),
+        ("V", None, True),
+    ],
+)
+def test_a_unit_inside_another_unit_is_another_unit(first, second, same):
+    one, two = (_item(value("quantity", "1.5", unit, 1.5)) for unit in (first, second))
+
+    assert _same_unit(one, two) is same
+    assert _same_unit(two, one) is same
+
+
+def test_the_same_number_in_another_unit_is_a_different_value():
+    first, second = study(), study("y")
+    for each, unit in ((first, "V"), (second, "mV")):
+        each["performance_observations"][0]["metrics"] = [
+            value("PCE", "20.1", "%", 20.1),
+            value("Voc", "1.10", unit, 1.1),
+        ]
+
+    (different,) = results(first, second)["value"]
+
+    assert (different.first, different.second) == ("1.10 V", "1.10 mV")
+    assert "different units" in different.reason
 
 
 def test_numbers_with_thousands_separators_agree():

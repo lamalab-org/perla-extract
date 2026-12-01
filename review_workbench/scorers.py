@@ -22,7 +22,7 @@ from review_workbench.study_diffs import Pair, compile_differences
 from review_workbench.study_prose import MEASUREMENTS, ViewKey, _quantity
 
 # Change it whenever a rule of the content matching changes a score.
-CONTENT_VERSION = "2"
+CONTENT_VERSION = "2.1"
 
 
 @dataclass(frozen=True)

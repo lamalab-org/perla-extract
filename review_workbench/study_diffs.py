@@ -55,7 +55,29 @@ GENERIC = set(
     "temperature duration time speed volume thickness concentration value amount of "
     "the a an and or for to in on at by as with from per during".split()
 )
-UNIT_ALIASES = {"hr": "h", "hour": "h", "hours": "h", "sec": "s", "rmin": "rpm"}
+# Other spellings of a unit, squashed as in ``_item``.
+UNIT_ALIASES = {
+    spelling: unit
+    for unit, spellings in {
+        "h": "hr hrs hour hours",
+        "min": "mins minute minutes",
+        "s": "sec secs second seconds",
+        "d": "day days",
+        "c": "oc degc",
+        "ω": "ohm ohms",
+        "ωsq": "ohmsq ohmssq ohmsquare ωsquare",
+        "rpm": "rmin",
+        "%": "percent",
+        "%rh": "rh rh% %humidity %relativehumidity",
+        "times": "time",
+        "cycles": "cycle",
+        "devices": "device",
+        "cells": "cell",
+    }.items()
+    for spelling in spellings.split()
+}
+# Shorter units are symbols, and one symbol inside another is another unit (V, mV).
+UNIT_WORD = 5
 NEGATIONS = {"no", "not", "non", "without", "never", "neither", "unencapsulated", "un"}
 SMALL = set("of the a an and or for to in on at by as with from per".split())
 # Share of the shorter text's words that the other must contain.
@@ -232,7 +254,13 @@ def _same_unit(a: _Item, b: _Item) -> bool:
 
     if not a.unit or not b.unit or "�" in a.text + b.text:
         return True
-    return a.unit in b.unit or b.unit in a.unit
+    short, long = sorted((a.unit, b.unit), key=len)
+    if short == long:
+        return True
+    if short == "%":  # "%" may stand for "% RH" or "wt%", but those two differ.
+        return "%" in long
+    # Units in words may be more or less precise: "devices", "devices per type".
+    return len(short) >= UNIT_WORD and short.isalpha() and short in long
 
 
 def _qualifier(item: _Item) -> str:
