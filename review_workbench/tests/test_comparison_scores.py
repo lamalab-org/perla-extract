@@ -1,13 +1,34 @@
 import pytest
 
 from review_workbench.comparison_scores import Checked, estimated, reviewer, similarity
-from review_workbench.study_diffs import Tally
+from review_workbench.study_diffs import Pair
 
 SIDES = {"first": "A", "second": "B"}
-TALLIES = {
-    "metrics": Tally(agreed=6, wording=2, value=1, first=1, second=3),
-    "stability": Tally(agreed=0, wording=0, value=0, first=0, second=4),
-}
+
+
+def pair(
+    result: str, count: int = 1, subhead: str = "metrics", **changes
+) -> list[Pair]:
+    texts = {
+        "first": None if result == "second" else "stated first",
+        "second": None if result == "first" else "stated second",
+    }
+    fields = {"reason": "{first} and {second}", "weight": 1, **texts, **changes}
+    return [
+        Pair(subhead=subhead, result=result, subject="scan", **fields)
+        for _ in range(count)
+    ]
+
+
+PAIRS = [
+    *pair("equal", 6),
+    *pair("wording", 2),
+    *pair("value"),
+    *pair("first"),
+    *pair("second", 1, weight=3),
+    *pair("repeated", 1, weight=0),
+    *pair("second", 4, "stability"),
+]
 
 
 def values(scores: dict) -> dict:
@@ -24,6 +45,8 @@ def row(rows: list[dict], key: str) -> dict:
 
 def checked(kind: str, a: str, b: str, stated: str = "AB", subhead: str = "metrics"):
     return Checked(
+        subject="the scan",
+        texts={label: f"said by {label}" for label in stated},
         subhead=subhead,
         kind=kind,
         stated_by=tuple(stated),
@@ -32,7 +55,7 @@ def checked(kind: str, a: str, b: str, stated: str = "AB", subhead: str = "metri
 
 
 def test_similarity_takes_each_extraction_as_true_in_turn():
-    metrics = row(similarity(TALLIES, SIDES), "metrics")
+    metrics = row(similarity(PAIRS, SIDES), "metrics")
 
     # 8 alike; B states 8 + 1 + 3 values, A states 8 + 1 + 1.
     assert values(metrics["A_true"]) == {
@@ -46,13 +69,13 @@ def test_similarity_takes_each_extraction_as_true_in_turn():
 
 
 def test_similarity_follows_which_side_was_compiled_first():
-    swapped = row(similarity(TALLIES, {"first": "B", "second": "A"}), "metrics")
+    swapped = row(similarity(PAIRS, {"first": "B", "second": "A"}), "metrics")
 
     assert values(swapped["A_true"])["recall"] == round(8 / 12, 3)
 
 
 def test_every_domain_and_the_total_have_explained_scores():
-    rows = similarity(TALLIES, SIDES)
+    rows = similarity(PAIRS, SIDES)
 
     assert [item["key"] for item in rows] == [
         "devices",
@@ -71,10 +94,39 @@ def test_every_domain_and_the_total_have_explained_scores():
     stability = values(row(rows, "stability")["A_true"])
     assert stability == {"precision": 0.0, "recall": None, "f1": None}
     assert values(row(rows, "total")["A_true"])["precision"] == 0.5
-    assert row(rows, "metrics")["A_true"]["precision"]["explanation"] == (
-        "Precision of B if A is true: share of what B states that A also states. "
-        "(6 equal + 2 in other words) ÷ (8 + 1 with another value + 3 only in B) = 67%"
+
+
+def test_explanations_say_in_words_what_counted_and_what_did_not():
+    metrics = row(similarity(PAIRS, SIDES), "metrics")["A_true"]
+
+    assert metrics["precision"]["explanation"] == (
+        "Precision of B, with A taken as true: how much of what B states is also in A. "
+        "B states 12 values that were compared. 8 count as matched: 6 are equal and 2 "
+        "say the same in other words. 4 count against it: 1 differ in A, and 3 are not "
+        "in A. Not in A, for example: “stated second”. Different, for example: “stated "
+        "first / stated second”. This says only that the extractions differ, not which "
+        "one the paper supports. 8 ÷ 12 = 67%"
     )
+    assert "Recall of B, with A taken as true" in metrics["recall"]["explanation"]
+    assert "whichever extraction is true" in metrics["f1"]["explanation"]
+
+
+def test_a_domain_lists_its_pairs_with_what_lowers_the_score_first():
+    rows = similarity(PAIRS, {"first": "B", "second": "A"})
+    metrics = row(rows, "metrics")
+
+    assert [item["result"] for item in metrics["pairs"]][:3] == [
+        "value",
+        "only_A",
+        "only_B",
+    ]
+    assert metrics["pairs"][-1]["result"] == "repeated"
+    first = metrics["pairs"][0]
+    assert (first["A"], first["B"]) == ("stated second", "stated first")
+    assert first["reason"] == "B and A"
+    assert set(metrics["about"]) == {"compared", "equal", "words", "unequal"}
+    assert row(rows, "total")["pairs"] == []
+    assert all(item["about"]["compared"] for item in rows)
 
 
 def test_reviewer_scores_cover_all_domains_and_domains_have_counts():
@@ -97,6 +149,10 @@ def test_reviewer_scores_cover_all_domains_and_domains_have_counts():
         "precision": 0.5,
         "recall": round(2 / 3, 3),
     }
+    wrong = result["scores"]["B"]["precision"]["explanation"]
+    assert "You could judge 4 of 5 statements of B and found 2 correct" in wrong
+    assert "Wrong, for example: “said by B (the scan)”" in wrong
+    assert "Not in A, for example" in result["scores"]["A"]["recall"]["explanation"]
     assert row(result["counts"], "metrics") == {
         "key": "metrics",
         "title": "Device metrics",
@@ -136,7 +192,7 @@ def test_the_estimate_extends_the_answers_to_all_differences():
         checked("missing", "rightly_absent", "wrong", stated="B"),
     ]
 
-    scores = estimated(TALLIES, SIDES, answers)
+    scores = estimated(PAIRS, SIDES, answers)
 
     # A: 6 agreed + 2 wording + 1 value + 1 own, all right, of 10 stated.
     # Facts: those 10 and half of the 7 values only B states.
@@ -149,11 +205,14 @@ def test_the_estimate_extends_the_answers_to_all_differences():
 
 
 def test_there_is_no_estimate_for_a_kind_that_was_not_checked():
-    scores = estimated(TALLIES, SIDES, [checked("value", "correct", "wrong")])
+    scores = estimated(PAIRS, SIDES, [checked("value", "correct", "wrong")])
 
     assert scores["A"]["precision"]["value"] is None
-    assert "not enough checked differences" in scores["A"]["precision"]["explanation"]
-    alone = {"metrics": Tally(agreed=3, value=1)}
+    assert scores["A"]["precision"]["explanation"] == (
+        "Estimated precision of A: cannot be estimated, because you judged no question "
+        "about different wordings or statements only in A."
+    )
+    alone = [*pair("equal", 3), *pair("value")]
     complete = estimated(alone, SIDES, [checked("value", "correct", "wrong")])
     assert values(complete["A"]) == {"precision": 1.0, "recall": 1.0}
     assert values(complete["B"]) == {"precision": 0.75, "recall": 0.75}

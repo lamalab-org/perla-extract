@@ -93,7 +93,7 @@
             <div id="subheads"></div>
 
             <section id="overall" class="overall" aria-labelledby="overall-title">
-              <h3 id="overall-title">Overall evaluation</h3>
+              <h3 id="overall-title">Overall evaluation and verdict</h3>
               <p id="overall-hint" class="muted"></p>
               <fieldset id="decision-fields">
                 <legend class="visually-hidden">Your overall decision</legend>
@@ -126,21 +126,12 @@
           <div id="verdict-scroll" class="comparison-scroll" tabindex="0">
             <p id="question-intro" class="muted"></p>
             <div id="questions"></div>
-            <section class="overall" aria-labelledby="verdict-title">
-              <h3 id="verdict-title">Final verdict</h3>
+            <section class="overall">
+              <h3>Submit your answers</h3>
               <p id="verdict-hint" class="muted"></p>
               <fieldset id="verdict-fields">
-                <legend class="visually-hidden">Your final verdict</legend>
-                <strong id="verdict-question" class="decision-question">Which extraction is better?</strong>
-                <div class="decision-choices" role="radiogroup" aria-labelledby="verdict-question">
-                  <label><input type="radio" name="verdict" value="A" required /> A is better</label>
-                  <label><input type="radio" name="verdict" value="B" /> B is better</label>
-                </div>
-                <label class="decision-justification">Justification
-                  <textarea id="verdict-justification" rows="2" minlength="10" required
-                            placeholder="Why, after checking the differences?"></textarea>
-                </label>
-                <button id="submit-verdict" type="submit" class="primary">Submit final verdict</button>
+                <legend class="visually-hidden">Submit your answers</legend>
+                <button id="submit-verdict" type="submit" class="primary">Submit answers</button>
               </fieldset>
               <p id="verdict-status" role="status"></p>
             </section>
@@ -157,7 +148,13 @@
           <div class="comparison-scroll" tabindex="0">
             <section class="overall">
               <h3>How alike are A and B?</h3>
-              <p class="muted">Takes one extraction as true and scores the other against it. Lenient: labels do not matter, and the same statement in other words counts as equal. Point at a score to see how it was calculated.</p>
+              <fieldset class="truth-choice">
+                <legend class="visually-hidden">Which extraction is taken as true</legend>
+                <strong>Take as true:</strong>
+                <label><input type="radio" name="truth" value="A" checked /> Extraction A</label>
+                <label><input type="radio" name="truth" value="B" /> Extraction B</label>
+              </fieldset>
+              <p id="similarity-intro" class="muted"></p>
               <div id="similarity-scores" class="score-wrap"></div>
             </section>
             <section id="reviewer-results" class="overall">
@@ -201,7 +198,7 @@
           <label class="wide">DOI<input name="doi" /></label>
         </fieldset>
         <label>Differences to check<input name="question_count" type="number" min="0" max="100" value="12" required /></label>
-        <label class="create-check"><input name="show_results" type="checkbox" checked /> Show the results page after the final verdict</label>
+        <label class="create-check"><input name="show_results" type="checkbox" checked /> Show the results page at the end</label>
         <label class="wide">Reviewer IDs, comma separated<input name="reviewer_ids" required /></label>
         <label class="wide">Randomization seed (recorded only as a hash)<input name="randomization_seed" required /></label>
       </div>

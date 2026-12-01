@@ -332,8 +332,12 @@ export function renderScore(document, name, score) {
   return node;
 }
 
-/** A table of scores: one row per domain, grouped columns for the two sides. */
-export function renderScoreTable(document, { groups, metrics, rows, heading = "Domain" }) {
+/**
+ * A table of scores: one row per domain, grouped columns for the two sides.
+ *
+ * With ``details``, a click on a domain opens what the function returns for its row.
+ */
+export function renderScoreTable(document, { groups, metrics, rows, heading = "Domain", details = null, open = new Set() }) {
   const make = maker(document);
   const table = make("table", "score-table");
   const top = make("tr", "");
@@ -351,7 +355,8 @@ export function renderScoreTable(document, { groups, metrics, rows, heading = "D
   const body = make("tbody", "");
   for (const row of rows) {
     const line = make("tr", row.key === "total" ? "score-total" : "");
-    line.append(make("th", "", row.title));
+    const title = make("th", "");
+    line.append(title);
     for (const group of groups) {
       metrics.forEach(([key, name], index) => {
         const cell = make("td", index ? "" : "score-first");
@@ -360,9 +365,103 @@ export function renderScoreTable(document, { groups, metrics, rows, heading = "D
       });
     }
     body.append(line);
+    if (!details) { title.textContent = row.title; continue; }
+    const button = make("button", "domain-toggle", row.title);
+    button.type = "button";
+    title.append(button);
+    const extra = make("tr", "domain-details");
+    const cell = make("td", "");
+    cell.colSpan = 1 + groups.length * metrics.length;
+    extra.append(cell);
+    body.append(extra);
+    const show = (visible) => {
+      if (visible && !cell.children.length) cell.append(details(row));
+      extra.hidden = !visible;
+      button.setAttribute("aria-expanded", String(visible));
+      if (visible) open.add(row.key);
+      else open.delete(row.key);
+    };
+    button.addEventListener("click", () => show(extra.hidden));
+    show(open.has(row.key));
   }
   table.append(thead, body);
   return table;
+}
+
+/** How each kind of pair counts when one extraction is taken as true. */
+export function pairEffects(truth) {
+  const scored = truth === "A" ? "B" : "A";
+  return {
+    equal: { title: "Equal", tone: "good", effect: `counts as correct for ${scored}` },
+    wording: { title: "Same in other words", tone: "fair", effect: `counts as correct for ${scored}` },
+    value: { title: "Different", tone: "bad", effect: `lowers precision and recall of ${scored}` },
+    [`only_${scored}`]: { title: `Only in ${scored}`, tone: "extra", effect: `lowers the precision of ${scored}` },
+    [`only_${truth}`]: { title: `Only in ${truth}`, tone: "missed", effect: `lowers the recall of ${scored}` },
+    repeated: { title: "Repeated", tone: "none", effect: "not counted again" },
+  };
+}
+
+/** The description of a domain and every pair that was tested in it. */
+export function renderPairs(document, row, truth) {
+  const make = maker(document);
+  const root = make("div", "pairs");
+  root.append(make("p", "", row.about.compared));
+  const effects = pairEffects(truth);
+  for (const [title, tone, lines] of [
+    ["Counts as equal", "good", row.about.equal],
+    ["Counts as the same in other words (also correct)", "fair", row.about.words],
+    ["Does not count as equal", "bad", row.about.unequal],
+  ]) {
+    const block = make("div", "pair-rule");
+    block.dataset.tone = tone;
+    block.append(make("strong", "", title));
+    const list = make("ul", "");
+    for (const line of lines) list.append(make("li", "", line));
+    block.append(list);
+    root.append(block);
+  }
+  if (!row.pairs.length) return root;
+
+  const table = make("table", "pair-table");
+  const head = make("tr", "");
+  for (const name of ["Where", "Extraction A", "Extraction B", "Evaluation", "Why"]) head.append(make("th", "", name));
+  const thead = make("thead", "");
+  thead.append(head);
+  const body = make("tbody", "");
+  const lines = row.pairs.map(pair => {
+    const { title, tone, effect } = effects[pair.result];
+    const line = make("tr", "");
+    line.dataset.tone = tone;
+    line.dataset.result = pair.result;
+    const verdict = make("td", "");
+    const many = pair.weight > 1 ? `, counts as ${pair.weight} values` : "";
+    verdict.append(make("strong", "", title), make("span", "pair-effect", ` ${effect}${many}`));
+    line.append(make("td", "", pair.subject), make("td", "", pair.A ?? "–"), make("td", "", pair.B ?? "–"), verdict, make("td", "pair-why", pair.reason));
+    body.append(line);
+    return line;
+  });
+  table.append(thead, body);
+
+  // Filters: each kind of pair with its number of tested pairs.
+  const filters = make("div", "pair-filters");
+  const buttons = [["all", "All", "none", row.pairs.length], ...Object.entries(effects).map(([key, { title, tone }]) =>
+    [key, title, tone, row.pairs.filter(pair => pair.result === key).length])].filter(([, , , count]) => count);
+  const nodes = buttons.map(([key, title, tone, count]) => {
+    const button = make("button", "pair-filter", `${title} (${count})`);
+    button.type = "button";
+    button.dataset.tone = tone;
+    button.setAttribute("aria-pressed", String(key === "all"));
+    button.addEventListener("click", () => {
+      for (const line of lines) line.hidden = key !== "all" && line.dataset.result !== key;
+      for (const other of nodes) other.setAttribute("aria-pressed", String(other === button));
+    });
+    filters.append(button);
+    return button;
+  });
+  const scroller = make("div", "pair-scroll");
+  scroller.append(table);
+  root.append(filters, scroller);
+  return root;
 }
 
 /** Plain numbers per domain; ``columns`` of a group are [heading, explanation, value of a row]. */

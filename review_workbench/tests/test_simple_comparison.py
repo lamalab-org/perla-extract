@@ -14,6 +14,7 @@ from review_workbench.simple_comparison import (
     SimpleCandidate,
     SimpleComparisonService,
     SimpleComparisonSource,
+    SimplePreference,
     _digest,
     _outcomes,
     get_route,
@@ -178,22 +179,15 @@ def answer(choice: str, justification: str, **votes: str) -> dict[str, Any]:
 
 
 def submit(
-    service: SimpleComparisonService, reviewer: str, first: str, verdict: str, **votes
+    service: SimpleComparisonService, reviewer: str, verdict: str, **votes
 ) -> dict[str, Any]:
-    """Pass both pages: the evaluation, an answer to every question, the verdict."""
+    """Pass both pages: the votes with the verdict, and an answer to every question."""
 
-    view = service.evaluate("simple-1", reviewer, answer(first, "First look.", **votes))
-    return service.save(
-        "simple-1",
-        reviewer,
-        {
-            "choice": verdict,
-            "justification": "After checking.",
-            "answers": {
-                item["id"]: {"answer": item["answers"][0]} for item in view["questions"]
-            },
-        },
-    )["preference"]
+    view = service.evaluate(
+        "simple-1", reviewer, answer(verdict, "Looks best.", **votes)
+    )
+    answers = {item["id"]: {"answer": item["answers"][0]} for item in view["questions"]}
+    return service.save("simple-1", reviewer, {"answers": answers})["preference"]
 
 
 @pytest.fixture
@@ -280,17 +274,16 @@ def test_questions_follow_the_evaluation_and_hide_their_origin(app):
     assert service.open("simple-1", "grace")["questions"] == []
 
 
-def test_the_verdict_needs_the_evaluation_and_every_answer(app):
+def test_the_answers_need_the_verdict_and_do_not_change_it(app):
     service = app.simple_comparisons
-    verdict = {"choice": "B", "justification": "After checking."}
-    with pytest.raises(ValueError, match="first evaluation before the verdict"):
-        service.save("simple-1", "ada", verdict)
+    with pytest.raises(ValueError, match="verdict before the answers"):
+        service.save("simple-1", "ada", {"answers": {}})
 
     (question,) = service.evaluate("simple-1", "ada", answer("A", "First look."))[
         "questions"
     ]
     with pytest.raises(ValueError, match="answer every question first: 1 open"):
-        service.save("simple-1", "ada", verdict)
+        service.save("simple-1", "ada", {})
     for answers, message in (
         ({question["id"]: {"answer": "maybe"}}, "unknown answer"),
         (
@@ -299,22 +292,24 @@ def test_the_verdict_needs_the_evaluation_and_every_answer(app):
         ),
     ):
         with pytest.raises(ValueError, match=message):
-            service.save("simple-1", "ada", {**verdict, "answers": answers})
+            service.save("simple-1", "ada", {"answers": answers})
 
     saved = service.save(
         "simple-1",
         "ada",
         {
-            **verdict,
             "answers": {question["id"]: {"answer": "correct", "comment": "p. 1"}},
+            "choice": "B",
+            "active_seconds": 30,
         },
     )["preference"]
 
-    assert saved["choice"] == "B"
+    assert (saved["choice"], saved["justification"]) == ("A", "First look.")
     assert saved["answers"][question["id"]] == {"answer": "correct", "comment": "p. 1"}
     assert saved["subheads"]["metrics"]["choice"] == "equal"
+    assert saved["active_seconds"] == 30
     with pytest.raises(ValueError, match="already submitted"):
-        service.save("simple-1", "ada", verdict)
+        service.save("simple-1", "ada", {"answers": {}})
 
 
 def test_every_subhead_needs_a_vote_of_its_own(app):
@@ -395,6 +390,48 @@ def test_comparisons_without_questions_keep_one_submission(app):
     assert saved["answers"] == {}
 
 
+def test_comparisons_with_a_second_verdict_keep_it(app):
+    service = app.simple_comparisons
+    submit(service, "grace", "A")
+    service.evaluate("simple-1", "ada", answer("A", "First look."))
+    (question,) = service.open("simple-1", "ada")["questions"]
+    first = service.storage.load_evaluation("simple-1", "ada")
+    service.storage.save_preference(
+        SimplePreference.model_validate(
+            {
+                **first.model_dump(),
+                "choice": "B",
+                "answers": {question["id"]: {"answer": "correct"}},
+            }
+        )
+    )
+
+    item = next(
+        entry
+        for entry in service.export("simple-1")["preferences"]
+        if entry["reviewer_id"] == "ada"
+    )
+    assert item["choice"] == "B"
+    assert item["first_evaluation"]["choice"] == "A"
+
+
+def test_results_of_older_comparisons_are_compiled_when_opened(app):
+    storage = app.simple_comparisons.storage
+    current = storage.load_source("simple-1").model_dump(mode="json")
+    current["comparison_id"] = "simple-unpaired"
+    del current["differences"]["pairs"]
+    storage.create(SimpleComparisonSource.model_validate(current))
+    service = app.simple_comparisons
+    service.evaluate("simple-unpaired", "ada", answer("A", "First look."))
+    (question,) = service.open("simple-unpaired", "ada")["questions"]
+
+    view = service.save(
+        "simple-unpaired", "ada", {"answers": {question["id"]: {"answer": "wrong"}}}
+    )
+
+    assert view["results"]["similarity"][0]["pairs"]
+
+
 def test_the_number_of_questions_can_be_chosen(tmp_path, empty_study, document_payload):
     application = imported_app(tmp_path, empty_study, document_payload)
     finalize(application)
@@ -403,7 +440,7 @@ def test_the_number_of_questions_can_be_chosen(tmp_path, empty_study, document_p
 
     assert source.differences.questions == []
     assert sum(source.differences.available.values()) == 1
-    assert submit(application.simple_comparisons, "ada", "A", "A")["answers"] == {}
+    assert submit(application.simple_comparisons, "ada", "A")["answers"] == {}
     for count, message in ((101, "0 to 100"), (-1, "0 to 100"), ("12", "whole")):
         with pytest.raises(ValueError, match=message):
             application.create_simple_comparison(
@@ -411,7 +448,7 @@ def test_the_number_of_questions_can_be_chosen(tmp_path, empty_study, document_p
             )
 
 
-def test_results_follow_the_final_verdict_and_hide_the_origin(app):
+def test_results_follow_the_answers_and_hide_the_origin(app):
     service = app.simple_comparisons
     assert (
         service.evaluate("simple-1", "ada", answer("A", "First look."))["results"]
@@ -421,11 +458,7 @@ def test_results_follow_the_final_verdict_and_hide_the_origin(app):
     view = service.save(
         "simple-1",
         "ada",
-        {
-            "choice": "A",
-            "justification": "After checking.",
-            "answers": {question["id"]: {"answer": "correct"}},
-        },
+        {"answers": {question["id"]: {"answer": "correct"}}},
     )
 
     results = view["results"]
@@ -439,6 +472,7 @@ def test_results_follow_the_final_verdict_and_hide_the_origin(app):
         if results["reviewer"]["counts"][0][label]["correct"] == 1
     }
     assert len(stating) == 1
+    assert {item["result"] for item in devices["pairs"]} & {"only_A", "only_B"}
     assert results["estimated"]["A"]["recall"]["value"] is not None
     rendered = json.dumps(view)
     for hidden in ("ground_truth", "extractor", "native"):
@@ -451,11 +485,11 @@ def test_results_can_be_switched_off(tmp_path, empty_study, document_payload):
     finalize(application)
     application.create_simple_comparison(request(show_results=False, question_count=0))
     service = application.simple_comparisons
-    submit(service, "ada", "A", "A")
+    submit(service, "ada", "A")
 
     view = service.open("simple-1", "ada")
     assert view["show_results"] is False and view["results"] is None
-    submit(service, "grace", "A", "A")
+    submit(service, "grace", "A")
     # The administrator's export always contains the scores.
     export = service.export("simple-1")
     assert export["preferences"][0]["results"]["similarity"]
@@ -480,14 +514,12 @@ def test_origins_are_revealed_only_after_every_reviewer_submitted(app):
         label for label in ("A", "B") if "ITO/perovskite/Ag" in text_of(view, label)
     )
     other = "B" if corrected == "A" else "A"
-    submit(service, "ada", corrected, corrected, devices=corrected)
+    submit(service, "ada", corrected, devices=corrected)
 
     with pytest.raises(ValueError, match="1 assigned reviewer"):
         service.export("simple-1")
 
-    submit(
-        service, "grace", corrected, other, devices=corrected, metrics="cannot_judge"
-    )
+    submit(service, "grace", other, devices=corrected, metrics="cannot_judge")
     export = service.export("simple-1")
 
     # The first answer to a missing statement is "correct".
@@ -496,9 +528,7 @@ def test_origins_are_revealed_only_after_every_reviewer_submitted(app):
     assert checked["extractor_seed"]["missing"]["missed"] == 2
     assert export["differences_available"] == {"value": 0, "missing": 1, "wording": 0}
     assert list(export["questions"][0]["statements"]) == ["ground_truth"]
-    assert [item["verdict_changed"] for item in export["preferences"]] == [False, True]
-    first = export["preferences"][1]["first_evaluation"]
-    assert first["chosen_origin"] == "ground_truth"
+    assert "first_evaluation" not in export["preferences"][0]
     assert export["origins"] == {corrected: "ground_truth", other: "extractor_seed"}
     assert export["preferred_by_origin"] == {"ground_truth": 1, "extractor_seed": 1}
     votes = export["subhead_votes_by_origin"]
@@ -568,11 +598,7 @@ def test_routes_list_open_answer_and_restrict_admin_actions(app):
         app,
         ["api", "simple-comparisons", "simple-1", "preference"],
         GRACE,
-        lambda: {
-            "choice": "B",
-            "justification": "Checked in the paper.",
-            "answers": {question["id"]: {"answer": "wrong"}},
-        },
+        lambda: {"answers": {question["id"]: {"answer": "wrong"}}},
     )
     assert saved["preference"]["reviewer_id"] == "grace"
 
@@ -618,11 +644,11 @@ def test_blob_storage_keeps_sources_and_choices_write_once(app):
     storage.create(source)
     with pytest.raises(ValueError, match="already exists"):
         storage.create(source)
-    submit(service, "ada", "A", "B")
+    submit(service, "ada", "B")
 
     assert storage.list_ids() == ["simple-1"]
     assert storage.load_source("simple-1") == source
-    assert storage.load_evaluation("simple-1", "ada").choice == "A"
+    assert storage.load_evaluation("simple-1", "ada").choice == "B"
     assert storage.load_preference("simple-1", "ada").choice == "B"
     assert storage.load_evaluation("simple-1", "grace") is None
     with pytest.raises(ValueError, match="already submitted"):

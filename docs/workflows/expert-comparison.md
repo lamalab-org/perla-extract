@@ -179,18 +179,18 @@ values that do not fit a table's columns, measurement conditions of other
 characterization, and findings without a value are collapsed, with the number of values
 they contain. They open on both sides together. Nothing is removed.
 
-### Page 1: votes and first evaluation
+### Page 1: votes and verdict
 
 Each subhead is voted on with **A is better**, **B is better**, **Equal** or **Cannot
-judge**, and an optional comment. The overall choice between A and B unlocks after all
-subheads are voted, is not calculated from them, and needs a justification of at least
-ten characters. Submitting locks page 1; until then, votes are kept as a draft in the
+judge**, and an optional comment. The verdict, A or B, unlocks after all subheads are
+voted, is not calculated from them, and needs a justification of at least ten
+characters. Submitting locks page 1; until then, votes are kept as a draft in the
 browser. The active time per subhead and the collapsed parts a reviewer opened are
 recorded.
 
-### Page 2: differences and final verdict
+### Page 2: differences
 
-After the first evaluation, the reviewer checks up to *n* differences between both
+After the verdict, the reviewer checks up to *n* differences between both
 extractions in the paper. `review_workbench/study_diffs.py` finds them when the
 comparison is created:
 
@@ -211,26 +211,30 @@ extractions. Places a kind cannot fill go to the others, values first. Statement
 in random order and without A or B. A reviewer who returns to page 1 may still recognize
 their origin.
 
-The **final verdict** unlocks when every question is answered. The export contains both
-choices, whether the verdict changed, and per extraction how many checked statements
-were correct, wrong, less accurate, missed or rightly absent. These counts describe the
+There is no second verdict, because the questions do not show which extraction a
+statement is from. The export contains per extraction how many checked statements were
+correct, wrong, less accurate, missed or rightly absent. These counts describe the
 checked sample; the numbers of available differences and of agreeing values are given
-with them.
+with them. Comparisons finished while page 2 had its own verdict keep both.
 
 Votes and answers colour both sides: better (green), worse (red), equal (blue) and
 cannot judge (hatched), always together with words.
 
 ### Page 3: results
 
-After the final verdict, a results page shows scores. It can be switched off
+After the answers, a results page shows scores. It can be switched off
 when the comparison is created. It never shows which extraction is the ground truth.
-Pointing at a score, or focusing it, shows how it was calculated with its counts.
+Pointing at a score, or focusing it, explains in words what counted as correct and what
+did not, with counts and examples.
 
-- **Similarity**, per domain, takes A as true and scores B on the left, and the reverse on the right.
-  Equal values and statements in other words count as alike, another value counts
-  against precision and recall, and a statement of one side only counts against one of
-  them. This uses the content-based pairing of `study_diffs` and is more lenient than
-  `perla-evaluate`, whose scores it does not replace.
+- **Similarity**, per domain, takes one extraction as true, chosen on the page, and
+  scores the other. Equal values and statements in other words count as correct,
+  another value lowers precision and recall, and a statement of one side only lowers one
+  of them. Choosing the other extraction swaps precision and recall. A click on a domain
+  opens what is compared, what counts as equal and what does not, and every tested pair,
+  coloured by its evaluation, with the reason. The pairs add up to the scores. This uses
+  the content-based pairing of `study_diffs` and is more lenient than `perla-evaluate`,
+  whose scores it does not replace.
 - **Reviewer precision and recall** use only the answers of page 2, over all domains.
   Precision is the share of an extraction's checked statements that were found correct;
   recall is the share of confirmed facts that it states correctly. "Cannot judge" and

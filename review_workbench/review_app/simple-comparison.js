@@ -1,6 +1,6 @@
 import {
   alignBlocks, citationLineIndexes, doiFromPaperId, missingVotes, paperFromCrossref,
-  openQuestions, questionTexts, renderBlock, renderCountTable, renderReferences,
+  openQuestions, questionTexts, renderBlock, renderCountTable, renderPairs, renderReferences,
   renderScoreTable, sectionsOf,
   sideMarks, sourceName, statementBlocks, voteText,
 } from "./simple-view.js";
@@ -16,7 +16,7 @@ const state = {
   comparisons: [], current: null, source: "main", page: 1, pageCount: 1, pdfUrl: null,
   pageLines: null, activeCitation: null, activeSeconds: 0, lastTick: Date.now(),
   pageRequest: 0, votes: {}, sections: [],
-  answers: {}, step: 1,
+  answers: {}, step: 1, truth: "A", openDomains: new Set(),
 };
 
 // ---- Transport and sign-in (same contract as the other review pages) ----
@@ -350,8 +350,6 @@ function saveDraft() {
       choice: document.querySelector('input[name="choice"]:checked')?.value || null,
       justification: $("justification").value,
       answers: state.answers,
-      verdict: document.querySelector('input[name="verdict"]:checked')?.value || null,
-      verdictJustification: $("verdict-justification").value,
     }));
   } catch { /* storage is optional */ }
 }
@@ -396,13 +394,13 @@ function renderDecision() {
   const entered = submitted || state.draft;
   document.querySelectorAll('input[name="choice"]').forEach((input) => { input.checked = input.value === entered?.choice; });
   $("justification").value = entered?.justification || "";
-  $("submit-choice").textContent = submitted ? "Evaluation submitted" : twoSteps ? "Submit and check differences" : "Submit all votes";
+  $("submit-choice").textContent = submitted ? "Verdict submitted" : twoSteps ? "Submit verdict and check differences" : "Submit all votes";
   setStatus(submitted ? `You chose ${submitted.choice} overall. Submitted votes cannot be changed.` : "", submitted ? "done" : "");
   markOverall();
   renderProgress();
 }
 
-// ---- Page 2: differences and final verdict ----
+// ---- Page 2: differences ----
 
 function showStep(step) {
   const { two_steps: twoSteps, evaluation, results, show_results: showResults } = state.current;
@@ -417,20 +415,31 @@ function showStep(step) {
     button.hidden = (number === 2 && !twoSteps) || (number === 3 && !showResults);
     button.setAttribute("aria-current", String(number === state.step));
     button.disabled = !open[number];
-    button.title = open[number] ? "" : number === 2 ? "Submit your evaluation on page 1 first." : "Submit your final verdict first.";
+    button.title = open[number] ? "" : number === 2 ? "Submit your verdict on page 1 first." : "Submit your answers first.";
   });
 }
 
 // ---- Page 3: scores ----
 
+/** The scores of one extraction against the one that is taken as true. */
+function renderSimilarity() {
+  const { results } = state.current;
+  const scored = state.truth === "A" ? "B" : "A";
+  document.querySelectorAll('input[name="truth"]').forEach((input) => { input.checked = input.value === state.truth; });
+  $("similarity-intro").textContent = `Scores of extraction ${scored}. Labels do not matter, and the same statement in other words counts as correct. Point at a score to read how it came about. Click a domain to see what was compared and every tested pair.`;
+  $("similarity-scores").replaceChildren(renderScoreTable(document, {
+    groups: [{ key: `${state.truth}_true`, title: `Scores of ${scored}` }],
+    metrics: [["precision", "Precision"], ["recall", "Recall"], ["f1", "F1"]],
+    rows: results.similarity,
+    details: (row) => renderPairs(document, row, state.truth),
+    open: state.openDomains,
+  }));
+}
+
 function renderResults() {
   const { results } = state.current;
   if (!results) return;
-  $("similarity-scores").replaceChildren(renderScoreTable(document, {
-    groups: [{ key: "A_true", title: "If A is true: scores of B" }, { key: "B_true", title: "If B is true: scores of A" }],
-    metrics: [["precision", "Precision"], ["recall", "Recall"], ["f1", "F1"]],
-    rows: results.similarity,
-  }));
+  renderSimilarity();
   $("reviewer-results").hidden = !results.reviewer;
   if (!results.reviewer) return;
   $("reviewer-scores").replaceChildren(renderScoreTable(document, {
@@ -519,13 +528,8 @@ function renderQuestions() {
     ? "Check each statement in the paper. Statements are in random order and do not show which extraction they come from."
     : "The extractions do not differ in anything that can be asked.";
   $("questions").replaceChildren(...questions.map(questionCard));
-  const entered = preference
-    ? { verdict: preference.choice, verdictJustification: preference.justification }
-    : state.draft;
-  document.querySelectorAll('input[name="verdict"]').forEach((input) => { input.checked = input.value === entered?.verdict; });
-  $("verdict-justification").value = entered?.verdictJustification || "";
-  $("submit-verdict").textContent = preference ? "Verdict submitted" : "Submit final verdict";
-  setVerdictStatus(preference && evaluation ? `Your final verdict is ${preference.choice}. It cannot be changed.` : "", "done");
+  $("submit-verdict").textContent = preference ? "Answers submitted" : "Submit answers";
+  setVerdictStatus(preference && evaluation ? "Your answers are submitted and cannot be changed." : "", "done");
   $("verdict-scroll").scrollTop = 0;
   renderVerdict();
 }
@@ -537,7 +541,7 @@ function renderVerdict() {
   $("verdict-fields").disabled = Boolean(preference) || open > 0;
   $("verdict-hint").textContent = open && !preference
     ? `Answer all questions first: ${open} open.`
-    : evaluation ? `Before checking the differences you chose ${evaluation.choice}. Your verdict may differ.` : "";
+    : evaluation ? `Your verdict from page 1 stays: ${evaluation.choice} is better.` : "";
 }
 
 function setVerdictStatus(text, tone = "") {
@@ -548,20 +552,15 @@ function setVerdictStatus(text, tone = "") {
 async function submitVerdict(event) {
   event.preventDefault();
   if (!state.current || state.current.preference) return;
-  const choice = document.querySelector('input[name="verdict"]:checked')?.value;
-  const justification = $("verdict-justification").value.trim();
   const open = openQuestions(state.current.questions, state.answers);
   if (open) { setVerdictStatus(`Answer all questions first: ${open} open.`, "error"); return; }
-  if (!choice) { setVerdictStatus("Choose A or B first.", "error"); return; }
-  if (justification.length < 10) { setVerdictStatus("Explain your verdict in at least 10 characters.", "error"); $("verdict-justification").focus(); return; }
-  if (!confirm(`Submit your answers and ${choice} as the better extraction? You cannot change them afterwards.`)) return;
+  if (!confirm("Submit your answers? You cannot change them afterwards.")) return;
   tick();
   setVerdictStatus("Submitting…");
   try {
     const known = new Set(state.current.questions.map((question) => question.id));
     state.current = await postJson("preference", {
       answers: Object.fromEntries(Object.entries(state.answers).filter(([id]) => known.has(id))),
-      choice, justification,
     });
     try { localStorage.removeItem(draftKey()); } catch { /* storage is optional */ }
     renderQuestions();
@@ -736,7 +735,7 @@ async function submitChoice(event) {
   const missing = missingVotes(state.sections, state.current.voted_subheads, state.votes);
   if (missing.length) { setStatus(`Vote on every subhead first: ${missing.join(", ")}.`, "error"); return; }
   const twoSteps = state.current.two_steps;
-  if (!confirm(`Submit all votes, with ${choice} as the better extraction overall? You cannot change them afterwards.${twoSteps ? " Next, you check differences and give a final verdict." : ""}`)) return;
+  if (!confirm(`Submit all votes, with ${choice} as the better extraction overall? You cannot change them afterwards.${twoSteps ? " Next, you check differences." : ""}`)) return;
   tick();
   setStatus("Submitting…");
   try {
@@ -879,7 +878,7 @@ function placeTip(event) {
   if (!score) return;
   const tip = score.querySelector(".score-tip");
   const box = score.getBoundingClientRect();
-  const width = Math.min(340, window.innerWidth * 0.86);
+  const width = Math.min(430, window.innerWidth * 0.86);
   tip.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, box.right - width))}px`;
   const below = box.bottom + 6 + tip.offsetHeight < window.innerHeight;
   tip.style.top = below ? `${box.bottom + 6}px` : `${Math.max(8, box.top - tip.offsetHeight - 6)}px`;
@@ -888,8 +887,9 @@ for (const kind of ["mouseover", "focusin"]) $("results").addEventListener(kind,
 
 $("decision").onsubmit = submitChoice;
 $("verdict").onsubmit = submitVerdict;
-$("verdict-justification").oninput = saveDraft;
-document.querySelectorAll('input[name="verdict"]').forEach((input) => { input.onchange = saveDraft; });
+document.querySelectorAll('input[name="truth"]').forEach((input) => {
+  input.onchange = () => { state.truth = input.value; renderSimilarity(); };
+});
 document.querySelectorAll(".step-tabs button").forEach((button) => { button.onclick = () => showStep(Number(button.dataset.step)); });
 setInterval(tick, 1000);
 restorePaperHeight();

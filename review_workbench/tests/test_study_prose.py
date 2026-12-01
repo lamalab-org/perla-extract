@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from perla_extract.study_extraction.models import EvidenceBlock
 from review_workbench.study_prose import (
     SUBHEADS,
@@ -412,6 +414,26 @@ def test_units_are_written_once_and_unreadable_characters_stay_visible():
     assert "Jsc 21.5 mA cm−2, area 0.1 cm2, Voc 1.1 V, rate 20 mVs\ufffd 1 (" in text(
         render(payload), "metrics", "measurement:jv_scan"
     )
+
+
+@pytest.mark.parametrize(
+    "name, shown",
+    [
+        ("Fill factor FF", "FF"),
+        ("Reverse-scan open-circuit voltage Voc", "Voc"),
+        ("Power conversion efficiency (PCE)", "PCE"),
+        ("Forward-scan PCE (Table 2)", "PCE"),
+        ("PCE retention", "PCE retention"),
+        ("stabilized PCE", "stabilized PCE"),
+        ("PCE and FF", "PCE and FF"),
+        ("off-current", "off-current"),
+    ],
+)
+def test_core_metrics_are_recognized_with_their_symbol_and_scan(name, shown):
+    payload = study()
+    payload["performance_observations"][0]["metrics"] = [value(name, "20", None, TABLE)]
+
+    assert f": {shown} 20 (" in text(render(payload), "metrics", "measurement:jv_scan")
 
 
 def test_few_measurements_are_text_and_many_are_a_table_with_shared_conditions():

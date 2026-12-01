@@ -514,7 +514,7 @@ class BlobSimpleComparisonStorage:
                 evaluation.model_dump(mode="json"),
             )
         except FileExistsError as error:
-            raise ValueError("your first evaluation is already submitted") from error
+            raise ValueError("your verdict is already submitted") from error
 
 
 class VercelReviewApplication(ReviewApplication):

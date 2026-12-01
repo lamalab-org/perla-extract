@@ -345,7 +345,20 @@ def _metric(name: object) -> str:
     """One spelling for the four core metrics; every other name as reported."""
 
     text = _compact(str(name or ""))
-    return CORE_METRICS.get(_squashed(text), text)
+    known = CORE_METRICS.get(_squashed(text))
+    if known:
+        return known
+    # "Reverse-scan fill factor FF (Table 2)": the same metric with its symbol, its scan
+    # and where it is reported. Anything else in the name keeps it as reported.
+    plain = _squashed(re.sub(r"\([^()]*\)", "", text))
+    for word in ("reverse", "forward", "scan", "champion"):
+        plain = plain.replace(word, "")
+    found = set()
+    for key in sorted(CORE_METRICS, key=len, reverse=True):
+        if key in plain:
+            plain = plain.replace(key, "", 1)
+            found.add(CORE_METRICS[key])
+    return found.pop() if len(found) == 1 and not plain else text
 
 
 def _column_key(name: object) -> str:

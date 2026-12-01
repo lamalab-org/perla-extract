@@ -217,7 +217,7 @@ def test_a_value_only_one_extraction_states_is_missing_in_the_other():
     assert shown(compare(study(), second)) == [
         (
             "missing",
-            "Fabrication of CsPbI3",
+            "Fabrication of CsPbI3 in “Main family”",
             {"second": "spin coating: annealing duration 10 min"},
         )
     ]
@@ -235,6 +235,68 @@ def test_a_whole_record_is_one_missing_difference():
             {"first": "PCE 15.5%, Voc 1.02 V"},
         )
     ]
+
+
+def results(first: dict, second: dict) -> dict[str, list]:
+    found: dict[str, list] = {}
+    for pair in compile_differences(first, BLOCKS, second, BLOCKS).pairs:
+        found.setdefault(pair.result, []).append(pair)
+    return found
+
+
+def test_every_tested_pair_is_recorded_with_its_reason():
+    second = study("y")
+    step = second["device_families"][0]["processing_steps"][0]
+    step["conditions"][0] = value("rotation speed", "4,000", "rpm")
+    step["conditions"].append(value("final annealing temperature", "100", "°C"))
+    step["conditions"].append(value("delay", "5", "s"))
+    second["performance_observations"][0]["metrics"] = [
+        value("PCE", "21.0", "%"),
+        value("Voc", "1.1", "V"),
+    ]
+    second["individual_devices"][1]["label"] = "Some device"
+    second["stability_tests"][0]["conditions"][0] = value("temperature", "65±5", "°C")
+
+    found = results(study(), second)
+
+    equal = {(pair.first, pair.second): pair.reason for pair in found["equal"]}
+    assert equal["spin speed 4000 rpm", "rotation speed 4,000 rpm"] == (
+        "The same number, written differently, and the same unit. It is called "
+        "“spin speed” and “rotation speed”; names may differ."
+    )
+    assert equal["Voc 1.10 V", "Voc 1.1 V"] == (
+        "The same number, written differently, and the same unit."
+    )
+    (repeated,) = found["repeated"]
+    assert repeated.second == "final annealing temperature 100 °C"
+    assert repeated.weight == 0 and "already counted as equal" in repeated.reason
+    (different,) = found["value"]
+    assert (different.first, different.second) == ("20.1%", "21.0%")
+    assert different.reason == "Both state this property, but with different numbers."
+    (only,) = found["second"]
+    assert only.second == "spin coating: delay 5 s" and only.first is None
+    assert only.reason.startswith("{first} has the matching record, but no value")
+    assert {pair.reason.split(",")[0] for pair in found["wording"]} == {
+        "Labels and free descriptions are chosen by each extractor",
+        "The same main value; one also gives an uncertainty",
+    }
+    assert all(pair.reason for pairs in found.values() for pair in pairs)
+
+
+def test_a_missing_family_counts_with_its_layers_and_conditions():
+    second = study("y")
+    second["device_families"] = []
+    second["individual_devices"] = []
+    second["performance_observations"] = []
+    second["stability_tests"] = []
+
+    found = results(study(), second)
+
+    assert set(found) == {"first"}
+    weights = {pair.subject: pair.weight for pair in found["first"]}
+    assert weights["device family"] == 2
+    assert weights["fabrication of device family “Main family”"] == 2
+    assert weights["stability test of “aged cells”"] == 3
 
 
 def test_the_tally_counts_every_value_of_a_missing_record():
@@ -278,7 +340,7 @@ def test_different_words_are_a_wording_difference():
 
     assert kinds == {
         ("wording", "Layer stack of device family “Main family”: layer material"),
-        ("wording", "Fabrication of CsPbI3: steps"),
+        ("wording", "Fabrication of CsPbI3 in “Main family”: steps"),
         ("wording", "Device: label"),
     }
 
@@ -303,6 +365,20 @@ def test_split_steps_and_repeated_values_are_not_missing():
     ]
 
     assert [d.kind for d in compare(study(), second)] == ["wording"]
+
+
+def test_devices_are_matched_by_their_numbers_whatever_the_names():
+    second = study("y")
+    for item in second["performance_observations"]:
+        item["metrics"][0]["name"] = "Reverse-scan power conversion efficiency PCE"
+        item["metrics"][1]["name"] = "voltage without load"
+    for device, label in zip(second["individual_devices"], ("Cell P", "Cell Q")):
+        device.update(label=label, champion_status="no", selection_basis="other")
+
+    found = results(study(), second)
+
+    assert sum(pair.subject.startswith("J–V scan") for pair in found["equal"]) == 4
+    assert "first" not in found and "second" not in found
 
 
 def test_a_measurement_of_another_device_is_an_assignment_difference():

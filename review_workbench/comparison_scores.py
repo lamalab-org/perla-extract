@@ -9,16 +9,17 @@ Two kinds of scores answer different questions and are never mixed:
   which extraction is right. They describe the checked differences; the estimate for
   the whole paper extends them to all differences and takes agreeing values as correct.
 
-Every score carries its counts and an explanation of how it was calculated.
+Every score carries an explanation in words with its counts, and every similarity count
+can be traced to the pairs of statements it adds up.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from review_workbench.study_diffs import Tally
+from review_workbench.study_diffs import Pair, Tally, tally
 from review_workbench.study_prose import SUBHEADS, ViewKey
 
 Label = Literal["A", "B"]
@@ -36,6 +37,50 @@ class Checked:
     # Who states it: one label for a missing statement, both otherwise.
     stated_by: tuple[Label, ...]
     outcomes: dict[Label, str]
+    subject: str = ""
+    texts: dict[Label, str] = field(default_factory=dict)
+
+
+# What is compared in each domain, and what counts as equal or not.
+EQUAL = [
+    "The same number, however it is written (19 and 19.00, 4,000 and 4000), with the "
+    "same or no conflicting unit, for the same record.",
+    "The same text, apart from capitals, spaces and punctuation.",
+    "The names of the values may differ. Labels and identifiers of records do not "
+    "matter: records are matched by their values, family, layers and similar labels.",
+]
+WORDS = [
+    "The same thing in other words: texts that share a word, other labels, other names "
+    "or splitting of the same steps.",
+    "The same main value with and without an uncertainty, a bound such as “over”, or "
+    "further numbers in the same value.",
+]
+UNEQUAL = [
+    "Another number, another unit, or texts without a common word for the same thing.",
+    "The same value or measurement for records that do not correspond to each other.",
+    "Something only one extraction states. If a whole record has no counterpart, every "
+    "value in it counts.",
+]
+COMPARED: dict[str, str] = {
+    "devices": "Compared: layers with their materials, roles and properties; absorber "
+    "formulas, amounts and properties; polarity and architecture; devices with their "
+    "labels, families, champion status and properties. Roles and labels count only if "
+    "both extractions give them. Constituents are compared only for absorbers and only "
+    "with an amount.",
+    "fabrication": "Compared: every condition of every step within the same layer, and "
+    "the sequence of operations per layer. A value given for another layer of the same "
+    "family still counts as equal, because extractions assign steps differently. A "
+    "material counts only if the other extraction mentions it nowhere.",
+    "metrics": "Compared: every metric and measurement condition of J–V scans, "
+    "stabilized output and certified measurements, for the same device and scan "
+    "direction; and the values, statistic and sample size of device populations.",
+    "characterization": "Compared: EQE, impedance and other measurements with their "
+    "conditions, and populations without a number. Findings in words of a matched J–V "
+    "measurement are counted under device metrics.",
+    "stability": "Compared: every aging condition, every time and every outcome of "
+    "tests that belong to matching families and share values.",
+    "total": "All domains together. Open a domain to see every pair that was tested.",
+}
 
 
 def _score(numerator: float, denominator: float, explanation: str) -> dict[str, Any]:
@@ -47,45 +92,94 @@ def _score(numerator: float, denominator: float, explanation: str) -> dict[str, 
 
 def _f1(precision: dict[str, Any], recall: dict[str, Any]) -> dict[str, Any]:
     p, r = precision["value"], recall["value"]
-    formula = "F1 = 2 × precision × recall ÷ (precision + recall)"
+    intro = (
+        "F1 combines precision and recall and is low if either is low. It is the same "
+        "whichever extraction is true, because precision and recall only swap. "
+    )
     if p is None or r is None:
-        return {"value": None, "explanation": f"{formula} = not defined"}
+        return {"value": None, "explanation": f"{intro}One of them is not defined."}
     if not p + r:
-        return {"value": 0.0, "explanation": f"{formula} = 0%"}
+        return {"value": 0.0, "explanation": f"{intro}Both are 0%."}
     return _score(
-        2 * p * r, p + r, f"{formula} = 2 × {p:.0%} × {r:.0%} ÷ ({p:.0%} + {r:.0%})"
+        2 * p * r,
+        p + r,
+        f"{intro}2 × {p:.0%} × {r:.0%} ÷ ({p:.0%} + {r:.0%})",
+    )
+
+
+def _shorten(text: str, length: int = 90) -> str:
+    return text if len(text) <= length else f"{text[:length].rstrip()}…"
+
+
+def _examples(texts: Sequence[str], count: int = 2) -> str:
+    return "; ".join(
+        f"“{_shorten(text)}”" for text in list(dict.fromkeys(texts))[:count]
     )
 
 
 # ---- Similarity ----
 
 
-def _against(tally: Tally, only: dict[Label, int], truth: Label) -> dict[str, Any]:
+def _labelled(pair: Pair, sides: dict[Any, Label]) -> dict[str, Any]:
+    """One pair in terms of A and B."""
+
+    result = (
+        f"only_{sides[pair.result]}"
+        if pair.result in {"first", "second"}
+        else pair.result
+    )
+    return {
+        "result": result,
+        "subject": pair.subject[:1].upper() + pair.subject[1:],
+        sides["first"]: pair.first,
+        sides["second"]: pair.second,
+        "reason": pair.reason.replace("{first}", sides["first"]).replace(
+            "{second}", sides["second"]
+        ),
+        "weight": pair.weight,
+    }
+
+
+def _against(
+    counts: Tally,
+    only: dict[Label, int],
+    pairs: list[dict[str, Any]],
+    truth: Label,
+) -> dict[str, Any]:
     """Score the other extraction with ``truth`` taken as true."""
 
     scored = OTHER[truth]
-    alike = tally.agreed + tally.wording
-    counts = f"({tally.agreed} equal + {tally.wording} in other words)"
+    alike = counts.agreed + counts.wording
 
-    def part(name: str, extra: int, side: Label, meaning: str) -> dict[str, Any]:
-        return _score(
-            alike,
-            alike + tally.value + extra,
-            f"{name} of {scored} if {truth} is true: {meaning}. {counts} ÷ "
-            f"({alike} + {tally.value} with another value + {extra} only in {side})",
+    def part(name: str, owner: Label, meaning: str) -> dict[str, Any]:
+        other = OTHER[owner]
+        stated = alike + counts.value + only[owner]
+        bad = counts.value + only[owner]
+        text = (
+            f"{name} of {scored}, with {truth} taken as true: {meaning} "
+            f"{owner} states {stated} values that were compared. {alike} count as "
+            f"matched: {counts.agreed} are equal and {counts.wording} say the same in "
+            f"other words. {bad} count against it: {counts.value} differ in {other}, "
+            f"and {only[owner]} are not in {other}. "
         )
+        missing = [p[owner] for p in pairs if p["result"] == f"only_{owner}"]
+        different = [f"{p['A']} / {p['B']}" for p in pairs if p["result"] == "value"]
+        if missing:
+            text += f"Not in {other}, for example: {_examples(missing)}. "
+        if different:
+            text += f"Different, for example: {_examples(different, 1)}. "
+        if bad:
+            text += (
+                "This says only that the extractions differ, not which one the paper "
+                "supports. "
+            )
+        return _score(alike, stated, f"{text}{alike} ÷ {stated}")
 
     precision = part(
-        "Precision",
-        only[scored],
-        scored,
-        f"share of what {scored} states that {truth} also states",
+        "Precision", scored, f"how much of what {scored} states is also in {truth}."
     )
     recall = part(
-        "Recall",
-        only[truth],
-        truth,
-        f"share of what {truth} states that {scored} also states",
+        "Recall", truth, f"how much of what {truth} states was found by {scored}."
     )
     return {
         "scored": scored,
@@ -95,21 +189,50 @@ def _against(tally: Tally, only: dict[Label, int], truth: Label) -> dict[str, An
     }
 
 
-def similarity(
-    tallies: dict[ViewKey, Tally], sides: dict[Literal["first", "second"], Label]
-) -> list[dict[str, Any]]:
-    """Both directions per domain; ``sides`` says which extraction was compiled first."""
+# What lowers a score is listed first.
+ORDER = ["value", "only_A", "only_B", "wording", "equal", "repeated"]
 
+
+def similarity(
+    pairs: Sequence[Pair], sides: dict[Literal["first", "second"], Label]
+) -> list[dict[str, Any]]:
+    """Both directions per domain, with every pair that was tested.
+
+    ``sides`` says which extraction was compiled first.
+    """
+
+    tallies = tally(pairs)
     rows = [(key, title, tallies.get(key, Tally())) for key, title in SUBHEADS]
-    total = sum((tally for _, _, tally in rows), Tally())
+    total = sum((counts for _, _, counts in rows), Tally())
     result = []
-    for key, title, tally in [*rows, ("total", TOTAL, total)]:
-        only = {sides["first"]: tally.first, sides["second"]: tally.second}
+    for key, title, counts in [*rows, ("total", TOTAL, total)]:
+        only = {sides["first"]: counts.first, sides["second"]: counts.second}
+        shown = [
+            _labelled(pair, sides) for pair in pairs if key in {"total", pair.subhead}
+        ]
+        shown.sort(
+            key=lambda p: (
+                ORDER.index(p["result"]),
+                p["subject"],
+                p["A"] or "",
+                p["B"] or "",
+            )
+        )
         result.append(
             {
                 "key": key,
                 "title": title,
-                **{f"{truth}_true": _against(tally, only, truth) for truth in LABELS},
+                "about": {
+                    "compared": COMPARED[key],
+                    "equal": EQUAL,
+                    "words": WORDS,
+                    "unequal": UNEQUAL,
+                },
+                "pairs": [] if key == "total" else shown,
+                **{
+                    f"{truth}_true": _against(counts, only, shown, truth)
+                    for truth in LABELS
+                },
             }
         )
     return result
@@ -135,19 +258,32 @@ def _checked_scores(items: list[Checked], label: Label) -> dict[str, Any]:
     right = sum(_right(item.outcomes[label]) for item in judged)
     facts = [item for item in items if _confirmed(item)]
     found = sum(_right(item.outcomes[label]) for item in facts)
+
+    def named(chosen: list[Checked], side: Label) -> str:
+        return _examples([f"{i.texts.get(side, '')} ({i.subject})" for i in chosen], 3)
+
+    wrong = [item for item in judged if not _right(item.outcomes[label])]
+    precision = (
+        f"Precision of {label}, from your answers: how many of its checked statements "
+        f"are correct. You could judge {len(judged)} of {len(stated)} statements of "
+        f"{label} and found {right} correct, where less accurate wording counts as "
+        f"correct, and {len(wrong)} wrong or not in the paper. "
+    )
+    if wrong:
+        precision += f"Wrong, for example: {named(wrong, label)}. "
+    missed = [item for item in facts if not _right(item.outcomes[label])]
+    recall = (
+        f"Recall of {label}, from your answers: how many of the facts you confirmed it "
+        f"states correctly. You confirmed {len(facts)} facts; {label} states {found} of "
+        f"them, and {len(missed)} are missing or wrong in it. Statements you found "
+        "correct but not relevant, and questions where neither side was right, are not "
+        "facts to find. "
+    )
+    if missed:
+        recall += f"Not in {label}, for example: {named(missed, OTHER[label])}. "
     return {
-        "precision": _score(
-            right,
-            len(judged),
-            f"Precision of {label} on the checked differences: share of its checked "
-            f"statements you found correct. {right} correct ÷ {len(judged)} judged",
-        ),
-        "recall": _score(
-            found,
-            len(facts),
-            f"Recall of {label} on the checked differences: share of the facts you "
-            f"confirmed that {label} states correctly. {found} ÷ {len(facts)} confirmed",
-        ),
+        "precision": _score(right, len(judged), f"{precision}{right} ÷ {len(judged)}"),
+        "recall": _score(found, len(facts), f"{recall}{found} ÷ {len(facts)}"),
     }
 
 
@@ -192,14 +328,26 @@ def _estimate(
             return 0.0
         return None if share is None else share * sizes[name]
 
+    names = {
+        "value": "different values",
+        "any value": "different values",
+        "wording": "different wordings",
+        "any wording": "different wordings",
+        "own": f"statements only in {label}",
+        "own fact": f"statements only in {label}",
+        "other fact": f"statements only in {OTHER[label]}",
+    }
+
     def build(
         name: str, intro: str, top: list[str], bottom: list[str], stated: int | None
     ) -> dict[str, Any]:
         parts = {key: expected(key) for key in {*top, *bottom}}
-        if any(value is None for value in parts.values()):
+        unknown = sorted({names[key] for key, value in parts.items() if value is None})
+        if unknown:
             return {
                 "value": None,
-                "explanation": f"{name}: not enough checked differences of every kind.",
+                "explanation": f"{name}: cannot be estimated, because you judged no "
+                f"question about {' or '.join(unknown)}.",
             }
         numerator = total.agreed + sum(parts[key] or 0.0 for key in top)
         denominator = (
@@ -207,11 +355,18 @@ def _estimate(
             if stated is not None
             else total.agreed + sum(parts[key] or 0.0 for key in bottom)
         )
+        extended = "; ".join(
+            f"{shares[key]:.0%} of {sizes[key]} {names[key]}"
+            for key in top
+            if sizes[key]
+        )
         return _score(
             numerator,
             denominator,
-            f"{name}: {intro} {numerator:.0f} ÷ {denominator:.0f}, of which "
-            f"{total.agreed} agreeing values are taken as correct without a check",
+            f"{name}: {intro} The {total.agreed} agreeing values are taken as correct "
+            f"without a check. Your answers are extended to all differences: "
+            f"{extended or 'there are none'} count as correct. With few questions this "
+            f"is rough. {numerator:.0f} ÷ {denominator:.0f}",
         )
 
     stated = total.agreed + total.value + total.wording + only[label]
@@ -273,13 +428,13 @@ def reviewer(items: Iterable[Checked]) -> dict[str, Any]:
 
 
 def estimated(
-    tallies: dict[ViewKey, Tally],
+    pairs: Sequence[Pair],
     sides: dict[Literal["first", "second"], Label],
     items: Iterable[Checked],
 ) -> dict[Label, dict[str, Any]]:
     """Precision and recall for the whole paper, extended from the checked sample."""
 
     checked = list(items)
-    total = sum(tallies.values(), Tally())
+    total = sum(tally(pairs).values(), Tally())
     only = {sides["first"]: total.first, sides["second"]: total.second}
     return {label: _estimate(total, only, checked, label) for label in LABELS}

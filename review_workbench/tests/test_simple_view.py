@@ -34,8 +34,8 @@ def run_javascript(script: str) -> None:
     imports = (
         "import assert from 'node:assert/strict';\n"
         "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, missingVotes, "
-        "openQuestions, paperFromCrossref, questionTexts, renderBlock, renderReferences, "
-        "renderCountTable, renderScoreTable, sectionsOf, sideMarks, statementBlocks, voteText } from "
+        "openQuestions, pairEffects, paperFromCrossref, questionTexts, renderBlock, renderReferences, "
+        "renderCountTable, renderPairs, renderScoreTable, sectionsOf, sideMarks, statementBlocks, voteText } from "
         f"{json.dumps(module)};\n"
     )
     result = subprocess.run(
@@ -256,4 +256,50 @@ const table = renderCountTable(fakeDocument, {
 assert.deepEqual(all(table).filter(n => n.tag === 'td').map(n => n.textContent), ['2', '0', '2', '0']);
 assert.equal(all(table).find(n => n.textContent === 'Wrong' && n.tag === 'th').title, 'found wrong');
 assert.equal(all(table).filter(n => n.className === 'score-total').length, 1);
+""")
+
+
+def test_a_click_on_a_domain_opens_its_details_once():
+    run_javascript("""
+const made = [];
+const options = {
+  groups: [{key: 'A', title: 'A'}], metrics: [['precision', 'Precision']],
+  rows: [{key: 'metrics', title: 'Device metrics', A: {precision: {value: 1, explanation: ''}}}],
+  details: row => { made.push(row.key); return fakeDocument.createElement('div'); }, open: new Set(),
+};
+const table = renderScoreTable(fakeDocument, options);
+const button = all(table).find(n => n.className === 'domain-toggle');
+const extra = all(table).find(n => n.className === 'domain-details');
+assert.equal(extra.hidden, true);
+button.click();
+assert.equal(extra.hidden, false);
+assert.equal(button.attributes['aria-expanded'], 'true');
+button.click(); button.click();
+assert.deepEqual(made, ['metrics']);
+// Choosing the other truth draws the table again and keeps the domain open.
+assert.deepEqual([...options.open], ['metrics']);
+assert.equal(all(renderScoreTable(fakeDocument, options)).find(n => n.className === 'domain-details').hidden, false);
+""")
+
+
+def test_pairs_show_how_they_count_for_the_chosen_truth():
+    run_javascript("""
+assert.equal(pairEffects('A').only_B.effect, 'lowers the precision of B');
+assert.equal(pairEffects('B').only_B.effect, 'lowers the recall of A');
+const row = {key: 'metrics', about: {compared: 'Everything.', equal: ['Same number.'], words: ['Other words.'], unequal: ['Other number.']}, pairs: [
+  {result: 'value', subject: 'Scan', A: '1', B: '2', reason: 'Different numbers.', weight: 1},
+  {result: 'only_B', subject: 'Test', A: null, B: '3 values', reason: 'No record.', weight: 3},
+  {result: 'equal', subject: 'Scan', A: '4', B: '4.0', reason: 'Same number.', weight: 1},
+]};
+const root = renderPairs(fakeDocument, row, 'A');
+const lines = all(root).filter(n => n.tag === 'tr' && n.dataset.tone);
+assert.deepEqual(lines.map(n => n.dataset.tone), ['bad', 'extra', 'good']);
+assert.equal(lines[1].textContent, 'Test–3 valuesOnly in B lowers the precision of B, counts as 3 valuesNo record.');
+const filters = all(root).filter(n => n.className === 'pair-filter');
+assert.deepEqual(filters.map(n => n.textContent), ['All (3)', 'Equal (1)', 'Different (1)', 'Only in B (1)']);
+filters[1].click();
+assert.deepEqual(lines.map(n => Boolean(n.hidden)), [true, true, false]);
+filters[0].click();
+assert.deepEqual(lines.map(n => Boolean(n.hidden)), [false, false, false]);
+assert.equal(all(renderPairs(fakeDocument, {...row, pairs: []}, 'A')).filter(n => n.tag === 'table').length, 0);
 """)
