@@ -401,26 +401,54 @@ export function pairEffects(truth, titles = {}) {
   };
 }
 
-/** The description of a domain and every pair that was tested in it. */
+/** One legend for every scoring: what the colours mean, and the rules of each scoring. */
+export function renderLegend(document, row, scorers, truth) {
+  const make = maker(document);
+  const root = make("div", "pair-legend");
+  const keys = make("div", "pair-keys");
+  keys.append(make("strong", "", "Colours:"));
+  const titles = scorers.map(scorer => pairEffects(truth, scorer.result_titles));
+  const unscored = { title: "Not scored", tone: "", effect: "this scoring does not compare the fact" };
+  for (const [key, { tone, effect }] of Object.entries({ ...pairEffects(truth), unscored })) {
+    const names = key === "unscored" ? [unscored.title] : [...new Set(titles.map(each => each[key].title))];
+    const item = make("span", "pair-key", names.join(" / "));
+    item.dataset.tone = tone;
+    item.title = effect;
+    keys.append(item, make("span", "pair-effect", effect));
+  }
+  root.append(keys);
+  const rules = make("details", "pair-rules");
+  rules.append(make("summary", "", "What each scoring compares, and what it counts as equal"));
+  for (const scorer of scorers) {
+    const about = row.rows[scorer.key]?.about;
+    if (!about) continue;
+    const part = make("section", "");
+    part.append(make("h4", "", scorer.title), make("p", "", about.compared));
+    for (const [title, tone, lines] of [
+      ["Counts as equal", "good", about.equal],
+      ["Counts as the same in other words (also correct)", "fair", about.words],
+      ["Does not count as equal", "bad", about.unequal],
+    ]) {
+      if (!lines.length) continue;
+      const block = make("div", "pair-rule");
+      block.dataset.tone = tone;
+      block.append(make("strong", "", title));
+      const list = make("ul", "");
+      for (const line of lines) list.append(make("li", "", line));
+      block.append(list);
+      part.append(block);
+    }
+    rules.append(part);
+  }
+  root.append(rules);
+  return root;
+}
+
+/** Every pair one scoring tested in a domain. */
 export function renderPairs(document, row, truth, titles = {}) {
   const make = maker(document);
   const root = make("div", "pairs");
-  root.append(make("p", "", row.about.compared));
   const effects = pairEffects(truth, titles);
-  for (const [title, tone, lines] of [
-    ["Counts as equal", "good", row.about.equal],
-    ["Counts as the same in other words (also correct)", "fair", row.about.words],
-    ["Does not count as equal", "bad", row.about.unequal],
-  ]) {
-    if (!lines.length) continue;
-    const block = make("div", "pair-rule");
-    block.dataset.tone = tone;
-    block.append(make("strong", "", title));
-    const list = make("ul", "");
-    for (const line of lines) list.append(make("li", "", line));
-    block.append(list);
-    root.append(block);
-  }
   if (!row.pairs.length) return root;
 
   const table = make("table", "pair-table");
@@ -546,4 +574,272 @@ export function mergeScorers(scorers, truth) {
       name, found[name]?.[`${truth}_true`] || { precision: none, recall: none, f1: none },
     ])) };
   });
+}
+
+const LABELS = ["A", "B"];
+const sidesOf = truth => [truth, truth === "A" ? "B" : "A"];
+const MATCHED = new Set(["equal", "wording"]);
+
+/**
+ * The facts of one domain, each with the pairs of every scoring that concern it.
+ *
+ * Every pair belongs to exactly one fact, so the columns add up to the scores. The first
+ * scorer decides which statements share a row; a pair joins the row of its true statement,
+ * or of its other one if it has none.
+ */
+export function mergePairs(scorers, key, truth) {
+  const [own, other] = sidesOf(truth);
+  const pointers = (pair, side) => pair.paths?.[side] || [];
+  const rows = [];
+  const known = { A: new Map(), B: new Map() };
+  const places = new Map();
+  for (const scorer of scorers) {
+    const found = { A: new Map(), B: new Map() };
+    for (const domain of scorer.rows) for (const pair of domain.pairs || []) for (const side of LABELS) {
+      for (const path of pointers(pair, side)) if (!found[side].has(path)) found[side].set(path, { pair, domain });
+    }
+    places.set(scorer.key, found);
+  }
+
+  function add(scorer, pair) {
+    const side = pointers(pair, own).length ? own : other;
+    const path = pointers(pair, side).find(each => known[side].has(each));
+    let row = path === undefined ? null : known[side].get(path);
+    if (!row) {
+      row = { subject: pair.subject, A: pair.A, B: pair.B, cells: {}, paths: { A: new Set(), B: new Set() }, shown: { A: [], B: [] } };
+      rows.push(row);
+    }
+    (row.cells[scorer.key] ||= []).push(pair);
+    for (const each of LABELS) {
+      // The statement the row shows; another scoring may have paired a different one.
+      if (!row.shown[each].length) row.shown[each].push(...pointers(pair, each));
+      row[each] ??= pair[each];
+    }
+    for (const each of LABELS) for (const pointer of pointers(pair, each)) {
+      if (known[each].has(pointer)) continue;
+      known[each].set(pointer, row);
+      row.paths[each].add(pointer);
+    }
+  }
+
+  const pairsOf = scorer => scorer.rows.find(row => row.key === key)?.pairs || [];
+  const [lead, ...others] = scorers;
+  for (const pair of lead ? pairsOf(lead) : []) add(lead, pair);
+  for (const stated of [true, false]) for (const scorer of others) {
+    for (const pair of pairsOf(scorer)) if (Boolean(pointers(pair, own).length) === stated) add(scorer, pair);
+  }
+
+  for (const row of rows) {
+    row.extra = !row.paths[own].size && row[own] == null;
+    row.elsewhere = {};
+    for (const scorer of scorers) {
+      if (row.cells[scorer.key]) continue;
+      // The scoring knows this fact, but counts it in another row or domain.
+      for (const side of [own, other]) for (const path of row.paths[side]) {
+        row.elsewhere[scorer.key] ||= places.get(scorer.key)[side].get(path);
+      }
+    }
+  }
+  // Extra facts follow those of the true side; the order within both is kept.
+  return [...rows.filter(row => !row.extra), ...rows.filter(row => row.extra)];
+}
+
+/** Whether a scoring accepts a fact: true, false, or null if it does not decide. */
+export function acceptedBy(row, scorer) {
+  const pairs = row.cells[scorer] || (row.elsewhere[scorer] ? [row.elsewhere[scorer].pair] : []);
+  const counted = pairs.filter(pair => pair.result !== "repeated");
+  return counted.length ? counted.every(pair => MATCHED.has(pair.result)) : null;
+}
+
+/** Some of the scorings accept the fact and others do not. */
+export function scorersDisagree(row, scorers) {
+  const verdicts = new Set(scorers.map(scorer => acceptedBy(row, scorer.key)));
+  return verdicts.has(true) && verdicts.has(false);
+}
+
+/** One table of the facts of a domain, with the result of each scoring in a column. */
+export function renderFacts(document, rows, scorers, truth, domain) {
+  const make = maker(document);
+  const root = make("div", "pairs");
+  const shown = rows.filter(row => scorers.some(scorer => row.cells[scorer.key]));
+  if (!shown.length) return root;
+  const [own, other] = sidesOf(truth);
+
+  function cell(row, scorer) {
+    const node = make("td", "fact-result");
+    const pairs = row.cells[scorer.key];
+    if (!pairs) {
+      const found = row.elsewhere[scorer.key];
+      const text = !found ? "Not scored" : found.domain.key === domain ? "Paired with another fact" : `Counted under ${found.domain.title}`;
+      node.append(make("span", "muted", text));
+      if (found) node.title = `${found.pair.subject}: ${found.pair.A ?? "–"} / ${found.pair.B ?? "–"}. ${found.pair.reason}`;
+      return node;
+    }
+    const effects = pairEffects(truth, scorer.result_titles);
+    const counts = new Map();
+    for (const { result } of pairs) counts.set(result, (counts.get(result) || 0) + 1);
+    for (const [result, { title, tone, effect }] of Object.entries(effects)) {
+      const count = counts.get(result);
+      if (!count) continue;
+      const badge = make("span", "fact-badge", count > 1 ? `${title} ×${count}` : title);
+      badge.dataset.tone = tone;
+      badge.title = [effect, ...pairs.filter(pair => pair.result === result).slice(0, 4).map(pair => pair.reason)].join("\n");
+      node.append(badge);
+    }
+    const tones = [...counts.keys()].map(result => effects[result].tone);
+    if (tones.length === 1) node.dataset.tone = tones[0];
+    const moved = pairs.filter(pair => MATCHED.has(pair.result) && pair.paths?.[other]?.length
+      && !pair.paths[other].some(path => row.shown[other].includes(path)));
+    if (moved.length) node.append(make("small", "fact-partner", `paired with “${moved[0][other]}” elsewhere`));
+    return node;
+  }
+
+  function reasons(row) {
+    const cellNode = make("td", "fact-reasons");
+    cellNode.colSpan = 4 + scorers.length;
+    for (const scorer of scorers) {
+      const effects = pairEffects(truth, scorer.result_titles);
+      const found = row.elsewhere[scorer.key];
+      const pairs = row.cells[scorer.key] || (found ? [found.pair] : []);
+      const part = make("div", "");
+      part.append(make("strong", "", scorer.title));
+      if (!pairs.length) part.append(make("p", "muted", "Does not score this fact."));
+      for (const pair of pairs) {
+        const where = row.cells[scorer.key] ? "" : `Counted under ${found.domain.title}, ${pair.subject}: `;
+        const many = pair.weight > 1 ? `, counts as ${pair.weight} values` : "";
+        part.append(make("p", "", `${where}${effects[pair.result].title}${many}. A: ${pair.A ?? "–"} · B: ${pair.B ?? "–"}. ${pair.reason}`));
+      }
+      cellNode.append(part);
+    }
+    return cellNode;
+  }
+
+  const table = make("table", "pair-table fact-table");
+  const head = make("tr", "");
+  for (const name of ["Where", "Extraction A", "Extraction B", ...scorers.map(({ title }) => title), ""]) head.append(make("th", "", name));
+  const thead = make("thead", "");
+  thead.append(head);
+  const body = make("tbody", "");
+  let divider = null;
+  const lines = shown.map(row => {
+    if (row.extra && !divider) {
+      divider = make("tr", "fact-divider");
+      const text = make("td", "", `Only in ${other}`);
+      text.colSpan = 4 + scorers.length;
+      divider.append(text);
+      body.append(divider);
+    }
+    const line = make("tr", "fact-row");
+    const button = make("button", "fact-why", "Why");
+    button.type = "button";
+    button.setAttribute("aria-expanded", "false");
+    const action = make("td", "");
+    action.append(button);
+    line.append(make("td", "", row.subject), make("td", "", row.A ?? "–"), make("td", "", row.B ?? "–"), ...scorers.map(scorer => cell(row, scorer)), action);
+    const extra = make("tr", "fact-explained");
+    extra.hidden = true;
+    button.addEventListener("click", () => {
+      if (!extra.children.length) extra.append(reasons(row));
+      extra.hidden = !extra.hidden;
+      button.setAttribute("aria-expanded", String(!extra.hidden));
+    });
+    body.append(line, extra);
+    return { row, line, extra, button };
+  });
+  table.append(thead, body);
+
+  // Filters: which facts, and for each scoring one result.
+  const filters = make("div", "pair-filters");
+  const apart = shown.filter(row => scorersDisagree(row, scorers));
+  const chosen = { apart: apart.length > 0, results: {} };
+  const status = make("span", "muted");
+  function update() {
+    let visible = 0;
+    let extras = 0;
+    for (const { row, line, extra, button } of lines) {
+      const fits = (!chosen.apart || apart.includes(row)) && Object.entries(chosen.results).every(([key, result]) =>
+        !result || (result === "none" ? !row.cells[key] : row.cells[key]?.some(pair => pair.result === result)));
+      line.hidden = !fits;
+      if (!fits) { extra.hidden = true; button.setAttribute("aria-expanded", "false"); }
+      visible += fits;
+      extras += fits && row.extra;
+    }
+    if (divider) divider.hidden = !extras;
+    status.textContent = `${visible} of ${lines.length} facts shown`;
+  }
+  if (scorers.length > 1) {
+    const buttons = [[true, `Scorings disagree (${apart.length})`], [false, `All (${shown.length})`]].map(([value, title]) => {
+      const button = make("button", "pair-filter", title);
+      button.type = "button";
+      button.disabled = value && !apart.length;
+      button.setAttribute("aria-pressed", String(chosen.apart === value));
+      button.addEventListener("click", () => {
+        chosen.apart = value;
+        for (const each of buttons) each.setAttribute("aria-pressed", String(each === button));
+        update();
+      });
+      return button;
+    });
+    filters.append(...buttons);
+  }
+  for (const scorer of scorers) {
+    const label = make("label", "fact-filter", `${scorer.title}: `);
+    const select = make("select", "");
+    const all = shown.flatMap(row => row.cells[scorer.key] || []);
+    const options = [["", "any result"], ...Object.entries(pairEffects(truth, scorer.result_titles))
+      .map(([key, { title }]) => [key, `${title} (${all.filter(pair => pair.result === key).length})`, all.some(pair => pair.result === key)])
+      .filter(([, , used]) => used), ["none", "no result here"]];
+    for (const [value, title] of options) {
+      const option = make("option", "", title);
+      option.value = value;
+      select.append(option);
+    }
+    select.addEventListener("change", () => { chosen.results[scorer.key] = select.value; update(); });
+    label.append(select);
+    filters.append(label);
+  }
+  filters.append(status);
+  const scroller = make("div", "pair-scroll");
+  scroller.append(table);
+  root.append(filters, scroller);
+  update();
+  return root;
+}
+
+/**
+ * Everything a click on a domain opens: one legend, and the facts in one table or in one
+ * table per scoring. ``views`` remembers the choice per domain.
+ */
+export function renderDomain(document, row, { scorers, chosen, truth, views = new Map() }) {
+  const make = maker(document);
+  const root = make("div", "domain-pairs");
+  root.append(renderLegend(document, row, chosen, truth));
+  if (!chosen.some(scorer => row.rows[scorer.key]?.pairs.length)) return root;
+  const content = make("div", "");
+  const draw = {
+    one: () => [renderFacts(document, mergePairs(scorers, row.key, truth), chosen, truth, row.key)],
+    separate: () => chosen.filter(scorer => row.rows[scorer.key]).map(scorer => {
+      const part = make("section", "scorer-details");
+      part.append(make("h4", "", scorer.title), renderPairs(document, row.rows[scorer.key], truth, scorer.result_titles));
+      return part;
+    }),
+  };
+  const toggle = make("div", "pair-view");
+  toggle.setAttribute("role", "group");
+  toggle.setAttribute("aria-label", `Tables of ${row.title}`);
+  const buttons = [["one", "One table"], ["separate", "One table per scoring"]].map(([key, title]) => {
+    const button = make("button", "", title);
+    button.type = "button";
+    button.addEventListener("click", () => show(key));
+    return [key, button];
+  });
+  function show(view) {
+    views.set(row.key, view);
+    for (const [key, button] of buttons) button.setAttribute("aria-pressed", String(key === view));
+    content.replaceChildren(...draw[view]());
+  }
+  toggle.append(...buttons.map(([, button]) => button));
+  root.append(toggle, content);
+  show(views.get(row.key) || "one");
+  return root;
 }

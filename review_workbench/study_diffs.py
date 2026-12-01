@@ -23,7 +23,7 @@ import json
 import random
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, TypeVar
 
@@ -141,6 +141,9 @@ class Pair(BaseModel):
 
     ``reason`` names the extractions as ``{first}`` and ``{second}``. ``repeated`` pairs
     restate a value that is already counted, so they do not count again.
+
+    ``paths`` are the places of the statements in each extraction, as JSON pointers. They
+    join the pairs of different scorers and are not stored with a comparison.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -151,6 +154,7 @@ class Pair(BaseModel):
     second: str | None = None
     reason: str
     weight: int = Field(default=1, ge=0)
+    paths: dict[Side, list[str]] = Field(default_factory=dict, exclude=True, repr=False)
 
 
 class Differences(BaseModel):
@@ -190,6 +194,8 @@ class _Item:
     unit: str
     evidence: list[dict[str, Any]]
     context: str = ""
+    # The value itself, to find its place in the extraction.
+    source: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def shown(self) -> str:
@@ -217,6 +223,7 @@ def _item(value: dict[str, Any], context: str = "") -> _Item:
         unit=UNIT_ALIASES.get(unit, unit),
         evidence=list(value.get("evidence") or []),
         context=context,
+        source=value,
     )
 
 
@@ -461,6 +468,54 @@ class _Found:
     # How many values a missing record holds.
     weight: int = 1
     reason: str = ""
+    paths: dict[Side, list[str]] = field(default_factory=dict)
+
+
+# Properties that are facts of their own, besides reported values.
+NAMED = {"material", "role", "polarity", "operation", "name", "champion_status"}
+
+
+def _places(value: object, path: str = "") -> dict[int, str]:
+    """The JSON pointer of every object of an extraction, by its identity."""
+
+    found: dict[int, str] = {}
+    if isinstance(value, dict):
+        found[id(value)] = path
+        children: Iterable[tuple[object, object]] = value.items()
+    else:
+        children = enumerate(value) if isinstance(value, list) else ()
+    for key, child in children:
+        found.update(_places(child, f"{path}/{key}"))
+    return found
+
+
+def _facts(value: object, path: str, skip: Collection[str] = ()) -> list[str]:
+    """The places of all values and named properties of a record."""
+
+    if isinstance(value, dict):
+        if "raw_value" in value:
+            return [path]
+        return [
+            found
+            for key, child in value.items()
+            if key not in {"evidence", *skip}
+            for found in (
+                [f"{path}/{key}"] * bool(child)
+                if key in NAMED
+                else _facts(child, f"{path}/{key}", skip)
+            )
+        ]
+    if isinstance(value, list):
+        return [
+            found
+            for index, child in enumerate(value)
+            for found in (
+                [f"{path}/{index}"]
+                if isinstance(child, str) and path.endswith("/materials")
+                else _facts(child, f"{path}/{index}", skip)
+            )
+        ]
+    return []
 
 
 class _Compiler:
@@ -474,8 +529,32 @@ class _Compiler:
             _squashed(json.dumps(_stated(side.study), ensure_ascii=False))
             for side in self.sides
         )
+        self.places = [_places(side.study) for side in self.sides]
         self.families = self._pair_families()
         self.devices = self._pair_devices()
+
+    # ---- Places ----
+
+    def at(self, index: int, record: dict[str, Any], key: str = "") -> list[str]:
+        """Where a record, or one property of it, is in its extraction."""
+
+        path = self.places[index].get(id(record))
+        return [] if path is None else [f"{path}/{key}" if key else path]
+
+    def both(self, records: Sequence[dict[str, Any]], key: str) -> list[list[str]]:
+        return [self.at(index, record, key) for index, record in enumerate(records)]
+
+    def within(
+        self, index: int, record: dict[str, Any], skip: Collection[str] = ()
+    ) -> list[str]:
+        """Where everything a record states is in its extraction."""
+
+        return [
+            f for path in self.at(index, record) for f in _facts(record, path, skip)
+        ]
+
+    def _of(self, a: _Item, b: _Item) -> list[list[str]]:
+        return [self.at(0, a.source), self.at(1, b.source)]
 
     # ---- Reporting ----
 
@@ -490,6 +569,7 @@ class _Compiler:
         item: _Item | None = None,
         weight: int = 1,
         reason: str = "",
+        paths: Sequence[list[str]] = (),
     ) -> None:
         stated = {side: text for side, text in zip(SIDES, texts) if text}
         if stated:
@@ -504,6 +584,7 @@ class _Compiler:
                     item=item,
                     weight=weight,
                     reason=reason,
+                    paths=dict(zip(SIDES, paths)),
                 )
             )
 
@@ -514,6 +595,7 @@ class _Compiler:
         subject: str,
         texts: Sequence[str | None],
         reason: str,
+        paths: Sequence[list[str]] = (),
     ) -> None:
         if result == "equal":
             self.agreed[subhead] += 1
@@ -526,6 +608,7 @@ class _Compiler:
                 second=texts[1],
                 reason=reason,
                 weight=1 if result == "equal" else 0,
+                paths=dict(zip(SIDES, paths)),
             )
         )
 
@@ -540,6 +623,7 @@ class _Compiler:
         missing: bool = True,
         naming: bool = False,
         exact: bool = False,
+        paths: Sequence[list[str]] = (),
     ) -> None:
         """Compare one textual property that each record has at most once."""
 
@@ -558,11 +642,12 @@ class _Compiler:
                     stated,
                     evidence,
                     reason=f"{given} gives the {topic} of this record, {other} does not.",
+                    paths=paths,
                 )
             return
         if _squashed(a) == _squashed(b):
             shown = [f"{topic}: {text}" for text in (a, b)]
-            self.settle("equal", subhead, subject, shown, SAME_TEXT)
+            self.settle("equal", subhead, subject, shown, SAME_TEXT, paths)
             return
         shared = not exact and _other_words(a, b)
         kind: Kind = "wording" if naming or shared else "value"
@@ -578,7 +663,9 @@ class _Compiler:
             reason = f"The {topic} has fixed values, and these differ."
         else:
             reason = _why_other_text(a, b)
-        self.add(kind, subhead, subject, topic, (a, b), evidence, reason=reason)
+        self.add(
+            kind, subhead, subject, topic, (a, b), evidence, reason=reason, paths=paths
+        )
 
     def compare_items(
         self,
@@ -605,7 +692,14 @@ class _Compiler:
         pairs = _greedy(first, second, equal)
         for i, j in pairs:
             a, b = first[i], second[j]
-            self.settle("equal", subhead, subject, (a.shown, b.shown), _why_equal(a, b))
+            self.settle(
+                "equal",
+                subhead,
+                subject,
+                (a.shown, b.shown),
+                _why_equal(a, b),
+                self._of(a, b),
+            )
         agreed = ([first[i] for i, _ in pairs], [second[j] for _, j in pairs])
         first, second = (
             _left(first, {i for i, _ in pairs}),
@@ -624,7 +718,10 @@ class _Compiler:
                         f"already counted as equal. {{{SIDES[index]}}} repeats it or "
                         "splits it over several steps, so it does not count again."
                     )
-                    self.settle("repeated", subhead, subject, texts, reason)
+                    both = (other, item) if index else (item, other)
+                    self.settle(
+                        "repeated", subhead, subject, texts, reason, self._of(*both)
+                    )
                     return True
             return False
 
@@ -666,6 +763,7 @@ class _Compiler:
                 (a.text, b.text) if same else (a.shown, b.shown),
                 (a.evidence, b.evidence),
                 reason=_why_different(a, b),
+                paths=self._of(a, b),
             )
         return (
             _left(first, {i for i, _ in pairs}),
@@ -681,6 +779,8 @@ class _Compiler:
                 sides[index] = item.shown
                 evidence: list[list[dict[str, Any]]] = [[], []]
                 evidence[index] = item.evidence
+                paths: list[list[str]] = [[], []]
+                paths[index] = self.at(index, item.source)
                 self.add(
                     "missing",
                     subhead,
@@ -694,6 +794,7 @@ class _Compiler:
                         "in it has this number and unit, or text, and no other value "
                         "of it that is still unmatched has a similar name."
                     ),
+                    paths=paths,
                 )
 
     def compare(
@@ -712,9 +813,12 @@ class _Compiler:
         evidence: list[dict[str, Any]],
         weight: int = 1,
         reason: str = "",
+        paths: Sequence[str] = (),
     ) -> None:
         sides: list[str | None] = [None, None]
         sides[index] = text
+        all_paths: list[list[str]] = [[], []]
+        all_paths[index] = list(paths)
         all_evidence: list[list[dict[str, Any]]] = [[], []]
         all_evidence[index] = evidence
         self.add(
@@ -731,6 +835,7 @@ class _Compiler:
                 "family and label, so all its values count as stated by "
                 f"{{{SIDES[index]}}} only."
             ),
+            paths=all_paths,
         )
 
     # ---- Pairing records ----
@@ -834,6 +939,7 @@ class _Compiler:
                 ],
                 evidence,
                 exact=True,
+                paths=self.both(pair, "polarity"),
             )
             self.compare_text(
                 "devices",
@@ -842,6 +948,7 @@ class _Compiler:
                 [family.get("architecture") for family in pair],
                 evidence,
                 missing=False,
+                paths=self.both(pair, "architecture"),
             )
             self.compare_text(
                 "devices",
@@ -851,6 +958,7 @@ class _Compiler:
                 evidence,
                 missing=False,
                 naming=True,
+                paths=self.both(pair, "label"),
             )
             # A stack that is already given as layers is not missing.
             self.compare_text(
@@ -861,6 +969,7 @@ class _Compiler:
                 evidence,
                 missing=not all(family.get("layers") for family in pair),
                 naming=True,
+                paths=self.both(pair, "full_stack_raw"),
             )
             self._compare_layers(name, pair)
             self._compare_absorbers(name, pair)
@@ -880,6 +989,7 @@ class _Compiler:
                     f"{text}: {stack}" if stack else text,
                     family.get("evidence") or [],
                     weight=len(family.get("layers") or []),
+                    paths=self.within(index, family, {"processing_steps"}),
                 )
                 # Its steps are part of the missing family, not further questions.
                 count = sum(
@@ -899,6 +1009,13 @@ class _Compiler:
                                 "so its fabrication was not compared."
                             ),
                             weight=count,
+                            paths={
+                                side: [
+                                    path
+                                    for step in family["processing_steps"]
+                                    for path in self.within(index, step)
+                                ]
+                            },
                         )
                     )
 
@@ -934,6 +1051,7 @@ class _Compiler:
                 "layer material",
                 [a.get("material"), b.get("material")],
                 evidence,
+                paths=self.both((a, b), "material"),
             )
             material = _shortest(str(a.get("material")), str(b.get("material")))
             where = f"{material} layer of {name}"
@@ -944,7 +1062,14 @@ class _Compiler:
                 for layer in (a, b)
             ]
             self.compare_text(
-                "devices", where, "role", roles, evidence, missing=False, exact=True
+                "devices",
+                where,
+                "role",
+                roles,
+                evidence,
+                missing=False,
+                exact=True,
+                paths=self.both((a, b), "role"),
             )
             self.compare(
                 "devices",
@@ -961,6 +1086,7 @@ class _Compiler:
                     f"layer stack of {name}",
                     f"The stack contains a layer of {layer.get('material')}",
                     layer.get("evidence") or [],
+                    paths=self.within(index, layer),
                 )
 
     def _compare_absorbers(
@@ -1020,7 +1146,11 @@ class _Compiler:
                 [c for step, _ in row.steps for c in step.get("evidence") or []]
                 for row in (a, b)
             ]
-            self._compare_operations(subject, operations, evidence)
+            paths = [
+                [p for step, _ in row.steps for p in self.at(index, step, "operation")]
+                for index, row in enumerate((a, b))
+            ]
+            self._compare_operations(subject, operations, evidence, paths)
             self._missing_materials(subject, (a, b))
         used = ({i for i, _ in matched}, {j for _, j in matched})
         for index, side_rows in enumerate(rows):
@@ -1055,6 +1185,7 @@ class _Compiler:
                 (a.shown, b.shown),
                 f"{_why_equal(a, b)} {{first}} gives it for {place}, {{second}} for "
                 f"{other}; the layer of a step is not scored.",
+                self._of(a, b),
             )
         for index in (0, 1):
             for subject, item in _left(rest[index], {p[index] for p in pairs}):
@@ -1064,10 +1195,16 @@ class _Compiler:
                 self.missing_items("fabrication", subject, sides)
 
     def _compare_operations(
-        self, subject: str, texts: list[str], evidence: list[list[dict[str, Any]]]
+        self,
+        subject: str,
+        texts: list[str],
+        evidence: list[list[dict[str, Any]]],
+        paths: list[list[str]],
     ) -> None:
         if not all(texts):
-            self.compare_text("fabrication", subject, "steps", texts, evidence)
+            self.compare_text(
+                "fabrication", subject, "steps", texts, evidence, paths=paths
+            )
         elif _squashed(texts[0]) == _squashed(texts[1]):
             self.settle(
                 "equal",
@@ -1075,6 +1212,7 @@ class _Compiler:
                 subject,
                 [f"steps: {text}" for text in texts],
                 SAME_TEXT,
+                paths,
             )
         else:
             self.add(
@@ -1089,6 +1227,7 @@ class _Compiler:
                     "split is a difference in wording; their conditions are compared "
                     "one by one."
                 ),
+                paths=paths,
             )
 
     def _missing_step(self, index: int, subject: str, step: dict[str, Any]) -> None:
@@ -1102,6 +1241,7 @@ class _Compiler:
             f"Step: {operation}",
             step.get("evidence") or [],
             reason=f"{{{SIDES[1 - index]}}} does not mention this step anywhere.",
+            paths=self.at(index, step, "operation"),
         )
 
     def _missing_materials(self, subject: str, rows: Sequence[Any]) -> None:
@@ -1117,7 +1257,7 @@ class _Compiler:
         ]
         for index, row in enumerate(rows):
             for step, _ in row.steps:
-                for material in step.get("materials") or []:
+                for number, material in enumerate(step.get("materials") or []):
                     words = _words(material, generic=True)
                     if _squashed(material) in self.mentioned[1 - index] or any(
                         _overlap(words, other) >= SAME_NAME for other in used[1 - index]
@@ -1134,6 +1274,7 @@ class _Compiler:
                             "anywhere, and none of its materials for this layer has a "
                             "similar name."
                         ),
+                        paths=self.at(index, step, f"materials/{number}"),
                     )
 
     # ---- Devices and measurements ----
@@ -1152,6 +1293,7 @@ class _Compiler:
                 evidence,
                 missing=False,
                 naming=True,
+                paths=self.both(pair, "label"),
             )
             champion = [
                 {"yes": "champion", "no": "not the champion"}.get(
@@ -1168,6 +1310,7 @@ class _Compiler:
                     champion,
                     evidence,
                     reason="One calls this device the champion, the other does not.",
+                    paths=self.both(pair, "champion_status"),
                 )
             families = [
                 side.families[side.number[device["family_id"]] - 1]
@@ -1187,6 +1330,7 @@ class _Compiler:
                         "The device was matched by its measured values, but the two "
                         "families it belongs to do not correspond to each other."
                     ),
+                    paths=self.both(pair, "family_id"),
                 )
             self.compare(
                 "devices",
@@ -1231,6 +1375,7 @@ class _Compiler:
                     "The same measured values, but for devices that do not correspond "
                     "to each other."
                 ),
+                paths=[self.within(0, a), self.within(1, b)],
             )
         for index in (0, 1):
             for label, item in _left(unpaired[index], {p[index] for p in pairs}):
@@ -1241,6 +1386,7 @@ class _Compiler:
                     self._values(item),
                     item.get("evidence") or [],
                     weight=_size(item),
+                    paths=self.within(index, item),
                 )
             for device in alone[index]:
                 self.missing_record(
@@ -1249,6 +1395,7 @@ class _Compiler:
                     "device",
                     f"There is a device “{device.get('label')}”",
                     device.get("evidence") or [],
+                    paths=self.within(index, device),
                 )
 
     @staticmethod
@@ -1328,6 +1475,7 @@ class _Compiler:
                     kinds,
                     evidence,
                     reason="The measurements share values but have different types.",
+                    paths=self.both((a, b), "measurement_type"),
                 )
             self.compare(
                 subhead, subject, _items(a.get("metrics")), _items(b.get("metrics"))
@@ -1365,7 +1513,12 @@ class _Compiler:
             ]
             if sizes[0] and sizes[0] == sizes[1]:
                 self.settle(
-                    "equal", "metrics", name, sizes, "The same number of devices."
+                    "equal",
+                    "metrics",
+                    name,
+                    sizes,
+                    "The same number of devices.",
+                    self.both((a, b), "sample_size"),
                 )
             elif any(sizes):
                 kind: Kind = "value" if all(sizes) else "missing"
@@ -1381,6 +1534,7 @@ class _Compiler:
                         if all(sizes)
                         else "Only one of them gives a number of devices."
                     ),
+                    paths=self.both((a, b), "sample_size"),
                 )
             kinds = [
                 str(r["statistic_type"]).replace("_", " ")
@@ -1388,7 +1542,15 @@ class _Compiler:
                 else ""
                 for r in (a, b)
             ]
-            self.compare_text("metrics", name, "statistic", kinds, evidence, exact=True)
+            self.compare_text(
+                "metrics",
+                name,
+                "statistic",
+                kinds,
+                evidence,
+                exact=True,
+                paths=self.both((a, b), "statistic_type"),
+            )
             for field_name in ("metrics", "measurement_conditions"):
                 self.compare(
                     "metrics",
@@ -1416,6 +1578,7 @@ class _Compiler:
                     self._values(item),
                     item.get("evidence") or [],
                     weight=_size(item),
+                    paths=self.within(index, item),
                 )
 
     def compile_stability(self) -> None:
@@ -1471,6 +1634,7 @@ class _Compiler:
                     test.get("evidence") or [],
                     weight=len(test.get("conditions") or [])
                     + sum(_size(point) for point in test.get("checkpoints") or []),
+                    paths=self.within(index, test),
                 )
 
     def _compare_checkpoints(
@@ -1518,6 +1682,7 @@ class _Compiler:
                     _checkpoint(point),
                     point.get("evidence") or [],
                     weight=_size(point),
+                    paths=self.within(index, point),
                 )
 
     # ---- Result ----
@@ -1557,6 +1722,7 @@ class _Compiler:
                     "Both state this value, but for records that do not correspond to "
                     "each other."
                 ),
+                paths=[pair[0].paths["first"], pair[1].paths["second"]],
             )
 
     def pairs(self) -> list[Pair]:
@@ -1573,6 +1739,11 @@ class _Compiler:
                     second=item.texts.get("second"),
                     reason=item.reason,
                     weight=item.weight,
+                    paths={
+                        side: item.paths[side]
+                        for side in SIDES
+                        if side in item.texts and item.paths.get(side)
+                    },
                 )
             )
         return sorted(

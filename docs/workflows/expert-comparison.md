@@ -259,10 +259,18 @@ are submitted.
   | perla-evaluate, attributed | its value, its record and the conditions that define it match |
   | perla-evaluate, recovery | the same property has the same value anywhere in the other extraction |
 
-  A click on a domain opens, for every chosen scoring, what is compared, what counts as
-  equal and what does not, and every tested pair, coloured by its evaluation, with the
-  reason. The pairs add up to the scores. Every scoring shows its version and always
-  runs with the current code on the frozen extractions. The facts of `perla-evaluate`
+  A click on a domain opens every tested pair, coloured by its evaluation, with one
+  legend and the rules of each scoring. The pairs add up to the scores. A switch per
+  domain chooses between two views:
+
+  - **One table** has a row per fact and a column per scoring, at first only the facts
+    the scorings disagree on. "Why" shows each scoring's reason. Scorings compare
+    different things: "not scored" is not an error, "paired with another fact" or
+    "counted under" another domain says where a scoring counts the fact, and a cell can
+    hold several results if a scoring splits the fact.
+  - **One table per scoring** lists the pairs of each scoring separately.
+
+  Every scoring shows its version and always runs with the current code on the frozen extractions. The facts of `perla-evaluate`
   are regrouped by the record they belong to; its totals stay the same as on the
   command line without a benchmark manifest.
 - **Reviewer precision and recall** use only the answers of page 2, over all domains.
@@ -276,8 +284,9 @@ are submitted.
   kind that occurs was not checked. With few questions it is rough.
 
 To add a scoring function, implement `Scorer` in `review_workbench/scorers.py`: it turns
-two extractions into tested pairs, each with a domain, a result and a reason. Append it
-to `SCORERS`; its button, scores, explanations and lists follow from the pairs.
+two extractions into tested pairs, each with a domain, a result and a reason. Give each
+pair the JSON pointers of its statements (`paths`); without them its facts get rows of
+their own in the shared table. Append it to `SCORERS`; its button, scores, explanations and lists follow from the pairs.
 
 Comparisons created before page 2 existed keep their single submission and show only
 the similarity.

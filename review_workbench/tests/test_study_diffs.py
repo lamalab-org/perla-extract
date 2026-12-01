@@ -612,3 +612,39 @@ def test_missing_questions_alternate_between_subheads_and_extractions():
 
     groups = [(d.subhead, *d.statements) for d in chosen]
     assert sorted(map(groups.count, set(groups))) == [3, 3, 3]
+
+
+def _at(payload, path):
+    for part in path.strip("/").split("/"):
+        payload = payload[int(part)] if isinstance(payload, list) else payload[part]
+    return payload
+
+
+def test_every_pair_knows_where_its_statements_are():
+    second = study("y")
+    second["individual_devices"].reverse()
+    second["device_families"][0]["polarity"] = "p-i-n"
+    second["device_families"][0]["processing_steps"][0]["materials"] = ["something"]
+    second["performance_observations"].pop()
+    second["stability_tests"] = []
+    sides = {"first": study(), "second": second}
+
+    pairs = compile_differences(sides["first"], BLOCKS, sides["second"], BLOCKS).pairs
+
+    for pair in pairs:
+        for side, payload in sides.items():
+            assert bool(getattr(pair, side)) == bool(pair.paths.get(side)), pair
+            for path in pair.paths.get(side, []):
+                assert _at(payload, path) is not None
+    places = {
+        pair.first: [_at(sides["first"], path) for path in pair.paths["first"]]
+        for pair in pairs
+        if pair.first
+    }
+    assert places["Voc 1.10 V"][0]["raw_value"] == "1.10"
+
+
+def test_places_are_not_stored_with_a_pair():
+    pair = compile_differences(study(), BLOCKS, study("y"), BLOCKS).pairs[0]
+
+    assert pair.paths and "paths" not in pair.model_dump()

@@ -14,6 +14,7 @@ class FakeNode {
   constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {};
     this.listeners = {}; this.className = ''; this._text = ''; }
   append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = [...nodes]; }
   style = { setProperty: (name, value) => { this.styles = { ...this.styles, [name]: value }; } };
   setAttribute(name, value) { this.attributes[name] = String(value); }
   addEventListener(name, callback) { this.listeners[name] = callback; }
@@ -33,9 +34,9 @@ def run_javascript(script: str) -> None:
     module = (APP / "simple-view.js").as_uri()
     imports = (
         "import assert from 'node:assert/strict';\n"
-        "import { alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, mergeScorers, missingVotes, "
+        "import { acceptedBy, alignBlocks, blockCitations, citationLineIndexes, doiFromPaperId, mergePairs, mergeScorers, missingVotes, "
         "openQuestions, pairEffects, paperFromCrossref, questionTexts, renderBlock, renderReferences, "
-        "renderCountTable, renderPairs, renderScoreTable, sectionsOf, sideMarks, sourceDetails, sourceModels, sourceTitle, statementBlocks, voteText } from "
+        "renderCountTable, renderDomain, renderFacts, renderLegend, renderPairs, renderScoreTable, scorersDisagree, sectionsOf, sideMarks, sourceDetails, sourceModels, sourceTitle, statementBlocks, voteText } from "
         f"{json.dumps(module)};\n"
     )
     result = subprocess.run(
@@ -338,3 +339,149 @@ assert.equal(rows[2].rows.one, undefined);
 assert.equal(mergeScorers(scorers, 'B')[0].one.f1.value, 0.25);
 assert.equal(pairEffects('A', {value: 'Right value, not credited'}).value.title, 'Right value, not credited');
 """)
+
+
+FACTS = """
+const pair = (result, A, B, pathA, pathB, more = {}) => ({result, subject: 'Scan', A, B, weight: 1,
+  reason: `${result} because`, paths: {A: pathA ? [pathA].flat() : [], B: pathB ? [pathB].flat() : []}, ...more});
+const about = {compared: 'Everything.', equal: ['Same.'], words: [], unequal: ['Other.']};
+const scorer = (key, pairs, more = []) => ({key, title: `Scorer ${key}`, result_titles: {},
+  rows: [{key: 'metrics', title: 'Device metrics', about, pairs}, ...more]});
+const lead = scorer('lead', [
+  pair('equal', 'PCE 20', 'PCE 20', '/a/0', '/b/0'),
+  pair('equal', 'FF 80', 'Fill factor 80', '/a/1', '/b/1'),
+  pair('repeated', 'FF 80', 'FF 80 again', '/a/1', '/b/8'),
+  pair('only_B', null, 'Jsc 25', null, '/b/2'),
+]);
+const strict = scorer('strict', [
+  pair('only_A', 'FF 80', null, '/a/1', null),
+  pair('only_B', null, 'Fill factor 80', null, '/b/1'),
+  pair('equal', 'PCE 20', 'PCE 20', '/a/0', '/b/7'),
+  pair('only_A', 'role', null, '/a/5', null),
+  pair('only_B', null, 'Jsc 25', null, '/b/2'),
+], [{key: 'devices', title: 'Devices', about, pairs: [pair('equal', 'x', 'y', '/a/9', '/b/8')]}]);
+"""
+
+
+def test_pairs_of_all_scorers_share_the_row_of_their_fact():
+    run_javascript(
+        FACTS
+        + """
+const rows = mergePairs([lead, strict], 'metrics', 'A');
+assert.deepEqual(rows.map(row => [row.A, row.B, row.extra]), [
+  ['PCE 20', 'PCE 20', false], ['FF 80', 'Fill factor 80', false], ['role', null, false], [null, 'Jsc 25', true]]);
+// A statement that names the same property differently is still one fact.
+assert.deepEqual(rows[1].cells.strict.map(each => each.result), ['only_A', 'only_B']);
+assert.deepEqual(rows[1].cells.lead.map(each => each.result), ['equal', 'repeated']);
+assert.equal(rows[2].cells.lead, undefined);
+// Every pair is in exactly one row, so the columns add up to the scores, for either truth.
+for (const truth of ['A', 'B']) for (const each of [lead, strict]) {
+  const placed = mergePairs([lead, strict], 'metrics', truth).flatMap(row => row.cells[each.key] || []);
+  assert.equal(placed.length, each.rows[0].pairs.length);
+  assert.equal(new Set(placed).size, placed.length);
+}
+assert.deepEqual(mergePairs([lead, strict], 'metrics', 'B').filter(row => row.extra).map(row => row.A), ['role']);
+assert.deepEqual(mergePairs([lead, strict], 'unknown', 'A'), []);
+"""
+    )
+
+
+def test_facts_without_a_place_stay_rows_of_their_own():
+    run_javascript(
+        FACTS
+        + """
+const plain = scorer('plain', [pair('equal', 'a', 'b'), pair('only_B', null, 'c')]);
+assert.equal(mergePairs([plain, strict], 'metrics', 'A').filter(row => row.cells.plain).length, 2);
+delete plain.rows[0].pairs[0].paths;
+assert.equal(mergePairs([plain], 'metrics', 'A').length, 2);
+"""
+    )
+
+
+def test_scorers_disagree_only_if_one_accepts_and_another_does_not():
+    run_javascript(
+        FACTS
+        + """
+const rows = mergePairs([lead, strict], 'metrics', 'A');
+assert.deepEqual(rows.map(row => acceptedBy(row, 'lead')), [true, true, null, false]);
+assert.deepEqual(rows.map(row => acceptedBy(row, 'strict')), [true, false, false, false]);
+assert.deepEqual(rows.map(row => scorersDisagree(row, [lead, strict])), [false, true, false, false]);
+assert.equal(scorersDisagree(rows[1], [strict]), false);
+"""
+    )
+
+
+def test_one_table_shows_a_column_per_scorer_and_filters():
+    run_javascript(
+        FACTS
+        + """
+const scorers = [lead, strict];
+const root = renderFacts(fakeDocument, mergePairs(scorers, 'metrics', 'A'), scorers, 'A', 'metrics');
+const heads = all(root).filter(n => n.tag === 'th').map(n => n.textContent);
+assert.deepEqual(heads, ['Where', 'Extraction A', 'Extraction B', 'Scorer lead', 'Scorer strict', '']);
+const lines = all(root).filter(n => n.className === 'fact-row');
+const buttons = all(root).filter(n => n.className === 'pair-filter');
+assert.deepEqual(buttons.map(n => n.textContent), ['Scorings disagree (1)', 'All (4)']);
+// Disagreements are shown first; the divider hides with its facts.
+assert.deepEqual(lines.map(n => n.hidden), [true, false, true, true]);
+assert.equal(all(root).find(n => n.className === 'fact-divider').hidden, true);
+buttons[1].click();
+assert.deepEqual(lines.map(n => n.hidden), [false, false, false, false]);
+assert.equal(all(root).find(n => n.className === 'fact-divider').hidden, false);
+const results = lines.map(line => line.children.slice(3, 5).map(n => n.textContent));
+assert.deepEqual(results, [
+  ['Equal', 'Equalpaired with “PCE 20” elsewhere'], ['EqualRepeated', 'Only in BOnly in A'],
+  ['Not scored', 'Only in A'], ['Only in B', 'Only in B']]);
+const [select] = all(root).filter(n => n.tag === 'select').slice(1);
+assert.deepEqual(select.children.map(n => n.textContent), ['any result', 'Equal (1)', 'Only in B (2)', 'Only in A (2)', 'no result here']);
+select.value = 'only_A';
+select.listeners.change();
+assert.deepEqual(lines.map(n => n.hidden), [true, false, false, true]);
+// Why shows the reason of every scorer.
+const why = all(lines[1]).find(n => n.className === 'fact-why');
+why.click();
+const explained = all(root).filter(n => n.className === 'fact-explained')[1];
+assert.equal(explained.hidden, false);
+assert.match(explained.textContent, /Scorer lead.*equal because.*Scorer strict.*only_A because.*only_B because/);
+"""
+    )
+
+
+def test_a_fact_counted_in_another_row_or_domain_says_so():
+    run_javascript(
+        FACTS
+        + """
+const other = scorer('other', [], [{key: 'devices', title: 'Devices', about, pairs: [pair('equal', 'PCE 20', 'PCE 20', '/a/0', '/b/0')]}]);
+const rows = mergePairs([lead, other], 'metrics', 'A');
+const root = renderFacts(fakeDocument, rows, [lead, other], 'A', 'metrics');
+assert.equal(all(root).filter(n => n.className === 'fact-row')[0].children[4].textContent, 'Counted under Devices');
+assert.equal(acceptedBy(rows[0], 'other'), true);
+"""
+    )
+
+
+def test_a_domain_switches_between_one_table_and_separate_ones():
+    run_javascript(
+        FACTS
+        + """
+const scorers = [lead, {...strict, result_titles: {value: 'Not credited'}}];
+const row = {key: 'metrics', title: 'Device metrics', rows: {lead: lead.rows[0], strict: strict.rows[0]}};
+const views = new Map();
+const root = renderDomain(fakeDocument, row, {scorers, chosen: scorers, truth: 'A', views});
+const tables = () => all(root).filter(n => n.tag === 'table').length;
+const legends = () => all(root).filter(n => n.className === 'pair-legend').length;
+assert.deepEqual([tables(), legends()], [1, 1]);
+const toggle = all(root).find(n => n.className === 'pair-view');
+toggle.children[1].click();
+assert.deepEqual([tables(), legends(), views.get('metrics')], [2, 1, 'separate']);
+assert.equal(toggle.children[1].attributes['aria-pressed'], 'true');
+// The choice of this domain is kept when the scores are drawn again.
+const again = renderDomain(fakeDocument, row, {scorers, chosen: scorers, truth: 'B', views});
+assert.equal(all(again).filter(n => n.tag === 'table').length, 2);
+const keys = all(root).filter(n => n.className === 'pair-key').map(n => n.textContent);
+assert.deepEqual(keys, ['Equal', 'Same in other words', 'Different / Not credited', 'Only in B', 'Only in A', 'Repeated', 'Not scored']);
+assert.equal(all(root).filter(n => n.className === 'pair-rules')[0].children.length, 3);
+const empty = {...row, rows: {lead: {...lead.rows[0], pairs: []}}};
+assert.equal(all(renderDomain(fakeDocument, empty, {scorers, chosen: [lead], truth: 'A'})).filter(n => n.tag === 'table').length, 0);
+"""
+    )

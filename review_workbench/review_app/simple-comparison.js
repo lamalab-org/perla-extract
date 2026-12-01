@@ -1,6 +1,6 @@
 import {
   alignBlocks, citationLineIndexes, doiFromPaperId, mergeScorers, missingVotes, paperFromCrossref,
-  openQuestions, questionTexts, renderBlock, renderCountTable, renderPairs, renderReferences,
+  openQuestions, questionTexts, renderBlock, renderCountTable, renderDomain, renderReferences,
   renderScoreTable, sectionsOf,
   sideMarks, sourceDetails, sourceModels, sourceName, sourceTitle, statementBlocks, voteText,
 } from "./simple-view.js";
@@ -20,7 +20,7 @@ const state = {
   comparisons: [], current: null, source: "main", page: 1, pageCount: 1, pdfUrl: null,
   pageLines: null, activeCitation: null, activeSeconds: 0, lastTick: Date.now(),
   pageRequest: 0, votes: {}, sections: [],
-  answers: {}, step: 1, truth: "A", openDomains: new Set(), scorers: null,
+  answers: {}, step: 1, truth: "A", openDomains: new Set(), pairViews: new Map(), scorers: null,
 };
 
 // ---- Transport and sign-in (same contract as the other review pages) ----
@@ -562,21 +562,14 @@ function renderSimilarity() {
     const input = label.querySelector("input");
     label.replaceChildren(input, document.createTextNode(` ${sideTitle(input.value)}`));
   });
-  $("similarity-intro").textContent = `Scores of ${sideTitle(scored)}. Point at a score to read how it came about. Click a domain to see what each scoring compares, and every tested pair.`;
+  $("similarity-intro").textContent = `Scores of ${sideTitle(scored)}. Point at a score to read how it came about. Click a domain to see every tested fact, in one table or in one table per scoring.`;
   $("similarity-scores").replaceChildren(renderScoreTable(document, {
     groups: chosen.map(({ key, title }) => ({ key, title })),
     metrics: [["precision", "Precision"], ["recall", "Recall"], ["f1", "F1"]],
     rows: mergeScorers(chosen, state.truth),
-    details: (row) => {
-      const all = element("div");
-      for (const scorer of chosen) {
-        if (!row.rows[scorer.key]) continue;
-        const part = element("section", "scorer-details");
-        part.append(element("h4", "", scorer.title), renderPairs(document, row.rows[scorer.key], state.truth, scorer.result_titles));
-        all.append(part);
-      }
-      return all;
-    },
+    details: (row) => renderDomain(document, row, {
+      scorers: state.current.results.scorers, chosen, truth: state.truth, views: state.pairViews,
+    }),
     open: state.openDomains,
   }));
 }

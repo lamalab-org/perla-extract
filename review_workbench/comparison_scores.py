@@ -95,6 +95,7 @@ def _labelled(pair: Pair, sides: dict[Any, Label]) -> dict[str, Any]:
             "{second}", sides["second"]
         ),
         "weight": pair.weight,
+        "paths": {label: pair.paths.get(side, []) for side, label in sides.items()},
     }
 
 

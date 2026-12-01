@@ -323,6 +323,10 @@ class PipelineScorer:
                     first=_shown(studies[0], path) if path else None,
                     second=_shown(studies[1], other) if other else None,
                     reason=reason,
+                    paths={
+                        **({"first": [path]} if path else {}),
+                        **({"second": [other]} if other else {}),
+                    },
                 )
             )
             if other:
