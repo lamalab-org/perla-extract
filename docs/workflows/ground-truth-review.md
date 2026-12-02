@@ -9,6 +9,10 @@ For multiple papers, [generate and import a batch](quality-first-ground-truth.md
 The [evaluation method](../methods/benchmark.md) explains how reviewed references
 are used to score predictions.
 
+To build the records of a paper from zero, use the **Annotate** view: choose **Annotate**
+in the paper heading (papers imported with an empty draft open in it). Records saved there
+count as checked. The sequence below describes the **Review** view.
+
 ## Evidence boundary
 
 The `full_study` scope includes claims explicitly reported in the supplied main paper

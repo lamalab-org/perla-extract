@@ -27,7 +27,7 @@
 
   <div id="workbench" hidden>
   <header>
-    <div><span class="eyebrow">PERLA</span><h1>Study ground-truth review</h1></div>
+    <div><span class="eyebrow">PERLA</span><h1 data-label="app-title">Study ground-truth review</h1></div>
     <div class="header-actions">
       <button id="toggle-paper-list" type="button" aria-controls="paper-rail" aria-expanded="true" aria-label="Hide paper list" title="Hide paper list">Papers</button>
       <label class="dataset-picker"><span>Dataset</span><select id="split"><option value="dev">Current review — refreshed extraction</option><option value="calibration">Legacy calibration — deprecated</option><option value="test">Held-out test</option></select></label>
@@ -65,10 +65,14 @@
       <div class="study-heading">
         <div><span id="paper-split" class="eyebrow"></span><h2 id="paper-title"></h2><p id="paper-doi"></p></div>
         <div class="study-actions">
+          <div class="workspace-view-switch" role="group" aria-label="Routine: annotate from zero or review extracted records">
+            <button type="button" data-workflow-mode="annotate" aria-pressed="false" title="Build the records from the paper">Annotate</button>
+            <button type="button" data-workflow-mode="review" aria-pressed="true" title="Compare extracted records with the paper">Review</button>
+          </div>
           <div class="workspace-view-switch" role="group" aria-label="Workspace view">
             <button type="button" data-workspace-view="split" aria-pressed="true">Both</button>
             <button type="button" data-workspace-view="paper" aria-pressed="false">Paper</button>
-            <button type="button" data-workspace-view="review" aria-pressed="false">Review</button>
+            <button type="button" data-workspace-view="review" aria-pressed="false">Records</button>
           </div>
           <span id="revision" class="pill"></span>
           <button id="download-review-workbook" type="button" class="primary">Download Excel</button>
@@ -77,7 +81,7 @@
         <p id="file-action-status" class="file-action-status" role="status" hidden></p>
       </div>
       <p id="schema-compatibility" class="callout" hidden></p>
-      <section aria-label="Review completion"><p id="review-progress" role="status"></p><p id="review-next-step" class="muted"></p><button id="show-unresolved" type="button" hidden>Review unverified records</button></section>
+      <section aria-label="Review completion"><p id="review-progress" role="status"></p><p id="review-next-step" class="muted"></p><button id="show-unresolved" type="button" data-label="show-unresolved" hidden>Review unverified records</button></section>
 
       <div class="workspace-grid">
         <section class="pdf-panel">
@@ -99,15 +103,15 @@
 
         <section class="review-panel">
           <nav class="tabs">
-            <button data-tab="inventory" class="active">1 · Paper &amp; figures</button>
-            <button data-tab="records">2 · Review records</button>
-            <button data-tab="completeness">3 · Finish</button>
+            <button data-tab="inventory" class="active" data-label="tab-inventory">1 · Paper &amp; figures</button>
+            <button data-tab="records" data-label="tab-records">2 · Review records</button>
+            <button data-tab="completeness" data-label="tab-completeness">3 · Finish</button>
             <button data-tab="history">History</button>
           </nav>
           <div id="inventory-tab" class="tab-panel">
             <div id="census-form">
               <h3>Check what the paper contains</h3>
-              <p class="muted">Count what the paper actually reports, then check each main-text figure panel. You can review extracted records in the next tab at any time.</p>
+              <p class="muted" data-label="inventory-help">Count what the paper actually reports, then check each main-text figure panel. You can review extracted records in the next tab at any time.</p>
               <details class="record-definitions" open><summary>What counts as a family, device, or measurement?</summary><div id="inventory-definitions"></div></details>
               <div id="inventory-counts" class="count-grid"></div>
               <details>
@@ -153,30 +157,50 @@
 
           <div id="records-tab" class="tab-panel" hidden>
             <div class="records-toolbar">
-              <div class="queue-progress-copy"><h3>Review extracted records</h3><p id="queue-progress">Choose a record to begin.</p><progress id="queue-progress-bar" max="1" value="0" aria-label="Record review progress"></progress></div>
+              <div class="queue-progress-copy"><h3 data-label="records-title">Review extracted records</h3><p id="queue-progress">Choose a record to begin.</p><progress id="queue-progress-bar" max="1" value="0" aria-label="Record review progress"></progress></div>
               <div class="queue-filters">
                 <select id="record-status-filter" aria-label="Record status">
-                  <option value="remaining">Remaining</option>
-                  <option value="attention">Needs attention</option>
-                  <option value="unresolved">Not yet verified</option>
+                  <option value="remaining" data-label="filter-remaining">Remaining</option>
+                  <option value="attention" data-only-mode="review">Needs attention</option>
+                  <option value="unresolved" data-label="filter-unresolved">Not yet verified</option>
                   <option value="all">All records</option>
-                  <option value="verified">All fields match source</option>
-                  <option value="uncertain">Cannot verify</option>
+                  <option value="verified" data-label="filter-verified">All fields match source</option>
+                  <option value="uncertain" data-label="filter-uncertain">Cannot verify</option>
                 </select>
                 <select id="record-kind-filter" aria-label="Record type filter"><option value="all">All record types</option></select>
-                <details class="add-record-menu"><summary>Add missing record</summary><div class="record-add">
+                <details class="add-record-menu"><summary data-label="add-record">Add missing record</summary><div class="record-add">
                   <select id="new-record-kind" aria-label="New record type">
                     <option value="device_families">Device family</option>
                     <option value="individual_devices">Individual device</option>
-                    <option value="performance_observations">Performance observation</option>
+                    <option value="jv_table">J–V results (table)</option>
+                    <option value="performance_observations">Performance observation (single form)</option>
                     <option value="population_statistics">Population statistic</option>
                     <option value="stability_tests">Stability test</option>
                   </select>
+                  <p id="new-record-tip" class="muted"></p>
+                  <label class="record-add-source">Start from
+                    <select id="new-record-source"><option value="">Empty record</option></select>
+                  </label>
                   <button id="add-record">Create draft</button>
                 </div></details>
               </div>
             </div>
-            <details class="record-guidance" open>
+            <section id="annotation-next" class="callout annotation-next" hidden aria-label="Next step"></section>
+            <details id="annotation-guidance" class="record-guidance" data-only-mode="annotate" open hidden>
+              <summary>Start here: build the records from the paper</summary>
+              <div>
+                <ol class="review-guide-steps">
+                  <li><strong>Plan</strong><span>Read the paper and SI once and count the records you expect (step 1).</span></li>
+                  <li><strong>Families</strong><span>Build the control completely: layers, absorber, processing steps. Start each variant as a copy of it and change only what differs.</span></li>
+                  <li><strong>J–V results</strong><span>One table per device, one row per measurement. New devices are added in the table.</span></li>
+                  <li><strong>Statistics</strong><span>Averages and distributions are population statistics, never devices.</span></li>
+                  <li><strong>Stability</strong><span>One test per device group and stress, with all its time points.</span></li>
+                  <li><strong>Finish</strong><span>Compare with your counts, then complete step 3.</span></li>
+                </ol>
+                <p>Select the sentence or table in the paper, type values exactly as printed, and leave out what is not printed. <strong>A saved record counts as checked.</strong> Mark it <em>Unsure</em> when the paper does not settle it, and <em>Edit record</em> to change it.</p>
+              </div>
+            </details>
+            <details class="record-guidance" data-only-mode="review" open>
               <summary>Start here: review one record at a time</summary>
               <div>
                 <ol class="review-guide-steps">
@@ -184,7 +208,7 @@
                   <li><strong>Choose</strong><span>Select <em>Matches source</em>, <em>Cannot verify</em>, or <em>Correct fields</em>.</span></li>
                   <li><strong>Continue</strong><span>Your choice is saved with your account. You can change it or undo a saved correction later.</span></li>
                 </ol>
-                <p><strong>Needs attention</strong> is a priority list, not a claim that a record is wrong. Use <strong>Add missing record</strong> or the record options when an entire device, measurement, or other record is missing, repeated, or in the wrong category. Merging repeated records moves their explicit links automatically.</p>
+                <p><strong>Needs attention</strong> is a priority list, not a claim that a record is wrong. Use <strong>Add missing record</strong> (including the J–V results table) or the record options when an entire device, measurement, or other record is missing, repeated, or in the wrong category. Merging repeated records moves their explicit links automatically.</p>
               </div>
             </details>
             <section id="pending-record-action" class="callout" hidden aria-label="Pending record action">
@@ -203,7 +227,7 @@
 
           <div id="completeness-tab" class="tab-panel" hidden>
             <h3>Finish this paper</h3>
-            <p class="muted">Confirm the checklist, note anything that remains uncertain, and complete your review.</p>
+            <p class="muted" data-label="finish-help">Confirm the checklist, note anything that remains uncertain, and complete your review.</p>
             <div id="quality-gates" class="quality-gates"></div>
             <label>Completion note<textarea id="stage-note" rows="4" placeholder="Record remaining ambiguity or schema limitations…"></textarea></label>
             <button data-stage="completeness" class="complete-stage primary">Complete paper review</button>
@@ -216,6 +240,58 @@
             <button id="reload-paper" type="button" hidden>Load latest saved version</button>
           </div>
         </section>
+        <!-- Record editor: opened non-modally over the review column so the paper stays visible. -->
+        <dialog id="record-dialog">
+          <form method="dialog" class="dialog-card">
+            <div class="dialog-heading"><div><span id="record-kind" class="eyebrow"></span><h2 id="record-title">Edit record</h2></div><button id="close-record" type="button" aria-label="Close">×</button></div>
+            <p id="record-dialog-help" class="callout"></p>
+            <div id="record-dependencies" class="dependency-warning" hidden></div>
+            <div class="editor-mode" role="group" aria-label="Record editor">
+              <button id="show-fields-editor" type="button" class="active" aria-pressed="true">Form</button>
+              <button id="show-json-editor" type="button" aria-pressed="false">Raw JSON (advanced)</button>
+            </div>
+            <div id="fields-editor-panel"><div id="structured-editor" class="structured-editor"></div></div>
+            <div id="json-editor-panel" hidden><p class="callout">Edit the complete JSON for this one record. Saving still validates the entire study and its evidence.</p><label>Raw record JSON<textarea id="record-json" rows="22" spellcheck="false"></textarea></label></div>
+            <details class="evidence-search"><summary id="evidence-search-label">Source evidence for this correction</summary>
+              <div class="evidence-picker">
+                <label>Find evidence<input id="evidence-query" type="search" placeholder="Search extracted evidence…" /></label>
+                <button id="search-evidence" type="button">Search</button>
+              </div>
+              <label class="evidence-scope"><input id="evidence-all" type="checkbox" /> Show all blocks <span>Otherwise only blocks on the page shown in the paper view.</span></label>
+              <div id="evidence-results" class="evidence-results"></div>
+              <label class="technical-evidence-field">Evidence block ID <span>Internal link to the highlighted source passage.</span><input id="citation-block" /></label>
+              <label>Exact quote <span>Trim this to the smallest passage that supports the correction.</span><textarea id="citation-quote" rows="3"></textarea></label>
+            </details>
+            <label><span id="mutation-note-label">Reason for correction</span> <span id="mutation-note-help">Explain what the extraction got wrong.</span><input id="mutation-note" placeholder="What did the extraction get wrong?" /></label>
+            <p id="record-save-help" class="save-explainer">Your change is saved with your name. Administrators can retrieve it. If no later edit changes the same record, you can undo it from <strong>My work &amp; undo</strong>.</p>
+            <div class="dialog-actions"><button id="remove-record" type="button" class="danger">Remove extra record</button><span></span><button id="reload-paper-dialog" type="button" hidden>Discard this edit and load latest</button><button id="cancel-record" type="button">Cancel</button><button id="save-record-another" type="button" hidden>Save &amp; add another</button><button id="save-record" type="button" class="primary">Save correction</button></div>
+            <p id="dialog-status" role="status"></p>
+          </form>
+        </dialog>
+        <!-- Quick entry of J-V results: one row per performance observation of one device. -->
+        <dialog id="jv-dialog">
+          <form method="dialog" class="dialog-card">
+            <div class="dialog-heading"><div><span class="eyebrow">Performance observations</span><h2>Add J–V results</h2></div><button id="close-jv" type="button" aria-label="Close">×</button></div>
+            <p class="callout">One row per measurement of the chosen device, e.g. reverse and forward scan. Choose “+ New device…” to add the device with its rows. Type each value exactly as printed; empty cells are left out. Every row is saved as its own performance observation, citing the quote below.</p>
+            <label>Device <select id="jv-device" aria-label="Measured device"></select></label>
+            <div id="jv-new-device" class="jv-new-device" hidden></div>
+            <div id="jv-columns" class="jv-columns"></div>
+            <div id="jv-table" class="jv-table"></div>
+            <div id="jv-presets" class="jv-presets"></div>
+            <details class="evidence-search" open><summary>Source evidence for these rows</summary>
+              <div class="evidence-picker">
+                <label>Find evidence<input id="jv-evidence-query" type="search" placeholder="Search extracted evidence…" /></label>
+                <button id="jv-search-evidence" type="button">Search</button>
+              </div>
+              <label class="evidence-scope"><input id="jv-evidence-all" type="checkbox" /> Show all blocks <span>Otherwise only blocks on the page shown in the paper view.</span></label>
+              <div id="jv-evidence-results" class="evidence-results"></div>
+              <label class="technical-evidence-field">Evidence block ID <span>Internal link to the highlighted source passage.</span><input id="jv-citation-block" /></label>
+              <label>Exact quote <span>Must contain every value in the rows, e.g. the table or sentence they come from.</span><textarea id="jv-citation-quote" rows="4"></textarea></label>
+            </details>
+            <div class="dialog-actions"><span></span><button id="cancel-jv" type="button">Cancel</button><button id="save-jv" type="button" class="primary">Save rows</button></div>
+            <p id="jv-status" role="status"></p>
+          </form>
+        </dialog>
       </div>
     </section>
   </main>
@@ -254,32 +330,6 @@
     </form>
   </dialog>
 
-  <dialog id="record-dialog">
-    <form method="dialog" class="dialog-card">
-      <div class="dialog-heading"><div><span id="record-kind" class="eyebrow"></span><h2 id="record-title">Edit record</h2></div><button id="close-record" type="button" aria-label="Close">×</button></div>
-      <p id="record-dialog-help" class="callout"></p>
-      <div id="record-dependencies" class="dependency-warning" hidden></div>
-      <div class="editor-mode" role="group" aria-label="Record editor">
-        <button id="show-fields-editor" type="button" class="active" aria-pressed="true">Form</button>
-        <button id="show-json-editor" type="button" aria-pressed="false">Raw JSON (advanced)</button>
-      </div>
-      <div id="fields-editor-panel"><div id="structured-editor" class="structured-editor"></div></div>
-      <div id="json-editor-panel" hidden><p class="callout">Edit the complete JSON for this one record. Saving still validates the entire study and its evidence.</p><label>Raw record JSON<textarea id="record-json" rows="22" spellcheck="false"></textarea></label></div>
-      <details class="evidence-search"><summary id="evidence-search-label">Source evidence for this correction</summary>
-        <div class="evidence-picker">
-          <label>Find evidence<input id="evidence-query" type="search" placeholder="Search extracted evidence…" /></label>
-          <button id="search-evidence" type="button">Search</button>
-        </div>
-        <div id="evidence-results"></div>
-        <label class="technical-evidence-field">Evidence block ID <span>Internal link to the highlighted source passage.</span><input id="citation-block" /></label>
-        <label>Exact quote <span>Trim this to the smallest passage that supports the correction.</span><textarea id="citation-quote" rows="3"></textarea></label>
-      </details>
-      <label><span id="mutation-note-label">Reason for correction</span> <span id="mutation-note-help">Explain what the extraction got wrong.</span><input id="mutation-note" placeholder="What did the extraction get wrong?" /></label>
-      <p id="record-save-help" class="save-explainer">Your change is saved with your name. Administrators can retrieve it. If no later edit changes the same record, you can undo it from <strong>My work &amp; undo</strong>.</p>
-      <div class="dialog-actions"><button id="remove-record" type="button" class="danger">Remove extra record</button><span></span><button id="reload-paper-dialog" type="button" hidden>Discard this edit and load latest</button><button id="cancel-record" type="button">Cancel</button><button id="save-record" type="button" class="primary">Save correction</button></div>
-      <p id="dialog-status" role="status"></p>
-    </form>
-  </dialog>
 
   <dialog id="merge-dialog">
     <form method="dialog" class="dialog-card">
@@ -321,6 +371,13 @@
   </dialog>
 
   </div>
+  <datalist id="layer-material-suggestions"></datalist>
+  <datalist id="constituent-suggestions"></datalist>
+  <datalist id="process-material-suggestions"></datalist>
+  <datalist id="constituent-role-suggestions"></datalist>
+  <datalist id="amount-name-suggestions"></datalist>
+  <datalist id="solvent-suggestions"></datalist>
+  <datalist id="solute-suggestions"></datalist>
   <script src="/app.js" type="module"></script>
 </body>
 </html>

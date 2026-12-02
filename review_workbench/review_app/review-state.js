@@ -45,6 +45,9 @@ export function reviewProgress(summary, events, user) {
   };
 }
 
+/** Entries in the order of the given record types, otherwise in their own order. */
+export const sortByType = (entries, kinds) => kinds.flatMap(kind => entries.filter(entry => entry.kind === kind));
+
 /** Render every record-level citation; value-level evidence stays with its value. */
 export function recordEvidenceSection(citations, element, onSelect, lookupBlock = () => null) {
   if (!citations?.length) return element('section', { className: 'record-evidence' }, [

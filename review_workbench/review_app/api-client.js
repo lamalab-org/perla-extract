@@ -58,6 +58,20 @@ export function createApiClient({ fetch: fetcher = globalThis.fetch, getToken = 
     reclassify: (split, paperId, payload) => post("record-reclassifications", split, paperId, payload),
     merge: (split, paperId, payload) => post("record-merges", split, paperId, payload),
     decide: (split, paperId, payload) => post("record-decisions", split, paperId, payload),
+    checkGrounding: async (split, paperId, values, { timeoutMs = 5000 } = {}) => {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const res = await request(paperPath("grounding-checks", split, paperId), {
+          method: "POST",
+          body: JSON.stringify({ values }),
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        return res.results;
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    },
     download: url => request(url, { responseType: "blob" }),
   };
 }

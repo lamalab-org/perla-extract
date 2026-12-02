@@ -11,6 +11,7 @@ import pytest
 from review_workbench.server import (
     REVISION_CONFLICT_RESPONSE,
     ReviewApplication,
+    blocks_running_on,
     make_handler,
     review_app_asset,
 )
@@ -240,6 +241,15 @@ def test_evidence_search_returns_source_and_page(tmp_path, empty_study, document
     assert app.evidence_blocks("calibration", "10.0000--example", "main_p1")[0][
         "block_id"
     ] == "main_p1_text_1"
+    on_page = app.evidence_blocks(
+        "calibration", "10.0000--example", "", "supplement", 3
+    )
+    assert [item["block_id"] for item in on_page] == ["supplement_p3_table_1"]
+    assert app.evidence_blocks("calibration", "10.0000--example", "", "main", 3) == []
+    following = app.evidence_blocks(
+        "calibration", "10.0000--example", "", "supplement", 4
+    )
+    assert [item["block_id"] for item in following] == ["supplement_p3_table_1"]
     assert app.evidence_block(
         "calibration", "10.0000--example", "supplement_p3_table_1"
     )["page"] == 3
@@ -308,3 +318,99 @@ def test_every_browser_module_is_served_without_exposing_backend_files():
     handler.do_GET()
     assert errors == [404]
     assert served == modules
+
+
+def test_grounding_check_answers_like_saving_and_explains_failures(
+    tmp_path, empty_study, document_payload
+):
+    app = ReviewApplication(tmp_path / "pdfs", tmp_path / "review")
+    document_payload["blocks"][0]["text"] = (
+        "SnO2 was spin-coated at 3,000 rpm for 30 s and annealed at 150 °C."
+    )
+    app.import_paper(
+        "calibration", "10.0000--example", pdf_bytes("Main"),
+        json.dumps(empty_study).encode(), document_bytes=json.dumps(document_payload).encode(),
+        reviewer_id="ada",
+    )
+    cite = [{"block_id": "main_p1_text_1", "quote": "spin-coated at 3,000 rpm for 30 s"}]
+    values = [
+        {"raw_value": "3,000", "unit": "rpm", "evidence": cite},
+        {"raw_value": "3000", "unit": "rpm", "evidence": cite},
+        {"raw_value": "0", "unit": "s", "evidence": cite},
+        {"raw_value": "150", "unit": "°C", "evidence": cite},
+        {"raw_value": "30", "evidence": []},
+        {"quote_only": True, "evidence": cite},
+        {"quote_only": True, "evidence": [{"block_id": "main_p1_text_1", "quote": "spun"}]},
+    ]
+    results = app.check_grounding("calibration", "10.0000--example", {"values": values})["results"]
+    assert [result["ok"] for result in results] == [True, False, False, False, False, True, False]
+    assert results[1]["hint"] == 'The paper prints it as "3,000"; type the value exactly as printed.'
+    assert results[2]["hint"].startswith('"0" occurs only inside "3,000", "30"')
+    assert results[3]["hint"] == "Numbers in this quote: 3,000, 30."
+    assert results[4]["reason"] == "This value has no evidence yet."
+    assert results[6]["reason"] == "The quote is not in its evidence block."
+    with pytest.raises(ValueError, match="values must be a list"):
+        app.check_grounding("calibration", "10.0000--example", {"values": "x"})
+
+
+def test_grounding_check_agrees_with_save_validation():
+    from perla_extract.study_extraction.models import EvidenceBlock
+    from perla_extract.study_extraction.validation import reported_value_support
+    from review_workbench.grounding_check import check_values
+
+    block = EvidenceBlock(
+        block_id="b", source="main", page=1, section_path=[], kind="text",
+        text="Films were annealed at 100 °C for 10 min; the ﬁlms were dried at 70°C.",
+    )
+    quotes = ["annealed at 100 °C for 10 min", "Annealed at 100 °C", "the ﬁlms were dried at 70°C"]
+    for quote in quotes:
+        for raw in ["100", "10", "1", "100 °C", "10 min", "70", "0"]:
+            value = {"raw_value": raw, "unit": None, "evidence": [{"block_id": "b", "quote": quote}]}
+            direct, assembled = reported_value_support(value, {"b": block}, True)
+            assert check_values([value], [block])[0]["ok"] == (direct or assembled), (quote, raw)
+
+
+def test_grounding_check_attaches_the_unit_when_the_paper_prints_them_together():
+    from perla_extract.study_extraction.models import EvidenceBlock
+    from perla_extract.study_extraction.validation import reported_value_support
+    from review_workbench.grounding_check import check_values
+
+    text = "A 1.45M precursor in 10.5M stock, spun at 3000rpm and dried at 100 °C."
+    block = EvidenceBlock(
+        block_id="b", source="main", page=1, section_path=[], kind="text", text=text
+    )
+
+    def check(raw, unit):
+        value = {"raw_value": raw, "unit": unit, "evidence": [{"block_id": "b", "quote": text}]}
+        return check_values([value], [block])[0]
+
+    assert check("1.45", "M") == {"ok": True, "reason": "", "hint": "", "raw_value": "1.45M"}
+    assert check("3000", "rpm")["raw_value"] == "3000rpm"
+    assert "raw_value" not in check("100", "°C"), "a number printed on its own keeps its spelling"
+    assert not check("0.5", "M")["ok"], "a number inside another one is still not found"
+    assert not check("1.45", None)["ok"]
+    assert not check("1.45", "mM")["ok"]
+    spaced = EvidenceBlock(
+        block_id="b", source="main", page=1, section_path=[], kind="text", text="dried 2h at 1.45 M"
+    )
+    value = {"raw_value": "2", "unit": "h", "evidence": [{"block_id": "b", "quote": "dried 2h"}]}
+    assert check_values([value], [spaced])[0]["raw_value"] == "2h"
+    # The spelling returned is accepted by the save validation.
+    saved = {"raw_value": "1.45M", "unit": "M", "evidence": [{"block_id": "b", "quote": text}]}
+    assert any(reported_value_support(saved, {"b": block}, True))
+
+
+def test_blocks_running_on_skip_notices_captions_and_typography():
+    def block(text, kind="text"):
+        return {"kind": kind, "text": text}
+
+    cut = block("This invented paragraph is long enough to be prose and breaks off in the mid-")
+    caption = block("Figure 1. An invented caption that ends with a complete sentence of its own.")
+    cited = block("An invented paragraph whose sentence is complete and followed by a citation. [7]")
+    notice = block("0000000x, Downloaded from an invented publisher on some day, see its License")
+    copy = block("Typography-preserving source fragments", "typography")
+
+    assert blocks_running_on([cited, cut, caption, notice, copy]) == [cut, notice]
+    assert blocks_running_on([cited, caption, copy]) == [caption]
+    assert blocks_running_on([block("400.0 nm"), cut]) == [cut]
+    assert blocks_running_on([]) == []
