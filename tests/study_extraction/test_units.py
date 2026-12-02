@@ -5,6 +5,7 @@ import pytest
 from perla_extract.study_extraction.models import EvidenceCitation, ReportedValue
 from perla_extract.study_extraction.units import (
     canonical_quantity,
+    check_property_unit_dimension,
     convert_reported_value,
     equivalent_unit_spelling,
     is_concentration_unit,
@@ -166,5 +167,160 @@ def test_composition_and_sheet_resistance_units_preserve_physical_dimensions() -
     )
     for unit in ("wt%", "wt.%", "vol%", "v%", "mol%", "at%"):
         assert is_concentration_unit(unit)
+
+
+@pytest.mark.parametrize("trap_unit", ["at", "b", "pt", "in", "c", "R", "a"])
+def test_closed_registry_rejects_non_domain_pint_traps(trap_unit: str) -> None:
+    """Unknown abbreviations must not silently become technical atmospheres, barns, etc."""
+
+    assert canonical_quantity(5.0, trap_unit) is None
+
+
+def test_countables_qualified_percents_and_temperature_rates() -> None:
+    from perla_extract.study_extraction.scoring_claims import (
+        equal_claims,
+        normalize_claim,
+    )
+
+    def _claim(raw: str, num: float, unit: str) -> ReportedValue:
+        return ReportedValue(
+            name="x",
+            raw_value=raw,
+            value_number=num,
+            unit=unit,
+            evidence=[EvidenceCitation(block_id="main-p1-b1", quote=raw)],
+        )
+
+    # Countable nouns equate singular/plural without collapsing distinct nouns
+    assert canonical_quantity(3, "times") == (3.0, "count:time")
+    assert equal_claims(
+        normalize_claim(_claim("3 times", 3.0, "times")),
+        normalize_claim(_claim("3 time", 3.0, "time")),
+        0.01,
+        0.0,
+    )
+    assert not equal_claims(
+        normalize_claim(_claim("10 devices", 10.0, "devices")),
+        normalize_claim(_claim("10 cells", 10.0, "cells")),
+        0.01,
+        0.0,
+    )
+
+    # Qualified humidity & volume-ratio percentages keep distinct physical bases
+    assert equal_claims(
+        normalize_claim(_claim("50 % RH", 50.0, "% RH")),
+        normalize_claim(_claim("50 % relative humidity", 50.0, "% relative humidity")),
+        0.01,
+        0.0,
+    )
+    assert not equal_claims(
+        normalize_claim(_claim("50 % RH", 50.0, "% RH")),
+        normalize_claim(_claim("50 %", 50.0, "%")),
+        0.01,
+        0.0,
+    )
+    assert equal_claims(
+        normalize_claim(_claim("5 % volume ratio", 5.0, "% volume ratio")),
+        normalize_claim(_claim("5 vol%", 5.0, "vol%")),
+        0.01,
+        0.0,
+    )
+
+    # Compound offset-temperature rates convert cleanly as K/s
+    assert equal_claims(
+        normalize_claim(_claim("5 °C min -1", 5.0, "°C min -1")),
+        normalize_claim(_claim("5 K/min", 5.0, "K/min")),
+        0.01,
+        0.0,
+    )
+
+
+def test_property_unit_dimension_validation() -> None:
+    from perla_extract.study_extraction.models import (
+        DeviceFamily,
+        EvidenceBlock,
+        IndividualDevice,
+        PaperMetadata,
+        PerformanceObservation,
+        StudyExtraction,
+    )
+    from perla_extract.study_extraction.validation import validate_study
+
+    assert check_property_unit_dimension("Voc", "V") == "compatible"
+    assert check_property_unit_dimension("Voc", "mV") == "compatible"
+    assert check_property_unit_dimension("Voc", "mA/cm2") == "incompatible"
+    assert check_property_unit_dimension("active area", "cm2") == "compatible"
+    assert check_property_unit_dimension("active area", "cm -2") == "incompatible"
+    assert check_property_unit_dimension("temperature", "°C") == "compatible"
+    assert check_property_unit_dimension("temperature", "C") == "incompatible"
+    assert check_property_unit_dimension("relative humidity", "% RH") == "compatible"
+    assert check_property_unit_dimension("Voc loss", "mV") == "unchecked"
+    assert check_property_unit_dimension("PCE retention", "%") == "unchecked"
+
+    block = EvidenceBlock(
+        block_id="main-p1-b1",
+        source="main",
+        page=1,
+        section_path=["Results"],
+        kind="text",
+        text="Device Voc was 1.1 mA/cm2.",
+    )
+    cite = EvidenceCitation(block_id="main-p1-b1", quote="Device Voc was 1.1 mA/cm2.")
+    study = StudyExtraction(
+        paper=PaperMetadata(title="Dim test", doi=None),
+        device_families=[
+            DeviceFamily(
+                family_id="f1",
+                label="Control",
+                variant=None,
+                architecture=None,
+                polarity="n-i-p",
+                full_stack_raw="FTO/TiO2/MAPbI3/Spiro/Au",
+                layers=[],
+                absorbers=[],
+                processing_steps=[],
+                evidence=[cite],
+            )
+        ],
+        individual_devices=[
+            IndividualDevice(
+                device_id="d1",
+                family_id="f1",
+                label="Cell 1",
+                variant=None,
+                champion_status="yes",
+                selection_basis="champion",
+                evidence=[cite],
+            )
+        ],
+        performance_observations=[
+            PerformanceObservation(
+                observation_id="o1",
+                device_id="d1",
+                measurement_type="jv_scan",
+                scan_direction="reverse",
+                metrics=[
+                    ReportedValue(
+                        name="Voc",
+                        raw_value="1.1 mA/cm2",
+                        value_number=1.1,
+                        unit="mA/cm2",
+                        evidence=[cite],
+                    )
+                ],
+                evidence=[cite],
+            )
+        ],
+        population_statistics=[],
+        stability_tests=[],
+        unresolved_notes=[],
+    )
+    report = validate_study(study, [block])
+    assert report["status"] == "needs_review"
+    assert any(
+        issue["reason"] == "unit dimension incompatible with property"
+        for issue in report["issues"]
+    )
+
 
 

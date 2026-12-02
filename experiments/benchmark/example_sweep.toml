@@ -1,15 +1,19 @@
-# Multi-arm benchmark configuration (no intermediate plan JSON or role classes).
-# Edit models, parsers, and flags directly per arm, then run:
+# Multi-arm benchmark configuration (text + tables only; figure extraction is
+# explicitly out of scope for the current study).
+#
+# Edit the model IDs below to match your strongest available provider models
+# (e.g. Astra, GPT-5.6, Claude, Gemini, or open-weights models via LiteLLM), then run:
 #   perla-benchmark run experiments/benchmark/example_sweep.toml --check
 #   perla-benchmark run experiments/benchmark/example_sweep.toml --limit 1 --workers 1
 #   perla-benchmark run experiments/benchmark/example_sweep.toml --workers 4 --resume
 
 output = "runs/dev_sweep"
-baseline = "gpt54_2pass"
+baseline = "high_3pass"
 repeats = 1
 order_seed = 42
 
 [extraction]
+# Text + table parsing via Docling (TableFormerMode.ACCURATE); no figure extraction.
 parser = "docling"
 claim_mode = "auto"
 use_targeted_repair = true
@@ -18,59 +22,62 @@ max_model_calls = 16
 max_cost_usd = 5.0
 
 [stages.default]
-model = "openai/gpt-5.4"
+# Replace with your strongest available LiteLLM model ID (e.g. Astra or GPT-5.6).
+model = "openai/gpt-5.6"
 
 # --- Explicit named arms (declare exact stage deployments & levers directly) ---
 
-[arms.gpt54_2pass]
-label = "GPT-5.4 (2-pass + refine)"
-claim_recall_passes = 2
+[arms.high_3pass]
+label = "High-Tier Baseline (3-pass + refine)"
+claim_recall_passes = 3
 distill_backmatter = false
 adaptive_refinement = false
 
-[arms.gpt54_distilled]
-label = "GPT-5.4 + Back-Matter Distill"
+[arms.high_distilled]
+label = "High-Tier + Back-Matter Distill"
 claim_recall_passes = 2
 distill_backmatter = true
 adaptive_refinement = false
 
-[arms.gpt54_1pass_adaptive]
-label = "GPT-5.4 (1-pass + adaptive refine)"
+[arms.high_1pass_adaptive]
+label = "High-Tier (1-pass + adaptive refine)"
 claim_recall_passes = 1
 distill_backmatter = true
 adaptive_refinement = true
 
-[arms.gpt5mini_reader_gpt54_asm]
-label = "GPT-5-mini Reader + GPT-5.4 Asm."
+[arms.hybrid_fast_reader]
+label = "Fast Reader + High-Tier Asm."
 claim_recall_passes = 1
 distill_backmatter = true
 adaptive_refinement = true
 
-[arms.gpt5mini_reader_gpt54_asm.stages.read]
+[arms.hybrid_fast_reader.stages.read]
 model = "openai/gpt-5-mini"
 
-[arms.gpt5mini_reader_gpt54_asm.stages.repair]
+[arms.hybrid_fast_reader.stages.repair]
 model = "openai/gpt-5-mini"
 
-[arms.gpt5mini_reader_gpt54_asm.stages.enrich]
+[arms.hybrid_fast_reader.stages.enrich]
 model = "openai/gpt-5-mini"
 
-[arms.gpt54_vlm_parser]
-label = "GPT-5.4 + VLM Parser (1-pass + adaptive)"
-parser = "vlm"
-vlm_parser_model = "openai/gpt-5-mini"
+[arms.fast_e2e]
+label = "Fast Model End-to-End"
 claim_recall_passes = 1
 distill_backmatter = true
 adaptive_refinement = true
 
-[arms.gpt5mini_e2e]
-label = "GPT-5-mini End-to-End"
-claim_recall_passes = 1
-distill_backmatter = true
-adaptive_refinement = true
-
-[arms.gpt5mini_e2e.stages.default]
+[arms.fast_e2e.stages.default]
 model = "openai/gpt-5-mini"
+
+# --- Optional second model-family anchor (avoids single-vendor ceiling bias) ---
+# [arms.cross_family_3pass]
+# label = "Cross-Family Anchor (3-pass + refine)"
+# claim_recall_passes = 3
+# distill_backmatter = false
+# adaptive_refinement = false
+#
+# [arms.cross_family_3pass.stages.default]
+# model = "openrouter/<second-frontier-model>"
 
 # --- Papers (paste generated [[papers]] entries from promote-teacher or human test) ---
 # [[papers]]

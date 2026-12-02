@@ -4,6 +4,9 @@ Runs paired multi-arm extraction comparisons directly from one editable TOML fil
 
 ## Protocol
 
+- **Scope (no figure extraction)**: All benchmark baselines and arms evaluate **text + table extraction** (`parser = "docling"` with `TableFormerMode.ACCURATE`). Extracting data from figures/plots is explicitly a non-goal for now.
+- **Model-agnostic arms**: Model IDs live only in your sweep TOML (never hardcoded in Python), so you can plug in your strongest available models (e.g. Astra, GPT-5.6, Claude, Gemini, or open-weights models) and compare empirically.
+
 1. **Held-out human test set (15 papers)**: [cohorts/human_reviewed_15_test.json](cohorts/human_reviewed_15_test.json) freezes the 15 click-by-click expert-reviewed `v2` papers. Never tune on these.
 2. **Teacher-extracted dev set (`teacher_dev`)**: Run your strongest extraction arm on a strictly disjoint unlabelled PDF roster, then promote verified runs with `perla-benchmark promote-teacher` (blocks any overlap with the 15 test papers by `paper_id` or PDF SHA-256 and emits ready-to-use `papers.toml`).
 3. **Multi-arm sweep on `teacher_dev`**: Declare explicit named arms under `[arms.<name>]` in one TOML file (see [example_sweep.toml](example_sweep.toml)) — no role classes, no intermediate JSON plans, no generated shell scripts. `perla-benchmark run` executes extraction and scoring in-process and exports paired bootstrap 95% CIs, sign-flip permutation $p$-values, non-inferiority verdicts, Pareto status, and Source Data CSVs.
