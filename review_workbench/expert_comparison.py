@@ -26,6 +26,7 @@ from review_workbench.review_storage import StaleRevisionError
 
 Verdict = Literal["correct", "incorrect", "unsupported", "cannot_determine"]
 Origin = Literal["historical_database", "new_extractor"]
+ComparisonMode = Literal["direct_ab", "staged"]
 PreferenceChoice = Literal["A", "B", "tie", "both_inadequate", "cannot_judge"]
 PreferenceDimension = Literal[
     "factual_correctness",
@@ -224,8 +225,10 @@ class ComparisonSource(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     format_version: Literal[1, 2] = 2
+    mode: ComparisonMode = "direct_ab"
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
     paper_id: str = Field(pattern=IDENTIFIER_PATTERN)
+    doi: str | None = None
     split: Literal["calibration", "dev", "test"] = "dev"
     title: str
     source_hashes: dict[str, str] = Field(default_factory=dict)
@@ -345,21 +348,21 @@ class NativeUtilityReview(BaseModel):
 
 
 class PreferenceRatings(BaseModel):
-    """Require a decision on each pre-registered pairwise comparison rubric."""
+    """Store overall A/B preference plus optional criterion-level preferences."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    factual_correctness: PreferenceChoice
-    coverage_completeness: PreferenceChoice
-    chemical_detail: PreferenceChoice
-    record_relationships: PreferenceChoice
-    evidence_traceability: PreferenceChoice
-    nomad_readiness: PreferenceChoice
-    curation_effort: PreferenceChoice
     overall_preference: PreferenceChoice
+    factual_correctness: PreferenceChoice | None = None
+    coverage_completeness: PreferenceChoice | None = None
+    chemical_detail: PreferenceChoice | None = None
+    record_relationships: PreferenceChoice | None = None
+    evidence_traceability: PreferenceChoice | None = None
+    nomad_readiness: PreferenceChoice | None = None
+    curation_effort: PreferenceChoice | None = None
 
 
 class PairwisePreferenceReview(BaseModel):
-    """Store one immutable, dimension-specific preference after independent scoring."""
+    """Store one immutable, blinded A/B preference bound to the shown candidate hashes."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
@@ -368,7 +371,7 @@ class PairwisePreferenceReview(BaseModel):
     submitted_at: datetime
     active_seconds: int = Field(default=0, ge=0)
     preferences: PreferenceRatings
-    confidence: int = Field(ge=1, le=5)
+    confidence: int | None = Field(default=None, ge=1, le=5)
     rationale: str = Field(default="", max_length=5000)
 
     @model_validator(mode="after")
@@ -617,6 +620,42 @@ def candidate_from_payload(origin: Origin, payload: dict[str, Any]) -> Candidate
     )
 
 
+def blinded_common_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return a clean, origin-free ``PerovskiteSolarCells`` view for side-by-side A/B.
+
+    Strips provenance/compatibility notes (``additional_notes``, ``*_id`` keys) and
+    sorts cells canonically by descending PCE then formula so both sides share an
+    identical visual layout and neither side leaks its extraction origin.
+    """
+
+    def _strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {
+                k: _strip(v)
+                for k, v in node.items()
+                if v is not None
+                and k not in NON_CLAIM_FIELDS
+                and not k.endswith("_id")
+            }
+        if isinstance(node, list):
+            cleaned = [_strip(item) for item in node]
+            return [item for item in cleaned if item not in (None, {}, [])]
+        return node
+
+    raw_cells = payload.get("cells") or []
+    cleaned_cells = [_strip(cell) for cell in raw_cells if isinstance(cell, dict)]
+
+    def _sort_key(cell: dict[str, Any]) -> tuple[int, float, str, str]:
+        pce = (cell.get("pce") or {}).get("value")
+        has_pce = 0 if isinstance(pce, (int, float)) else 1
+        pce_val = -float(pce) if isinstance(pce, (int, float)) else 0.0
+        formula = str((cell.get("perovskite_composition") or {}).get("formula") or "")
+        return (has_pce, pce_val, formula.casefold(), _digest(cell))
+
+    cleaned_cells.sort(key=_sort_key)
+    return {"cells": cleaned_cells}
+
+
 def build_comparison_source(
     *,
     comparison_id: str,
@@ -628,6 +667,8 @@ def build_comparison_source(
     reviewer_ids: list[str],
     randomization_seed: str,
     source_hashes: dict[str, str] | None = None,
+    doi: str | None = None,
+    mode: ComparisonMode = "direct_ab",
 ) -> ComparisonSource:
     """Freeze a balanced experiment without storing its randomization secret."""
 
@@ -647,9 +688,14 @@ def build_comparison_source(
         Assignment(reviewer_id=reviewer, blind_label=("A" if index % 2 == 0 else "B"))
         for index, reviewer in enumerate(shuffled_reviewers)
     ]
+    inferred_doi = doi
+    if inferred_doi is None and "--" in paper_id and paper_id.startswith("10."):
+        inferred_doi = paper_id.replace("--", "/", 1)
     return ComparisonSource(
+        mode=mode,
         comparison_id=comparison_id,
         paper_id=paper_id,
+        doi=inferred_doi,
         split=split,
         title=title,
         source_hashes=source_hashes or {},
@@ -700,8 +746,10 @@ class ComparisonService:
                     {
                         "comparison_id": comparison_id,
                         "paper_id": source.paper_id,
+                        "doi": source.doi,
                         "split": source.split,
                         "title": source.title,
+                        "mode": source.mode,
                         "blind_label": None,
                         "assigned": False,
                         "batch_ready": batch_ready,
@@ -718,22 +766,31 @@ class ComparisonService:
                 {
                     "comparison_id": comparison_id,
                     "paper_id": source.paper_id,
+                    "doi": source.doi,
                     "split": source.split,
                     "title": source.title,
+                    "mode": source.mode,
                     "blind_label": assignment.blind_label,
                     "assigned": True,
                     "batch_ready": batch_ready,
-                    "status": self._status(comparison_id, reviewer_id, review),
+                    "status": self._status(source, reviewer_id, review),
                 }
             )
         return result
 
     def _status(
         self,
-        comparison_id: str,
+        source: ComparisonSource,
         reviewer_id: str,
         review: ComparisonReview | None,
     ) -> str:
+        comparison_id = source.comparison_id
+        if source.mode == "direct_ab":
+            return (
+                "complete"
+                if self.storage.load_preference(comparison_id, reviewer_id)
+                else "not_started"
+            )
         if review is None:
             return "not_started"
         if not review.final:
@@ -880,39 +937,54 @@ class ComparisonService:
         return review.model_dump(mode="json")
 
     def open_pairwise(self, comparison_id: str, reviewer_id: str) -> dict[str, Any]:
-        """Show anonymous A and B only after the independent assessments are locked."""
+        """Show anonymous A and B side-by-side in a common blinded representation."""
 
         source = self.storage.load_source(comparison_id)
         self._assignment(source, reviewer_id)
-        accuracy = self.storage.load_review(comparison_id, reviewer_id)
-        utility = self.storage.load_utility(comparison_id, reviewer_id)
-        if accuracy is None or not accuracy.final or utility is None:
-            raise ValueError(
-                "submit the independent accuracy and native-output reviews first"
-            )
+        if source.mode == "staged":
+            accuracy = self.storage.load_review(comparison_id, reviewer_id)
+            utility = self.storage.load_utility(comparison_id, reviewer_id)
+            if accuracy is None or not accuracy.final or utility is None:
+                raise ValueError(
+                    "submit the independent accuracy and native-output reviews first"
+                )
         preference = self.storage.load_preference(comparison_id, reviewer_id)
+        candidates_view: dict[str, dict[str, Any]] = {}
+        for label, candidate in source.candidates.items():
+            entry: dict[str, Any] = {
+                "common_payload": blinded_common_payload(candidate.common_payload),
+                "common_sha256": candidate.common_sha256,
+                "candidate_sha256": (
+                    candidate.common_sha256
+                    if source.mode == "direct_ab"
+                    else candidate.native_sha256
+                ),
+            }
+            if source.mode == "staged":
+                entry["native_payload"] = candidate.native_payload
+            candidates_view[label] = entry
         return {
             "comparison_id": comparison_id,
+            "paper_id": source.paper_id,
+            "doi": source.doi,
+            "split": source.split,
+            "title": source.title,
+            "mode": source.mode,
             "rubrics": [
                 rubric.model_dump(mode="json") for rubric in source.pairwise_rubrics
             ],
-            "candidates": {
-                label: {
-                    "native_payload": candidate.native_payload,
-                    "candidate_sha256": candidate.native_sha256,
-                }
-                for label, candidate in source.candidates.items()
-            },
+            "candidates": candidates_view,
             "review": preference.model_dump(mode="json") if preference else None,
         }
 
     def save_pairwise(
         self, comparison_id: str, reviewer_id: str, payload: object
     ) -> dict[str, Any]:
-        """Commit the complete rubric-level A/B preference as one immutable response."""
+        """Commit one blinded A/B preference as an immutable response."""
 
         if not isinstance(payload, dict):
             raise ValueError("pairwise preference must be a JSON object")
+        source = self.storage.load_source(comparison_id)
         view = self.open_pairwise(comparison_id, reviewer_id)
         if view["review"] is not None:
             raise ValueError("pairwise preference is already submitted")
@@ -928,6 +1000,18 @@ class ComparisonService:
                 "submitted_at": _now(),
             }
         )
+        if source.mode == "staged":
+            missing_dims = [
+                key
+                for key, val in review.preferences.model_dump().items()
+                if val is None
+            ]
+            if missing_dims:
+                raise ValueError(
+                    f"staged pairwise preference requires every rubric: {', '.join(missing_dims)}"
+                )
+            if review.confidence is None:
+                raise ValueError("staged pairwise preference requires confidence")
         self.storage.save_preference(review)
         return review.model_dump(mode="json")
 
@@ -935,16 +1019,23 @@ class ComparisonService:
         """Reveal origins only after every assigned review stage is immutable."""
 
         source = self.storage.load_source(comparison_id)
-        incomplete = [
-            item.reviewer_id
-            for item in source.assignments
-            if not (
-                (review := self.storage.load_review(comparison_id, item.reviewer_id))
-                and review.final
-                and self.storage.load_utility(comparison_id, item.reviewer_id)
-                and self.storage.load_preference(comparison_id, item.reviewer_id)
+        incomplete = []
+        for item in source.assignments:
+            has_pref = bool(
+                self.storage.load_preference(comparison_id, item.reviewer_id)
             )
-        ]
+            if source.mode == "direct_ab":
+                done = has_pref
+            else:
+                review = self.storage.load_review(comparison_id, item.reviewer_id)
+                done = bool(
+                    review
+                    and review.final
+                    and self.storage.load_utility(comparison_id, item.reviewer_id)
+                    and has_pref
+                )
+            if not done:
+                incomplete.append(item.reviewer_id)
         if incomplete and not force:
             raise ValueError(
                 "cannot reveal before every assigned review stage is submitted"
@@ -984,7 +1075,8 @@ class ComparisonService:
         ]
         by_origin: dict[str, dict[str, Any]] = {}
         for review in reviews:
-            assert review is not None  # reveal already proved completeness
+            if review is None:
+                continue
             origin = source.candidates[review.blind_label].origin
             summary = by_origin.setdefault(
                 origin,
@@ -1031,6 +1123,8 @@ class ComparisonService:
             if utility is None:
                 continue
             origin = source.candidates[utility.blind_label].origin
+            if origin not in by_origin:
+                continue
             summary = by_origin[origin]
             summary["native_utility_review_count"] += 1
             summary["curation_start_suitability_counts"][
@@ -1047,6 +1141,8 @@ class ComparisonService:
         for preference in preference_reviews:
             assert preference is not None  # reveal already proved completeness
             for dimension, choice in preference.preferences.model_dump().items():
+                if choice is None:
+                    continue
                 resolved_choice: Origin | PreferenceChoice = (
                     source.candidates[choice].origin if choice in {"A", "B"} else choice
                 )
@@ -1063,8 +1159,10 @@ class ComparisonService:
                 counts[resolved_choice] += 1
         return {
             "format_version": 1,
+            "mode": source.mode,
             "comparison_id": comparison_id,
             "paper_id": source.paper_id,
+            "doi": source.doi,
             "common_schema": source.common_schema,
             "source_hashes": source.source_hashes,
             "pairwise_rubrics": [
@@ -1087,4 +1185,38 @@ class ComparisonService:
             ],
             "summary_by_origin": by_origin,
             "pairwise_preference_counts": preference_counts,
+        }
+
+    def export_all_completed(self) -> dict[str, Any]:
+        """Aggregate unblinded win/tie/loss totals across all completed comparisons."""
+
+        completed: list[dict[str, Any]] = []
+        pending_ids: list[str] = []
+        aggregate: dict[str, dict[str, int]] = {}
+        for comparison_id in self.storage.list_ids():
+            try:
+                item = self.export(comparison_id)
+            except ValueError:
+                pending_ids.append(comparison_id)
+                continue
+            completed.append(item)
+            for dim, counts in item["pairwise_preference_counts"].items():
+                bucket = aggregate.setdefault(
+                    dim,
+                    {
+                        "historical_database": 0,
+                        "new_extractor": 0,
+                        "tie": 0,
+                        "both_inadequate": 0,
+                        "cannot_judge": 0,
+                    },
+                )
+                for key, count in counts.items():
+                    bucket[key] += int(count)
+        return {
+            "completed_count": len(completed),
+            "pending_count": len(pending_ids),
+            "pending_ids": pending_ids,
+            "aggregate_preference_counts": aggregate,
+            "comparisons": completed,
         }

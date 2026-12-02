@@ -278,6 +278,12 @@ class ReviewApplication:
             reviewer_ids=[str(item) for item in payload["reviewer_ids"]],
             randomization_seed=str(payload["randomization_seed"]),
             source_hashes=source_hashes,
+            doi=str(payload["doi"]) if payload.get("doi") else None,
+            mode=(
+                "staged"
+                if str(payload.get("mode", "direct_ab")) == "staged"
+                else "direct_ab"
+            ),
         )
         self.comparisons.storage.create(source)
         return {
@@ -1200,6 +1206,10 @@ def make_handler(application: ReviewApplication, authenticator=None):
                 if parts[:2] == ["api", "comparison-reveal"] and len(parts) == 3:
                     self.current_user(require_admin=True)
                     self.send_json(application.comparisons.reveal(parts[2]))
+                    return
+                if parsed.path == "/api/comparison-export-all":
+                    self.current_user(require_admin=True)
+                    self.send_json(application.comparisons.export_all_completed())
                     return
                 if parts[:2] == ["api", "comparison-export"] and len(parts) == 3:
                     self.current_user(require_admin=True)

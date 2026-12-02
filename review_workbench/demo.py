@@ -120,6 +120,45 @@ def create_demo(root: Path) -> ReviewApplication:
         document_bytes=json.dumps({"blocks": [block.model_dump(mode="json")]}).encode(),
         reviewer_id="synthetic-demo",
     )
+    historical_demo = {
+        "cells": [
+            {
+                "perovskite_composition": {
+                    "formula": "Cs0.05FA0.80MA0.15PbI3",
+                    "dimensionality": "3D",
+                    "bandgap": {"value": 1.56, "unit": "eV"},
+                },
+                "device_architecture": "pin",
+                "performance_aggregation": "champion",
+                "pce": {"value": 20.0, "unit": "%"},
+                "voc": {"value": 1.13, "unit": "V"},
+                "jsc": {"value": 23.4, "unit": "mA cm^-2"},
+                "ff": {"value": 75.6},
+                "active_area": {"value": 0.09, "unit": "cm^2"},
+                "layers": [
+                    {"name": "ITO", "functionality": "Substrate"},
+                    {"name": "MeO-2PACz", "functionality": "Hole-transport"},
+                    {"name": "Cs0.05FA0.80MA0.15PbI3", "functionality": "Absorber"},
+                    {"name": "C60", "functionality": "Electron-transport"},
+                    {"name": "Ag", "functionality": "Contact"},
+                ],
+            }
+        ]
+    }
+    application.create_comparison(
+        {
+            "comparison_id": "demo-ab-001",
+            "paper_id": PAPER_ID,
+            "doi": "10.0000/synthetic-ui-demo",
+            "title": "Synthetic A/B demo: compare two anonymized extractions",
+            "split": "dev",
+            "historical": historical_demo,
+            "extracted": study.model_dump(mode="json"),
+            "reviewer_ids": ["local-reviewer"],
+            "randomization_seed": "demo-seed",
+            "mode": "direct_ab",
+        }
+    )
     return application
 
 
