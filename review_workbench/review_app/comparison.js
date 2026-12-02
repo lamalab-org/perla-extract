@@ -1,3 +1,5 @@
+import { alignBlocks, renderBlock, sectionsOf, sourceName } from "/simple-view.js";
+
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = "review-token";
 const PUBLIC_TOKEN_KEY = "perla-public-ab-token";
@@ -27,8 +29,14 @@ const state = {
   pageCount: 1,
   zoom: 1.35,
   pdfUrl: null,
+  openedAt: null,
+  openedPerf: 0,
   activeSeconds: 0,
   lastTick: Date.now(),
+  pdfPageViews: 0,
+  citationClicks: 0,
+  sectionToggles: 0,
+  syncingDetails: false,
   vote: {
     overall_preference: null,
     factual_correctness: null,
@@ -162,6 +170,7 @@ async function showPublicGate(message = "") {
 }
 
 function applyPublicChrome() {
+  $("admin-nav-link").hidden = true;
   $("review-nav-link").hidden = true;
   $("open-import").hidden = true;
   $("download-all").hidden = true;
@@ -191,8 +200,10 @@ function clearComparison() {
   if (state.pdfUrl) URL.revokeObjectURL(state.pdfUrl);
   state.pdfUrl = null;
   $("pdf-page").removeAttribute("src");
-  $("cards-a").replaceChildren();
-  $("cards-b").replaceChildren();
+  $("citation-banner").hidden = true;
+  $("aligned-sections").replaceChildren();
+  $("json-a").textContent = "";
+  $("json-b").textContent = "";
   $("comparison-workspace").hidden = true;
   $("comparison-empty").hidden = false;
 }
@@ -270,6 +281,7 @@ async function initializeAuth() {
   showComparison();
   $("reviewer").textContent = state.user.name;
   const isAdmin = state.user.role === "admin";
+  $("admin-nav-link").hidden = !isAdmin;
   $("open-import").hidden = !isAdmin;
   $("download-all").hidden = !isAdmin;
   return true;
@@ -284,7 +296,6 @@ async function startComparison() {
       state.assignments = (await request("/api/comparisons")).comparisons;
     }
     renderList();
-    // Auto-open the first unreviewed assigned paper so scientists land directly in the A/B view
     const firstPending = state.assignments.find((a) => a.assigned && a.status !== "complete")
       || state.assignments.find((a) => a.assigned);
     if (firstPending && !state.current) {
@@ -367,7 +378,7 @@ async function downloadJson(url, filename) {
   }
 }
 
-/* ---------- Scientific Card Renderer (100% identical for A and B) ---------- */
+/* ---------- Aligned Sectioned-Table Renderer (via simple-view.js) ---------- */
 
 function formatArch(arch) {
   if (arch === "pin") return "p-i-n";
@@ -375,283 +386,77 @@ function formatArch(arch) {
   return arch;
 }
 
-function formatUnitParts(obj, fallbackUnit = "") {
-  if (!obj || obj.value === null || obj.value === undefined) return null;
-  const val = typeof obj.value === "number" ? Number(obj.value.toPrecision(4)).toString() : String(obj.value);
-  const unit = (obj.unit || fallbackUnit || "").replace("cm^-2", "cm⁻²").replace("cm^2", "cm²").replace("mm^2", "mm²");
-  return { val, unit };
-}
-
-function formatUnitValue(obj, fallbackUnit = "") {
-  const parts = formatUnitParts(obj, fallbackUnit);
-  if (!parts) return null;
-  return parts.unit === "%" ? `${parts.val}%` : (parts.unit ? `${parts.val} ${parts.unit}` : parts.val);
-}
-
-function appendFormula(container, text) {
-  // Keep each ion/element + subscript token unbreakable (handles FA, MA, PEA, Cs, Pb, etc.).
-  const regex = /(FA|MA|GA|PEA|BA|DMA|[A-Z][a-z]?|\([^)]+\)|[)\]])(\d+(?:\.\d+)?)/g;
-  let lastIndex = 0;
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) container.append(text.slice(lastIndex, match.index));
-    const tok = document.createElement("span");
-    tok.className = "chem-tok";
-    tok.append(match[1]);
-    const sub = document.createElement("sub");
-    sub.textContent = match[2];
-    tok.append(sub);
-    container.append(tok);
-    lastIndex = regex.lastIndex;
-  }
-  if (lastIndex < text.length) container.append(text.slice(lastIndex));
-}
-
-function summarizeCandidate(cells, container) {
+function summarizeCandidate(label, container) {
   container.replaceChildren();
+  const cand = state.current?.candidates?.[label];
+  const view = state.current?.overview?.[label];
+  const cells = cand?.common_payload?.cells || [];
   const chips = [];
-  chips.push(`${cells.length} ${cells.length === 1 ? "cell" : "cells"}`);
-  const pces = cells.map((c) => c.pce?.value).filter((v) => typeof v === "number");
-  if (pces.length) chips.push(`Peak PCE ${Math.max(...pces).toFixed(2).replace(/\.?0+$/, "")}%`);
-  const archs = [...new Set(cells.map((c) => c.device_architecture).filter(Boolean).map(formatArch))];
-  if (archs.length) chips.push(archs.join(", "));
-  if (cells.some((c) => c.stability && Object.keys(c.stability).length)) chips.push("Stability ✓");
-  chips.forEach((label) => {
+  if (cells.length) {
+    chips.push(`${cells.length} ${cells.length === 1 ? "record" : "records"}`);
+    const pces = cells.map((c) => c.pce?.value).filter((v) => typeof v === "number");
+    if (pces.length) chips.push(`Peak PCE ${Math.max(...pces).toFixed(2).replace(/\.?0+$/, "")}%`);
+    const archs = [...new Set(cells.map((c) => c.device_architecture).filter(Boolean).map(formatArch))];
+    if (archs.length) chips.push(archs.join(", "));
+  }
+  const refCount = (view?.references || []).length;
+  if (refCount > 0) {
+    chips.push(`${refCount} ${refCount === 1 ? "citation" : "citations"}`);
+  }
+  chips.forEach((text) => {
     const span = document.createElement("span");
     span.className = "summary-chip";
-    span.textContent = label;
+    span.textContent = text;
     container.append(span);
   });
 }
 
-function formatStep(step) {
-  const parts = [];
-  if (step.method) parts.push(step.method);
-  else if (step.step_name) parts.push(step.step_name);
-  const temp = formatUnitValue(step.temperature);
-  const dur = formatUnitValue(step.duration);
-  if (temp) parts.push(temp);
-  if (dur) parts.push(dur);
-  if (step.atmosphere) parts.push(step.atmosphere);
-  if (step.antisolvent) parts.push(`antisolvent: ${step.antisolvent}`);
-  if (step.solution?.solvents?.length) {
-    const solv = step.solution.solvents.map((s) => s.name).filter(Boolean).join("/");
-    if (solv) parts.push(`solvents: ${solv}`);
+function handleCitationClick(reference, _label, clickedNode) {
+  if (!reference) return;
+  state.citationClicks += 1;
+  document.querySelectorAll(".cited.active-cite").forEach((el) => el.classList.remove("active-cite"));
+  if (clickedNode) clickedNode.classList.add("active-cite");
+
+  const place = reference.page
+    ? `${sourceName(reference.source)}, p. ${reference.page}`
+    : "Source citation";
+  $("citation-banner-place").textContent = place;
+  $("citation-banner-quote").textContent = reference.quote || "";
+  $("citation-banner").hidden = false;
+
+  if (reference.page) {
+    const targetSource = reference.source === "supplement" ? "supplement" : "main";
+    const changed = state.source !== targetSource || state.page !== reference.page;
+    state.source = targetSource;
+    state.page = reference.page;
+    $("pdf-source").value = targetSource;
+    $("page-number").value = reference.page;
+    if (changed) loadPdf({ countView: true });
   }
-  if (step.solution?.solutes?.length) {
-    const sol = step.solution.solutes
-      .map((s) => [s.name, formatUnitValue(s.concentration)].filter(Boolean).join(" "))
-      .filter(Boolean)
-      .join(", ");
-    if (sol) parts.push(`solutes: ${sol}`);
-  }
-  return parts.join(" · ");
 }
 
-function renderCellCard(cell, index, expandDetails) {
-  const card = document.createElement("article");
-  card.className = "cell-card";
-
-  // 1. Header: Cell index, chemical formula, architecture/aggregation/bandgap pills
-  const head = document.createElement("div");
-  head.className = "cell-card-head";
-  const titleGroup = document.createElement("div");
-  titleGroup.className = "cell-title-group";
-  const idxSpan = document.createElement("span");
-  idxSpan.className = "cell-index";
-  idxSpan.textContent = `Cell ${index + 1}`;
-  const formulaSpan = document.createElement("span");
-  formulaSpan.className = "cell-formula";
-  const rawFormula = cell.perovskite_composition?.formula;
-  if (rawFormula) appendFormula(formulaSpan, rawFormula);
-  else formulaSpan.textContent = "Composition not reported";
-  titleGroup.append(idxSpan, formulaSpan);
-
-  const badges = document.createElement("div");
-  badges.className = "cell-badges";
-  if (cell.performance_aggregation) {
-    const b = document.createElement("span");
-    b.className = "tag-pill accent";
-    b.textContent = cell.performance_aggregation.replaceAll("_", " ");
-    badges.append(b);
-  }
-  if (cell.device_architecture) {
-    const b = document.createElement("span");
-    b.className = "tag-pill";
-    b.textContent = formatArch(cell.device_architecture);
-    badges.append(b);
-  }
-  const bg = formatUnitValue(cell.perovskite_composition?.bandgap);
-  if (bg) {
-    const b = document.createElement("span");
-    b.className = "tag-pill";
-    b.textContent = `Eg ${bg}`;
-    badges.append(b);
-  }
-  if (cell.perovskite_composition?.dimensionality) {
-    const b = document.createElement("span");
-    b.className = "tag-pill";
-    b.textContent = cell.perovskite_composition.dimensionality;
-    badges.append(b);
-  }
-  head.append(titleGroup, badges);
-  card.append(head);
-
-  // 2. KPI Performance Strip (PCE, Voc, Jsc, FF)
-  const kpi = document.createElement("div");
-  kpi.className = "kpi-grid";
-  [
-    ["PCE", formatUnitParts(cell.pce, "%")],
-    ["Voc", formatUnitParts(cell.voc)],
-    ["Jsc", formatUnitParts(cell.jsc)],
-    ["FF", formatUnitParts(cell.ff, "%")],
-  ].forEach(([label, parts]) => {
-    const box = document.createElement("div");
-    box.className = "kpi-cell";
-    const lbl = document.createElement("span");
-    lbl.textContent = label;
-    const strong = document.createElement("strong");
-    box.append(lbl, strong);
-    if (parts) {
-      if (parts.unit === "%" || parts.unit === "V") {
-        strong.textContent = parts.unit === "%" ? `${parts.val}%` : `${parts.val} ${parts.unit}`;
-      } else {
-        strong.textContent = parts.val;
-        if (parts.unit) {
-          const u = document.createElement("small");
-          u.className = "kpi-unit";
-          u.textContent = parts.unit;
-          box.append(u);
-        }
-      }
-    } else {
-      strong.textContent = "—";
-      strong.className = "missing";
-    }
-    kpi.append(box);
-  });
-  card.append(kpi);
-
-  // 3. Visual Device Stack
-  const layers = cell.layers || [];
-  if (layers.length) {
-    const stackSec = document.createElement("div");
-    stackSec.className = "stack-section";
-    const kicker = document.createElement("span");
-    kicker.className = "section-kicker";
-    kicker.textContent = "Device stack";
-    const chain = document.createElement("div");
-    chain.className = "stack-chain";
-    layers.forEach((layer, idx) => {
-      const stepWrap = document.createElement("span");
-      stepWrap.className = "stack-step";
-      const chip = document.createElement("span");
-      chip.className = "layer-chip";
-      if (layer.functionality) chip.title = layer.functionality;
-      const dot = document.createElement("span");
-      dot.className = "layer-dot";
-      if (layer.functionality) dot.dataset.role = layer.functionality;
-      const thick = formatUnitValue(layer.thickness);
-      const nameText = layer.name || layer.functionality || "Layer";
-      const labelSpan = document.createElement("span");
-      if (layer.functionality === "Absorber") appendFormula(labelSpan, nameText);
-      else labelSpan.textContent = nameText;
-      if (thick) labelSpan.append(` (${thick})`);
-      chip.append(dot, labelSpan);
-      stepWrap.append(chip);
-      if (idx < layers.length - 1) {
-        const arrow = document.createElement("span");
-        arrow.className = "layer-arrow";
-        arrow.textContent = "→";
-        stepWrap.append(arrow);
-      }
-      chain.append(stepWrap);
+function handleDetailsToggle(key, isOpen) {
+  if (state.syncingDetails) return;
+  state.sectionToggles += 1;
+  state.syncingDetails = true;
+  try {
+    document.querySelectorAll(`details.block-details[data-details="${CSS.escape(key)}"]`).forEach((el) => {
+      if (el.open !== isOpen) el.open = isOpen;
     });
-    stackSec.append(kicker, chain);
-    card.append(stackSec);
+  } finally {
+    state.syncingDetails = false;
   }
+}
 
-  // 4. Measurement & Stability Strip
-  const metaItems = [];
-  const area = formatUnitValue(cell.active_area);
-  if (area) metaItems.push(["Area", area]);
-  if (cell.number_devices) metaItems.push(["n", `${cell.number_devices} devices`]);
-  if (cell.light_source) {
-    const ls = [cell.light_source.type, formatUnitValue(cell.light_source.light_intensity)].filter(Boolean).join(" · ");
-    if (ls) metaItems.push(["Light", ls]);
-  }
-  if (cell.encapsulated !== undefined && cell.encapsulated !== null) {
-    metaItems.push(["Encapsulated", cell.encapsulated ? "Yes" : "No"]);
-  }
-  if (cell.stability) {
-    const s = cell.stability;
-    const sParts = [
-      formatUnitValue(s.PCE_T80) ? `T80 ${formatUnitValue(s.PCE_T80)}` : null,
-      formatUnitValue(s.time) ? `${formatUnitValue(s.time)}` : null,
-      formatUnitValue(s.temperature),
-      formatUnitValue(s.humidity, "%") ? `RH ${formatUnitValue(s.humidity, "%")}` : null,
-      s.potential_bias,
-      formatUnitValue(s.PCE_at_the_end_of_experiment, "%") ? `end ${formatUnitValue(s.PCE_at_the_end_of_experiment, "%")}` : null,
-    ].filter(Boolean);
-    if (sParts.length) metaItems.push(["Stability", sParts.join(" · ")]);
-  }
-  if (metaItems.length) {
-    const strip = document.createElement("div");
-    strip.className = "meta-strip";
-    metaItems.forEach(([k, v]) => {
-      const span = document.createElement("span");
-      const strong = document.createElement("strong");
-      strong.textContent = `${k}: `;
-      span.append(strong, v);
-      strip.append(span);
+function applyDetailsExpansion(expand) {
+  state.syncingDetails = true;
+  try {
+    document.querySelectorAll("#aligned-sections details.block-details").forEach((el) => {
+      el.open = expand;
     });
-    card.append(strip);
+  } finally {
+    state.syncingDetails = false;
   }
-
-  // 5. Expandable Layer Processing & Additives
-  const detailedLayers = layers.filter((l) => (l.deposition && l.deposition.length) || l.additional_treatment);
-  const additive = cell.perovskite_composition?.additives;
-  const impurity = cell.perovskite_composition?.impurities;
-  if (detailedLayers.length || additive || impurity) {
-    const drawer = document.createElement("details");
-    drawer.className = "details-drawer";
-    drawer.open = expandDetails;
-    const sum = document.createElement("summary");
-    sum.textContent = `Processing & chemistry (${detailedLayers.length} layer${detailedLayers.length === 1 ? "" : "s"})`;
-    const ul = document.createElement("ul");
-    ul.className = "layer-detail-list";
-    if (additive?.abbreviation) {
-      const li = document.createElement("li");
-      li.textContent = `Additive: ${additive.abbreviation}${formatUnitValue(additive.concentration) ? ` (${formatUnitValue(additive.concentration)})` : ""}`;
-      ul.append(li);
-    }
-    if (impurity?.abbreviation) {
-      const li = document.createElement("li");
-      li.textContent = `Impurity/dopant: ${impurity.abbreviation}${formatUnitValue(impurity.concentration) ? ` (${formatUnitValue(impurity.concentration)})` : ""}`;
-      ul.append(li);
-    }
-    detailedLayers.forEach((layer) => {
-      const li = document.createElement("li");
-      const headStrong = document.createElement("strong");
-      headStrong.textContent = `${layer.name || layer.functionality || "Layer"}`;
-      li.append(headStrong);
-      if (layer.functionality) li.append(` (${layer.functionality})`);
-      if (layer.additional_treatment) li.append(` — ${layer.additional_treatment}`);
-      (layer.deposition || []).forEach((step) => {
-        const text = formatStep(step);
-        if (text) {
-          const br = document.createElement("div");
-          br.textContent = `• ${text}`;
-          li.append(br);
-        }
-      });
-      ul.append(li);
-    });
-    drawer.append(sum, ul);
-    card.append(drawer);
-  }
-
-  return card;
 }
 
 function renderCandidates() {
@@ -659,28 +464,98 @@ function renderCandidates() {
   const expandDetails = $("toggle-details").checked;
   const showJson = $("toggle-json").checked;
 
-  [["A", "cards-a", "summary-a", "json-a"], ["B", "cards-b", "summary-b", "json-b"]].forEach(
-    ([label, cardsId, summaryId, jsonId]) => {
-      const payload = state.current.candidates[label].common_payload || { cells: [] };
-      const cells = payload.cells || [];
-      summarizeCandidate(cells, $(summaryId));
-      const cardsEl = $(cardsId);
-      cardsEl.replaceChildren();
-      cardsEl.hidden = showJson;
-      const jsonEl = $(jsonId);
-      jsonEl.hidden = !showJson;
-      if (showJson) {
-        jsonEl.textContent = JSON.stringify(payload, null, 2);
-      } else if (!cells.length) {
-        const empty = document.createElement("p");
-        empty.className = "empty-cells";
-        empty.textContent = "No solar cell records extracted.";
-        cardsEl.append(empty);
-      } else {
-        cells.forEach((cell, idx) => cardsEl.append(renderCellCard(cell, idx, expandDetails)));
-      }
+  summarizeCandidate("A", $("summary-a"));
+  summarizeCandidate("B", $("summary-b"));
+
+  const sectionsRoot = $("aligned-sections");
+  const jsonColumns = $("json-columns");
+  sectionsRoot.hidden = showJson;
+  jsonColumns.hidden = !showJson;
+
+  if (showJson) {
+    $("json-a").textContent = JSON.stringify(state.current.candidates.A.common_payload || { cells: [] }, null, 2);
+    $("json-b").textContent = JSON.stringify(state.current.candidates.B.common_payload || { cells: [] }, null, 2);
+    syncVoteHighlight();
+    return;
+  }
+
+  sectionsRoot.replaceChildren();
+  const viewA = state.current.overview?.A;
+  const viewB = state.current.overview?.B;
+  if (!viewA || !viewB) {
+    const msg = document.createElement("p");
+    msg.className = "empty-cells";
+    msg.textContent = "Overview unavailable; toggle Normalized JSON to inspect raw fields.";
+    sectionsRoot.append(msg);
+    syncVoteHighlight();
+    return;
+  }
+
+  const refsA = new Map((viewA.references || []).map((r) => [r.number, r]));
+  const refsB = new Map((viewB.references || []).map((r) => [r.number, r]));
+  const secsA = sectionsOf(viewA);
+  const secsB = sectionsOf(viewB);
+  const byKeyB = new Map(secsB.map((s) => [s.key, s]));
+
+  for (const secA of secsA) {
+    const secB = byKeyB.get(secA.key) || { key: secA.key, title: secA.title, blocks: [] };
+    const aligned = alignBlocks(secA.blocks || [], secB.blocks || []);
+
+    const sectionEl = document.createElement("section");
+    sectionEl.className = "ab-section";
+    sectionEl.dataset.section = secA.key;
+
+    const head = document.createElement("div");
+    head.className = "ab-section-head";
+    const h3 = document.createElement("h3");
+    h3.textContent = secA.title;
+    const count = document.createElement("span");
+    count.className = "ab-section-count";
+    count.textContent = aligned.length
+      ? `${aligned.length} aligned ${aligned.length === 1 ? "item" : "items"}`
+      : "Empty";
+    head.append(h3, count);
+    sectionEl.append(head);
+
+    if (!aligned.length) {
+      const empty = document.createElement("p");
+      empty.className = "ab-section-empty";
+      empty.textContent = "Not reported in either extraction.";
+      sectionEl.append(empty);
+      sectionsRoot.append(sectionEl);
+      continue;
     }
-  );
+
+    for (const row of aligned) {
+      const rowEl = document.createElement("div");
+      rowEl.className = "ab-aligned-row";
+
+      [["A", row.A, refsA], ["B", row.B, refsB]].forEach(([label, block, refs]) => {
+        const cell = document.createElement("div");
+        cell.className = `ab-aligned-cell${block ? "" : " missing-block"}`;
+        cell.dataset.candidate = label;
+        if (block) {
+          cell.append(
+            renderBlock(document, block, {
+              label,
+              references: refs,
+              onCite: handleCitationClick,
+              onToggle: handleDetailsToggle,
+            })
+          );
+        } else {
+          cell.textContent = "— Not reported in this extraction";
+        }
+        rowEl.append(cell);
+      });
+
+      sectionEl.append(rowEl);
+    }
+
+    sectionsRoot.append(sectionEl);
+  }
+
+  if (expandDetails) applyDetailsExpansion(true);
   syncVoteHighlight();
 }
 
@@ -690,8 +565,8 @@ function syncVoteHighlight() {
   const locked = Boolean(state.current?.review);
   const overall = state.vote.overall_preference;
 
-  document.querySelectorAll(".candidate-col").forEach((col) => {
-    col.classList.toggle("chosen", overall === col.dataset.candidate);
+  document.querySelectorAll("[data-candidate]").forEach((el) => {
+    el.classList.toggle("chosen", overall === el.dataset.candidate);
   });
 
   $("vote-overall").querySelectorAll("button").forEach((btn) => {
@@ -742,8 +617,9 @@ function hydrateVote(review) {
 
 /* ---------- PDF Viewer ---------- */
 
-async function loadPdf() {
+async function loadPdf({ countView = false } = {}) {
   if (!state.current) return;
+  if (countView) state.pdfPageViews += 1;
   $("pdf-status").textContent = "Loading source…";
   $("pdf-status").hidden = false;
   $("zoom-level").textContent = `${Math.round((state.zoom / 1.35) * 100)}%`;
@@ -777,6 +653,7 @@ async function loadPdf() {
 
 async function openComparison(id) {
   $("save-state").textContent = "Loading…";
+  $("citation-banner").hidden = true;
   try {
     const endpoint = state.publicMode
       ? `/api/public/comparisons/${encodeURIComponent(id)}`
@@ -784,8 +661,13 @@ async function openComparison(id) {
     state.current = await request(endpoint);
     state.source = "main";
     state.page = 1;
+    state.openedAt = new Date().toISOString();
+    state.openedPerf = performance.now();
     state.activeSeconds = state.current.review?.active_seconds || 0;
     state.lastTick = Date.now();
+    state.pdfPageViews = 1;
+    state.citationClicks = 0;
+    state.sectionToggles = 0;
     $("pdf-source").value = "main";
     $("comparison-empty").hidden = true;
     $("comparison-workspace").hidden = false;
@@ -812,6 +694,7 @@ async function openComparison(id) {
     hydrateVote(state.current.review);
     renderCandidates();
     renderList();
+    $("ab-columns-scroll").scrollTop = 0;
     await loadPdf();
   } catch (error) {
     $("save-state").textContent = error.message;
@@ -821,6 +704,9 @@ async function openComparison(id) {
 async function submitVote() {
   if (!state.current || state.current.review || !state.vote.overall_preference) return;
   updateTimer();
+  const elapsedSeconds = state.openedPerf
+    ? Math.max(0, Math.round((performance.now() - state.openedPerf) / 1000))
+    : state.activeSeconds;
   $("submit-vote").disabled = true;
   $("save-state").textContent = "Saving vote…";
   try {
@@ -833,7 +719,12 @@ async function submitVote() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          opened_at: state.openedAt,
+          elapsed_seconds: elapsedSeconds,
           active_seconds: state.activeSeconds,
+          pdf_page_views: state.pdfPageViews,
+          citation_clicks: state.citationClicks,
+          section_toggles: state.sectionToggles,
           preferences: { ...state.vote },
           rationale: $("vote-rationale").value.trim(),
         }),
@@ -883,23 +774,29 @@ $("toggle-sidebar").onclick = () => {
   const collapsed = $("comparison-shell").classList.toggle("sidebar-collapsed");
   $("toggle-sidebar").setAttribute("aria-expanded", String(!collapsed));
 };
-$("toggle-details").onchange = renderCandidates;
+$("toggle-details").onchange = () => {
+  if (!$("toggle-json").checked) {
+    applyDetailsExpansion($("toggle-details").checked);
+    state.sectionToggles += 1;
+  }
+};
 $("toggle-json").onchange = renderCandidates;
+$("citation-banner-close").onclick = () => { $("citation-banner").hidden = true; };
 
-$("pdf-source").onchange = () => { state.source = $("pdf-source").value; state.page = 1; loadPdf(); };
-$("previous-page").onclick = () => { if (state.page > 1) { state.page -= 1; loadPdf(); } };
-$("next-page").onclick = () => { if (state.page < state.pageCount) { state.page += 1; loadPdf(); } };
+$("pdf-source").onchange = () => { state.source = $("pdf-source").value; state.page = 1; loadPdf({ countView: true }); };
+$("previous-page").onclick = () => { if (state.page > 1) { state.page -= 1; loadPdf({ countView: true }); } };
+$("next-page").onclick = () => { if (state.page < state.pageCount) { state.page += 1; loadPdf({ countView: true }); } };
 $("page-number").onchange = () => {
   state.page = Math.max(1, Math.min(state.pageCount, Number($("page-number").value) || 1));
-  loadPdf();
+  loadPdf({ countView: true });
 };
 $("zoom-out").onclick = () => { state.zoom = Math.max(0.85, state.zoom - 0.2); loadPdf(); };
 $("zoom-in").onclick = () => { state.zoom = Math.min(2.4, state.zoom + 0.2); loadPdf(); };
 
 document.addEventListener("keydown", (event) => {
   if (!state.current || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-  if (event.key === "ArrowLeft" && state.page > 1) { state.page -= 1; loadPdf(); }
-  if (event.key === "ArrowRight" && state.page < state.pageCount) { state.page += 1; loadPdf(); }
+  if (event.key === "ArrowLeft" && state.page > 1) { state.page -= 1; loadPdf({ countView: true }); }
+  if (event.key === "ArrowRight" && state.page < state.pageCount) { state.page += 1; loadPdf({ countView: true }); }
 });
 
 $("open-import").onclick = () => $("import-dialog").showModal();

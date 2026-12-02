@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import median
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,7 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from perla_extract.pydantic_model_reduced import PerovskiteSolarCells
 from perla_extract.study_extraction.artifacts import write_json_exclusive
 from perla_extract.study_extraction.compatibility import to_reduced_with_report
-from perla_extract.study_extraction.models import StudyExtraction
+from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
+from review_workbench.ab_overview import render_comparison_overview
 from review_workbench.review_storage import StaleRevisionError
 
 Verdict = Literal["correct", "incorrect", "unsupported", "cannot_determine"]
@@ -111,11 +114,17 @@ class Candidate(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     origin: Origin
+    model_label: str | None = Field(default=None, max_length=128)
     common_payload: dict[str, Any]
     native_payload: dict[str, Any]
     common_sha256: str
     native_sha256: str
     projection_issues: list[dict[str, Any]] = Field(default_factory=list)
+
+    @property
+    def identity_label(self) -> str:
+        """Human-readable unblinded label for leaderboards and admin exports."""
+        return self.model_label or self.origin
 
     @model_validator(mode="after")
     def validate_hashes(self) -> Candidate:
@@ -247,10 +256,18 @@ class ComparisonSource(BaseModel):
         if set(self.candidates) != {"A", "B"}:
             raise ValueError("a comparison must contain candidates A and B")
         origins = {candidate.origin for candidate in self.candidates.values()}
+        labels = [candidate.identity_label for candidate in self.candidates.values()]
         if origins != {"historical_database", "new_extractor"}:
-            raise ValueError(
-                "a comparison must contain one historical and one new candidate"
-            )
+            if not (
+                self.mode == "direct_ab"
+                and origins == {"new_extractor"}
+                and len(set(labels)) == 2
+                and all(candidate.model_label for candidate in self.candidates.values())
+            ):
+                raise ValueError(
+                    "a comparison must contain one historical and one new candidate "
+                    "(or two distinctly labeled new_extractor models in direct_ab mode)"
+                )
         reviewers = [assignment.reviewer_id for assignment in self.assignments]
         if len(reviewers) != len(set(reviewers)):
             raise ValueError("reviewers must be unique")
@@ -372,8 +389,13 @@ class PairwisePreferenceReview(BaseModel):
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
     reviewer_id: str = Field(pattern=IDENTIFIER_PATTERN)
     candidate_hashes: dict[Literal["A", "B"], str]
+    opened_at: datetime | None = None
     submitted_at: datetime
     active_seconds: int = Field(default=0, ge=0)
+    elapsed_seconds: float | None = Field(default=None, ge=0)
+    pdf_page_views: int = Field(default=0, ge=0)
+    citation_clicks: int = Field(default=0, ge=0)
+    section_toggles: int = Field(default=0, ge=0)
     preferences: PreferenceRatings
     confidence: int | None = Field(default=None, ge=1, le=5)
     rationale: str = Field(default="", max_length=5000)
@@ -611,7 +633,12 @@ def neutral_records(payload: dict[str, Any]) -> list[NeutralRecord]:
     return records
 
 
-def candidate_from_payload(origin: Origin, payload: dict[str, Any]) -> Candidate:
+def candidate_from_payload(
+    origin: Origin,
+    payload: dict[str, Any],
+    *,
+    model_label: str | None = None,
+) -> Candidate:
     """Validate historical data or project a rich extraction to the common schema."""
 
     issues: list[dict[str, Any]] = []
@@ -632,6 +659,7 @@ def candidate_from_payload(origin: Origin, payload: dict[str, Any]) -> Candidate
         issues = [issue.model_dump(mode="json") for issue in export.issues]
     return Candidate(
         origin=origin,
+        model_label=model_label.strip() if isinstance(model_label, str) and model_label.strip() else None,
         common_payload=common,
         native_payload=payload,
         common_sha256=_digest(common),
@@ -682,8 +710,16 @@ def build_comparison_source(
     paper_id: str,
     title: str,
     split: Literal["calibration", "dev", "test"],
-    historical: dict[str, Any],
-    extracted: dict[str, Any],
+    historical: dict[str, Any] | None = None,
+    extracted: dict[str, Any] | None = None,
+    historical_label: str | None = None,
+    extracted_label: str | None = None,
+    left_payload: dict[str, Any] | None = None,
+    left_origin: Origin = "historical_database",
+    left_label: str | None = None,
+    right_payload: dict[str, Any] | None = None,
+    right_origin: Origin = "new_extractor",
+    right_label: str | None = None,
     reviewer_ids: list[str] | None = None,
     randomization_seed: str,
     source_hashes: dict[str, str] | None = None,
@@ -692,17 +728,35 @@ def build_comparison_source(
     mode: ComparisonMode = "direct_ab",
     public: bool = False,
 ) -> ComparisonSource:
-    """Freeze a balanced experiment without storing its randomization secret."""
+    """Freeze a balanced experiment without storing its randomization secret.
+
+    Supports both ``historical`` vs. ``extracted`` pairs (historical Perovskite DB
+    against an LLM pipeline) and arbitrary two-model ``direct_ab`` pairs via
+    ``left_payload``/``right_payload`` with distinct ``left_label``/``right_label``.
+    """
 
     unique_reviewers = sorted(set(reviewer_ids or []))
     if not public and not unique_reviewers:
         raise ValueError("at least one reviewer is required")
+    first_payload = left_payload if left_payload is not None else historical
+    second_payload = right_payload if right_payload is not None else extracted
+    if first_payload is None or second_payload is None:
+        raise ValueError("two candidate payloads are required")
+    first_origin: Origin = left_origin if left_payload is not None else "historical_database"
+    second_origin: Origin = right_origin if right_payload is not None else "new_extractor"
+    first_label = left_label if left_payload is not None else historical_label
+    second_label = right_label if right_payload is not None else extracted_label
+
     labels: list[Literal["A", "B"]] = ["A", "B"]
     rng = random.Random(f"{randomization_seed}:{comparison_id}")
     rng.shuffle(labels)
     candidates = {
-        labels[0]: candidate_from_payload("historical_database", historical),
-        labels[1]: candidate_from_payload("new_extractor", extracted),
+        labels[0]: candidate_from_payload(
+            first_origin, first_payload, model_label=first_label
+        ),
+        labels[1]: candidate_from_payload(
+            second_origin, second_payload, model_label=second_label
+        ),
     }
     shuffled_reviewers = unique_reviewers[:]
     rng.shuffle(shuffled_reviewers)
@@ -960,7 +1014,67 @@ class ComparisonService:
         self.storage.save_utility(review)
         return review.model_dump(mode="json")
 
-    def open_pairwise(self, comparison_id: str, reviewer_id: str) -> dict[str, Any]:
+    @staticmethod
+    def _parse_opened_at(value: object) -> datetime | None:
+        if isinstance(value, datetime):
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        if isinstance(value, str) and value.strip():
+            raw = value.strip()
+            if raw.endswith("Z"):
+                raw = raw[:-1] + "+00:00"
+            try:
+                parsed = datetime.fromisoformat(raw)
+                return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            except ValueError:
+                return None
+        return None
+
+    @classmethod
+    def _telemetry_fields(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        fields: dict[str, Any] = {}
+        opened = cls._parse_opened_at(payload.get("opened_at"))
+        if opened is not None:
+            fields["opened_at"] = opened
+        if "elapsed_seconds" in payload and payload["elapsed_seconds"] is not None:
+            val = payload["elapsed_seconds"]
+            if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0:
+                fields["elapsed_seconds"] = round(float(val), 2)
+        for key in ("active_seconds", "pdf_page_views", "citation_clicks", "section_toggles"):
+            if key in payload and payload[key] is not None:
+                val = payload[key]
+                if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+                    fields[key] = val
+                elif isinstance(val, float) and math.isfinite(val) and val >= 0:
+                    fields[key] = int(round(val))
+        return fields
+
+    @staticmethod
+    def _overview_pair(
+        source: ComparisonSource,
+        cand_a: Candidate,
+        cand_b: Candidate,
+        blocks: list[EvidenceBlock] | None,
+    ) -> dict[str, Any]:
+        view_a, view_b = render_comparison_overview(
+            left_origin=cand_a.origin,
+            left_common=blinded_common_payload(cand_a.common_payload),
+            left_native=cand_a.native_payload,
+            right_origin=cand_b.origin,
+            right_common=blinded_common_payload(cand_b.common_payload),
+            right_native=cand_b.native_payload,
+            blocks=blocks,
+            title=source.title,
+            doi=source.doi,
+        )
+        return {"A": view_a, "B": view_b}
+
+    def open_pairwise(
+        self,
+        comparison_id: str,
+        reviewer_id: str,
+        *,
+        blocks: list[EvidenceBlock] | None = None,
+    ) -> dict[str, Any]:
         """Show anonymous A and B side-by-side in a common blinded representation."""
 
         source = self.storage.load_source(comparison_id)
@@ -987,6 +1101,9 @@ class ComparisonService:
             if source.mode == "staged":
                 entry["native_payload"] = candidate.native_payload
             candidates_view[label] = entry
+        overview = self._overview_pair(
+            source, source.candidates["A"], source.candidates["B"], blocks
+        )
         return {
             "comparison_id": comparison_id,
             "paper_id": source.paper_id,
@@ -998,6 +1115,7 @@ class ComparisonService:
                 rubric.model_dump(mode="json") for rubric in source.pairwise_rubrics
             ],
             "candidates": candidates_view,
+            "overview": overview,
             "review": preference.model_dump(mode="json") if preference else None,
         }
 
@@ -1012,18 +1130,18 @@ class ComparisonService:
         view = self.open_pairwise(comparison_id, reviewer_id)
         if view["review"] is not None:
             raise ValueError("pairwise preference is already submitted")
-        review = PairwisePreferenceReview.model_validate(
-            {
-                **payload,
-                "comparison_id": comparison_id,
-                "reviewer_id": reviewer_id,
-                "candidate_hashes": {
-                    label: candidate["candidate_sha256"]
-                    for label, candidate in view["candidates"].items()
-                },
-                "submitted_at": _now(),
-            }
-        )
+        review_data = {
+            **payload,
+            **self._telemetry_fields(payload),
+            "comparison_id": comparison_id,
+            "reviewer_id": reviewer_id,
+            "candidate_hashes": {
+                label: candidate["candidate_sha256"]
+                for label, candidate in view["candidates"].items()
+            },
+            "submitted_at": _now(),
+        }
+        review = PairwisePreferenceReview.model_validate(review_data)
         if source.mode == "staged":
             missing_dims = [
                 key
@@ -1065,20 +1183,27 @@ class ComparisonService:
         return {"A": "A", "B": "B"}
 
     def list_public(self, participant_id: str) -> list[dict[str, Any]]:
-        """List public comparisons, placing least-voted unrated papers first."""
+        """List public comparisons: unvoted papers first, diversified across papers & models."""
 
-        rows: list[tuple[int, int, str, dict[str, Any]]] = []
+        loaded: list[tuple[ComparisonSource, list[PairwisePreferenceReview], bool]] = []
+        voted_papers: set[str] = set()
         for comparison_id in self.storage.list_ids():
             source = self.storage.load_source(comparison_id)
             if not source.public:
                 continue
             all_votes = self.storage.list_preferences(comparison_id)
             voted = any(v.reviewer_id == participant_id for v in all_votes)
+            if voted:
+                voted_papers.add(source.paper_id)
+            loaded.append((source, all_votes, voted))
+
+        rows: list[tuple[int, int, int, str, dict[str, Any]]] = []
+        for source, all_votes, voted in loaded:
             tiebreak = hashlib.sha256(
-                f"{participant_id}:{comparison_id}".encode("utf-8")
+                f"{participant_id}:{source.comparison_id}".encode("utf-8")
             ).hexdigest()
             entry = {
-                "comparison_id": comparison_id,
+                "comparison_id": source.comparison_id,
                 "paper_id": source.paper_id,
                 "doi": source.doi,
                 "license": source.license,
@@ -1090,11 +1215,18 @@ class ComparisonService:
                 "vote_count": len(all_votes),
                 "status": "complete" if voted else "not_started",
             }
-            rows.append((1 if voted else 0, len(all_votes), tiebreak, entry))
-        rows.sort(key=lambda item: (item[0], item[1], item[2]))
-        return [item[3] for item in rows]
+            paper_seen = 1 if (not voted and source.paper_id in voted_papers) else 0
+            rows.append((1 if voted else 0, paper_seen, len(all_votes), tiebreak, entry))
+        rows.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        return [item[4] for item in rows]
 
-    def open_public(self, comparison_id: str, participant_id: str) -> dict[str, Any]:
+    def open_public(
+        self,
+        comparison_id: str,
+        participant_id: str,
+        *,
+        blocks: list[EvidenceBlock] | None = None,
+    ) -> dict[str, Any]:
         """Open a public blinded A/B comparison with per-participant A/B randomization."""
 
         source = self.storage.load_source(comparison_id)
@@ -1103,14 +1235,19 @@ class ComparisonService:
         preference = self.storage.load_preference(comparison_id, participant_id)
         label_map = self._public_label_map(source, participant_id)
         candidates_view: dict[str, dict[str, Any]] = {}
+        shown_candidates: dict[Literal["A", "B"], Candidate] = {}
         for shown_label in ("A", "B"):
             src_label = label_map[shown_label]
             candidate = source.candidates[src_label]
+            shown_candidates[shown_label] = candidate
             candidates_view[shown_label] = {
                 "common_payload": blinded_common_payload(candidate.common_payload),
                 "common_sha256": candidate.common_sha256,
                 "candidate_sha256": candidate.common_sha256,
             }
+        overview = self._overview_pair(
+            source, shown_candidates["A"], shown_candidates["B"], blocks
+        )
         return {
             "comparison_id": comparison_id,
             "paper_id": source.paper_id,
@@ -1124,6 +1261,7 @@ class ComparisonService:
                 rubric.model_dump(mode="json") for rubric in source.pairwise_rubrics
             ],
             "candidates": candidates_view,
+            "overview": overview,
             "review": preference.model_dump(mode="json") if preference else None,
         }
 
@@ -1146,9 +1284,10 @@ class ComparisonService:
             {
                 **{
                     k: payload[k]
-                    for k in ("preferences", "active_seconds", "confidence", "rationale")
+                    for k in ("preferences", "confidence", "rationale")
                     if k in payload
                 },
+                **self._telemetry_fields(payload),
                 "comparison_id": comparison_id,
                 "reviewer_id": participant_id,
                 "participant_background": participant_background
@@ -1201,6 +1340,10 @@ class ComparisonService:
                 label: candidate.origin
                 for label, candidate in source.candidates.items()
             },
+            "model_labels": {
+                label: candidate.identity_label
+                for label, candidate in source.candidates.items()
+            },
             "candidate_hashes": {
                 label: {
                     "common": candidate.common_sha256,
@@ -1210,6 +1353,23 @@ class ComparisonService:
             },
             "incomplete_reviewers": incomplete,
         }
+
+    @staticmethod
+    def _resolve_choice_identity(
+        source: ComparisonSource,
+        preference: PairwisePreferenceReview,
+        choice: str,
+        *,
+        use_model_label: bool = False,
+    ) -> str:
+        if choice not in {"A", "B"}:
+            return choice
+        chosen_hash = preference.candidate_hashes.get(choice)
+        for candidate in source.candidates.values():
+            if chosen_hash in {candidate.common_sha256, candidate.native_sha256}:
+                return candidate.identity_label if use_model_label else candidate.origin
+        fallback = source.candidates[choice]
+        return fallback.identity_label if use_model_label else fallback.origin
 
     def export(self, comparison_id: str) -> dict[str, Any]:
         """Return a frozen, identified analysis artifact only after batch completion."""
@@ -1233,10 +1393,9 @@ class ComparisonService:
                 self.storage.load_preference(comparison_id, assignment.reviewer_id)
                 for assignment in source.assignments
             ]
-        hash_to_origin: dict[str, Origin] = {}
-        for candidate in source.candidates.values():
-            hash_to_origin[candidate.common_sha256] = candidate.origin
-            hash_to_origin[candidate.native_sha256] = candidate.origin
+        has_custom_labels = any(
+            candidate.model_label for candidate in source.candidates.values()
+        )
         by_origin: dict[str, dict[str, Any]] = {}
         for review in reviews:
             if review is None:
@@ -1302,31 +1461,29 @@ class ComparisonService:
                 name: sum(values) / len(values) for name, values in dimensions.items()
             }
         preference_counts: dict[str, dict[str, int]] = {}
+        base_keys = (
+            [c.identity_label for c in source.candidates.values()]
+            if has_custom_labels
+            else ["historical_database", "new_extractor"]
+        )
         for preference in preference_reviews:
             assert preference is not None  # reveal already proved completeness
             for dimension, choice in preference.preferences.model_dump().items():
                 if choice is None:
                     continue
-                if choice in {"A", "B"}:
-                    chosen_hash = preference.candidate_hashes.get(choice)
-                    resolved_choice: Origin | PreferenceChoice = (
-                        hash_to_origin[chosen_hash]
-                        if chosen_hash in hash_to_origin
-                        else source.candidates[choice].origin
-                    )
-                else:
-                    resolved_choice = choice
+                resolved_choice = self._resolve_choice_identity(
+                    source, preference, choice, use_model_label=has_custom_labels
+                )
                 counts = preference_counts.setdefault(
                     dimension,
                     {
-                        "historical_database": 0,
-                        "new_extractor": 0,
+                        **{key: 0 for key in base_keys},
                         "tie": 0,
                         "both_inadequate": 0,
                         "cannot_judge": 0,
                     },
                 )
-                counts[resolved_choice] += 1
+                counts[resolved_choice] = counts.get(resolved_choice, 0) + 1
         return {
             "mode": source.mode,
             "comparison_id": comparison_id,
@@ -1338,6 +1495,7 @@ class ComparisonService:
                 rubric.model_dump(mode="json") for rubric in source.pairwise_rubrics
             ],
             "candidate_mapping": reveal["mapping"],
+            "candidate_model_labels": reveal["model_labels"],
             "candidate_hashes": reveal["candidate_hashes"],
             "projection_issues": {
                 label: candidate.projection_issues
@@ -1373,19 +1531,345 @@ class ComparisonService:
                 bucket = aggregate.setdefault(
                     dim,
                     {
-                        "historical_database": 0,
-                        "new_extractor": 0,
                         "tie": 0,
                         "both_inadequate": 0,
                         "cannot_judge": 0,
                     },
                 )
                 for key, count in counts.items():
-                    bucket[key] += int(count)
+                    bucket[key] = bucket.get(key, 0) + int(count)
         return {
             "completed_count": len(completed),
             "pending_count": len(pending_ids),
             "pending_ids": pending_ids,
             "aggregate_preference_counts": aggregate,
             "comparisons": completed,
+        }
+
+    @staticmethod
+    def _bradley_terry_scores(
+        models: list[str], pair_wins: dict[tuple[str, str], float]
+    ) -> dict[str, float]:
+        """Compute regularized Bradley-Terry Elo-scale ratings (centered at 1000)."""
+
+        if not models:
+            return {}
+        if len(models) == 1:
+            return {models[0]: 1000.0}
+        # Mild Laplace prior (0.25 virtual tie per observed pair) prevents +/-inf on 100% wins.
+        strengths = {m: 1.0 for m in models}
+        totals: dict[tuple[str, str], float] = {}
+        for i in models:
+            for j in models:
+                if i < j:
+                    wij = pair_wins.get((i, j), 0.0)
+                    wji = pair_wins.get((j, i), 0.0)
+                    if wij + wji > 0:
+                        totals[(i, j)] = wij + wji + 0.5
+        if not totals:
+            return {m: 1000.0 for m in models}
+        for _ in range(60):
+            next_s: dict[str, float] = {}
+            for m in models:
+                wins = 0.0
+                denom = 0.0
+                for (i, j), n_ij in totals.items():
+                    if m not in (i, j):
+                        continue
+                    other = j if m == i else i
+                    wins += pair_wins.get((m, other), 0.0) + 0.25
+                    denom += n_ij / (strengths[m] + strengths[other])
+                next_s[m] = (wins / denom) if denom > 0 else 1.0
+            geo_mean = math.exp(
+                sum(math.log(max(v, 1e-9)) for v in next_s.values()) / len(next_s)
+            )
+            strengths = {m: v / geo_mean for m, v in next_s.items()}
+        return {
+            m: round(1000.0 + 400.0 * math.log10(max(v, 1e-9)), 1)
+            for m, v in strengths.items()
+        }
+
+    def admin_summary(self) -> dict[str, Any]:
+        """Return live unblinded study state, leaderboard, matrix, and timing diagnostics.
+
+        Intended strictly for authenticated administrators; never exposed to blinded
+        public or assigned reviewers.
+        """
+
+        all_ids = self.storage.list_ids()
+        model_stats: dict[str, dict[str, int]] = {}
+        pair_matrix: dict[tuple[str, str], dict[str, int]] = {}
+        pair_wins_bt: dict[tuple[str, str], float] = {}
+        dimension_counts: dict[str, dict[str, int]] = {}
+        participants: set[str] = set()
+        background_counts: dict[str, int] = {}
+        all_timings: list[float] = []
+        fast_votes = 0
+        total_votes = 0
+        public_count = 0
+        comparison_rows: list[dict[str, Any]] = []
+
+        for comparison_id in all_ids:
+            source = self.storage.load_source(comparison_id)
+            if source.public:
+                public_count += 1
+            label_a = source.candidates["A"].identity_label
+            label_b = source.candidates["B"].identity_label
+            for lbl in (label_a, label_b):
+                model_stats.setdefault(
+                    lbl,
+                    {
+                        "wins": 0,
+                        "losses": 0,
+                        "ties": 0,
+                        "both_inadequate": 0,
+                        "cannot_judge": 0,
+                        "appearances": 0,
+                    },
+                )
+            prefs = self.storage.list_preferences(comparison_id)
+            comp_wins = {label_a: 0, label_b: 0, "tie": 0, "both_inadequate": 0, "cannot_judge": 0}
+            comp_timings: list[float] = []
+            last_voted: datetime | None = None
+
+            for pref in prefs:
+                total_votes += 1
+                participants.add(pref.reviewer_id)
+                bg = pref.participant_background or "unspecified"
+                background_counts[bg] = background_counts.get(bg, 0) + 1
+                dur = (
+                    float(pref.elapsed_seconds)
+                    if pref.elapsed_seconds is not None
+                    else float(pref.active_seconds)
+                )
+                if dur > 0:
+                    all_timings.append(dur)
+                    comp_timings.append(dur)
+                    if dur < 15.0:
+                        fast_votes += 1
+                if last_voted is None or pref.submitted_at > last_voted:
+                    last_voted = pref.submitted_at
+
+                for dim, raw_choice in pref.preferences.model_dump().items():
+                    if raw_choice is None:
+                        continue
+                    resolved = self._resolve_choice_identity(
+                        source, pref, raw_choice, use_model_label=True
+                    )
+                    dim_bucket = dimension_counts.setdefault(dim, {})
+                    dim_bucket[resolved] = dim_bucket.get(resolved, 0) + 1
+
+                overall = self._resolve_choice_identity(
+                    source,
+                    pref,
+                    pref.preferences.overall_preference,
+                    use_model_label=True,
+                )
+                comp_wins[overall] = comp_wins.get(overall, 0) + 1
+                model_stats[label_a]["appearances"] += 1
+                model_stats[label_b]["appearances"] += 1
+
+                p_key = (min(label_a, label_b), max(label_a, label_b))
+                mat = pair_matrix.setdefault(
+                    p_key,
+                    {
+                        "left_model": p_key[0],
+                        "right_model": p_key[1],
+                        "left_wins": 0,
+                        "right_wins": 0,
+                        "ties": 0,
+                        "both_inadequate": 0,
+                        "cannot_judge": 0,
+                        "total_votes": 0,
+                    },
+                )
+                mat["total_votes"] += 1
+
+                if overall == label_a:
+                    model_stats[label_a]["wins"] += 1
+                    model_stats[label_b]["losses"] += 1
+                    pair_wins_bt[(label_a, label_b)] = (
+                        pair_wins_bt.get((label_a, label_b), 0.0) + 1.0
+                    )
+                    if label_a == p_key[0]:
+                        mat["left_wins"] += 1
+                    else:
+                        mat["right_wins"] += 1
+                elif overall == label_b:
+                    model_stats[label_b]["wins"] += 1
+                    model_stats[label_a]["losses"] += 1
+                    pair_wins_bt[(label_b, label_a)] = (
+                        pair_wins_bt.get((label_b, label_a), 0.0) + 1.0
+                    )
+                    if label_b == p_key[0]:
+                        mat["left_wins"] += 1
+                    else:
+                        mat["right_wins"] += 1
+                elif overall == "tie":
+                    model_stats[label_a]["ties"] += 1
+                    model_stats[label_b]["ties"] += 1
+                    pair_wins_bt[(label_a, label_b)] = (
+                        pair_wins_bt.get((label_a, label_b), 0.0) + 0.5
+                    )
+                    pair_wins_bt[(label_b, label_a)] = (
+                        pair_wins_bt.get((label_b, label_a), 0.0) + 0.5
+                    )
+                    mat["ties"] += 1
+                elif overall == "both_inadequate":
+                    model_stats[label_a]["both_inadequate"] += 1
+                    model_stats[label_b]["both_inadequate"] += 1
+                    mat["both_inadequate"] += 1
+                elif overall == "cannot_judge":
+                    model_stats[label_a]["cannot_judge"] += 1
+                    model_stats[label_b]["cannot_judge"] += 1
+                    mat["cannot_judge"] += 1
+
+            comparison_rows.append(
+                {
+                    "comparison_id": comparison_id,
+                    "paper_id": source.paper_id,
+                    "doi": source.doi,
+                    "title": source.title,
+                    "split": source.split,
+                    "public": source.public,
+                    "mode": source.mode,
+                    "model_a": label_a,
+                    "model_b": label_b,
+                    "origin_a": source.candidates["A"].origin,
+                    "origin_b": source.candidates["B"].origin,
+                    "vote_count": len(prefs),
+                    "wins_a": comp_wins.get(label_a, 0),
+                    "wins_b": comp_wins.get(label_b, 0),
+                    "ties": comp_wins.get("tie", 0),
+                    "both_inadequate": comp_wins.get("both_inadequate", 0),
+                    "cannot_judge": comp_wins.get("cannot_judge", 0),
+                    "median_seconds": round(median(comp_timings), 1)
+                    if comp_timings
+                    else None,
+                    "last_voted_at": last_voted.isoformat() if last_voted else None,
+                }
+            )
+
+        models = sorted(model_stats)
+        bt_scores = self._bradley_terry_scores(models, pair_wins_bt)
+        leaderboard: list[dict[str, Any]] = []
+        for m in models:
+            st = model_stats[m]
+            decided = st["wins"] + st["losses"]
+            win_rate = round(st["wins"] / decided, 4) if decided > 0 else None
+            non_loss_denom = decided + st["ties"]
+            score_rate = (
+                round((st["wins"] + 0.5 * st["ties"]) / non_loss_denom, 4)
+                if non_loss_denom > 0
+                else None
+            )
+            leaderboard.append(
+                {
+                    "model": m,
+                    **st,
+                    "decided": decided,
+                    "win_rate": win_rate,
+                    "score_rate": score_rate,
+                    "bradley_terry": bt_scores.get(m, 1000.0),
+                }
+            )
+        leaderboard.sort(
+            key=lambda row: (
+                -(row["bradley_terry"] or 0.0),
+                -(row["wins"] or 0),
+                row["model"],
+            )
+        )
+
+        return {
+            "generated_at": _now().isoformat(),
+            "totals": {
+                "total_comparisons": len(all_ids),
+                "public_comparisons": public_count,
+                "voted_comparisons": sum(1 for r in comparison_rows if r["vote_count"] > 0),
+                "total_votes": total_votes,
+                "unique_participants": len(participants),
+                "median_elapsed_seconds": round(median(all_timings), 1)
+                if all_timings
+                else None,
+                "mean_elapsed_seconds": round(sum(all_timings) / len(all_timings), 1)
+                if all_timings
+                else None,
+                "fast_votes_under_15s": fast_votes,
+            },
+            "background_counts": background_counts,
+            "leaderboard": leaderboard,
+            "pairwise_matrix": sorted(
+                pair_matrix.values(),
+                key=lambda row: (-row["total_votes"], row["left_model"], row["right_model"]),
+            ),
+            "dimension_counts": dimension_counts,
+            "comparisons": sorted(
+                comparison_rows,
+                key=lambda row: (-row["vote_count"], row["paper_id"], row["comparison_id"]),
+            ),
+        }
+
+    def admin_detail(
+        self,
+        comparison_id: str,
+        *,
+        blocks: list[EvidenceBlock] | None = None,
+    ) -> dict[str, Any]:
+        """Return unblinded side-by-side overview and every individual vote & timing."""
+
+        source = self.storage.load_source(comparison_id)
+        cand_a = source.candidates["A"]
+        cand_b = source.candidates["B"]
+        overview = self._overview_pair(source, cand_a, cand_b, blocks)
+        prefs = self.storage.list_preferences(comparison_id)
+        votes: list[dict[str, Any]] = []
+        for pref in prefs:
+            resolved_dims = {
+                dim: self._resolve_choice_identity(
+                    source, pref, choice, use_model_label=True
+                )
+                for dim, choice in pref.preferences.model_dump().items()
+                if choice is not None
+            }
+            votes.append(
+                {
+                    "reviewer_id": pref.reviewer_id,
+                    "participant_background": pref.participant_background,
+                    "opened_at": pref.opened_at.isoformat() if pref.opened_at else None,
+                    "submitted_at": pref.submitted_at.isoformat(),
+                    "active_seconds": pref.active_seconds,
+                    "elapsed_seconds": pref.elapsed_seconds,
+                    "pdf_page_views": pref.pdf_page_views,
+                    "citation_clicks": pref.citation_clicks,
+                    "section_toggles": pref.section_toggles,
+                    "confidence": pref.confidence,
+                    "rationale": pref.rationale,
+                    "resolved_preferences": resolved_dims,
+                    "raw_preferences": pref.preferences.model_dump(exclude_none=True),
+                }
+            )
+        return {
+            "comparison_id": comparison_id,
+            "paper_id": source.paper_id,
+            "doi": source.doi,
+            "license": source.license,
+            "split": source.split,
+            "title": source.title,
+            "public": source.public,
+            "mode": source.mode,
+            "candidates": {
+                "A": {
+                    "origin": cand_a.origin,
+                    "model_label": cand_a.identity_label,
+                    "common_sha256": cand_a.common_sha256,
+                },
+                "B": {
+                    "origin": cand_b.origin,
+                    "model_label": cand_b.identity_label,
+                    "common_sha256": cand_b.common_sha256,
+                },
+            },
+            "overview": overview,
+            "votes": votes,
         }

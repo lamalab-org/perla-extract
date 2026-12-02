@@ -263,9 +263,10 @@ def test_public_ab_end_to_end_captcha_blinding_and_isolation(tmp_path: Path) -> 
         handler_cls, "GET", "/api/public/comparisons", headers=auth_h
     )
     assert status == 200
-    assert [item["comparison_id"] for item in listing["comparisons"]] == [
-        "demo-ab-001"
-    ]
+    assert {item["comparison_id"] for item in listing["comparisons"]} == {
+        "demo-ab-001",
+        "demo-ab-002",
+    }
 
     # 6. Opening private comparison or private PDF via public API is forbidden
     status, _ = _call_json(

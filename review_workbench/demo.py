@@ -7,6 +7,7 @@ PDF and review state live in a temporary directory removed when the server stops
 from __future__ import annotations
 
 import json
+import os
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -151,12 +152,65 @@ def create_demo(root: Path) -> ReviewApplication:
             "paper_id": PAPER_ID,
             "doi": "10.0000/synthetic-ui-demo",
             "license": "CC-BY-4.0",
-            "title": "Synthetic A/B demo: compare two anonymized extractions",
+            "title": "Synthetic A/B demo: Perovskite DB vs. LLM extraction",
             "split": "dev",
             "historical": historical_demo,
             "extracted": study.model_dump(mode="json"),
             "reviewer_ids": ["local-reviewer"],
             "randomization_seed": "demo-seed",
+            "mode": "direct_ab",
+            "public": True,
+        }
+    )
+    study_beta = study.model_copy(
+        update={
+            "individual_devices": [
+                IndividualDevice(
+                    device_id="champion",
+                    family_id="alternative",
+                    label="Champion cell",
+                    variant=None,
+                    champion_status="yes",
+                    selection_basis="champion",
+                    evidence=[citation],
+                )
+            ],
+            "performance_observations": [
+                PerformanceObservation(
+                    observation_id="reverse-scan",
+                    device_id="champion",
+                    measurement_type="jv_scan",
+                    scan_direction="reverse",
+                    metrics=[
+                        ReportedValue(
+                            name="PCE",
+                            raw_value="20%",
+                            value_number=20,
+                            unit="%",
+                            evidence=[citation],
+                        )
+                    ],
+                    evidence=[citation],
+                )
+            ],
+        }
+    )
+    application.create_comparison(
+        {
+            "comparison_id": "demo-ab-002",
+            "paper_id": PAPER_ID,
+            "doi": "10.0000/synthetic-ui-demo",
+            "license": "CC-BY-4.0",
+            "title": "Synthetic A/B demo: model-vs-model with citations",
+            "split": "dev",
+            "left_payload": study.model_dump(mode="json"),
+            "left_origin": "new_extractor",
+            "left_label": "model-alpha",
+            "right_payload": study_beta.model_dump(mode="json"),
+            "right_origin": "new_extractor",
+            "right_label": "model-beta",
+            "reviewer_ids": ["local-reviewer"],
+            "randomization_seed": "demo-seed-models",
             "mode": "direct_ab",
             "public": True,
         }
@@ -180,14 +234,27 @@ def main(port: int, public_ab: bool) -> None:
     with TemporaryDirectory(prefix="perla-review-demo-") as directory:
         application = create_demo(Path(directory))
         public_sessions = PublicSessionManager(enabled=public_ab) if public_ab else None
+        demo_admin_token = (
+            os.environ.get("AB_ADMIN_TOKEN", "").strip() or "demo-admin"
+            if public_ab
+            else None
+        )
         server = ThreadingHTTPServer(
             ("127.0.0.1", port),
-            make_handler(application, public_sessions=public_sessions),
+            make_handler(
+                application,
+                public_sessions=public_sessions,
+                admin_token=demo_admin_token,
+            ),
         )
         click.echo(f"Synthetic review workspace: http://127.0.0.1:{server.server_port}")
         if public_ab:
             click.echo(
                 f"Public loginless A/B study: http://127.0.0.1:{server.server_port}/compare"
+            )
+            click.echo(
+                f"Admin live dashboard:       http://127.0.0.1:{server.server_port}/compare-admin"
+                f" (token: {demo_admin_token})"
             )
         click.echo(
             "Open Records. Correct Champion cell's linked family to Alternative;"
