@@ -1,0 +1,726 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "F4-TCNQ"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 18.4,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.2,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.1,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 75.0
+      },
+      "active_area": {
+        "value": 0.08,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 30.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: F4-TCNQ"
+        },
+        {
+          "name": "C60",
+          "thickness": {
+            "value": 20.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "thickness": {
+            "value": 8.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cu",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "F4-TCNQ"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 19.1,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.4,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.08,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 79.0
+      },
+      "active_area": {
+        "value": 0.08,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 30.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: F4-TCNQ"
+        },
+        {
+          "name": "C60",
+          "thickness": {
+            "value": 20.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "thickness": {
+            "value": 8.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cu",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "F4-TCNQ"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 16.7,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 21.9,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.08,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 71.0
+      },
+      "active_area": {
+        "value": 0.08,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 30.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: F4-TCNQ"
+        },
+        {
+          "name": "C60",
+          "thickness": {
+            "value": 20.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "thickness": {
+            "value": 8.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cu",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "F4-TCNQ"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 20.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.7,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.1,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 81.0
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.08,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 30.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: F4-TCNQ"
+        },
+        {
+          "name": "C60",
+          "thickness": {
+            "value": 20.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "thickness": {
+            "value": 8.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cu",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 11.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 19.7,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.0,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 56.0
+      },
+      "active_area": {
+        "value": 0.08,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 30.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "C60",
+          "thickness": {
+            "value": 20.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "thickness": {
+            "value": 8.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cu",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

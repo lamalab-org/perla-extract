@@ -8,6 +8,36 @@
   <link rel="stylesheet" href="/comparison.css" />
 </head>
 <body>
+  <section id="public-gate" class="auth-gate" hidden>
+    <div class="auth-card public-card">
+      <span class="eyebrow">PERLA · Open Community Study</span>
+      <h1 id="public-title">Perovskite Extraction A/B Study</h1>
+      <p class="public-lead">
+        Help benchmark automated literature extraction against human-curated records from the Perovskite Database.
+        Inspect an open-access paper alongside two anonymized extractions (<strong>A</strong> and <strong>B</strong>) and vote for the one you would rather use.
+      </p>
+      <div class="public-highlights">
+        <span>~2 min per paper</span>
+        <span>No login · 100% anonymous</span>
+        <span>CC-BY open-access papers</span>
+      </div>
+      <div class="bg-picker">
+        <span class="bg-picker-label">Your background <small>(optional — helps us stratify results)</small></span>
+        <div id="public-bg-choices" class="bg-choices" role="radiogroup" aria-label="Participant background">
+          <button type="button" data-bg="pv_researcher">PV / perovskite researcher</button>
+          <button type="button" data-bg="materials_scientist">Materials / chemistry</button>
+          <button type="button" data-bg="student">Student</button>
+          <button type="button" data-bg="other">Other</button>
+        </div>
+      </div>
+      <div id="turnstile-wrap" class="turnstile-wrap" hidden>
+        <div id="turnstile-container"></div>
+      </div>
+      <button id="public-start-btn" type="button" class="primary public-start-btn">Start comparing →</button>
+      <p id="public-status" role="alert"></p>
+    </div>
+  </section>
+
   <section id="auth-gate" class="auth-gate" hidden>
     <div class="auth-card">
       <span class="eyebrow">PERLA</span>
@@ -37,7 +67,7 @@
       </div>
       <div class="header-actions">
         <span id="batch-progress" class="progress-pill">0 / 0 voted</span>
-        <a class="button-link" href="/review">Ground-truth review</a>
+        <a id="review-nav-link" class="button-link" href="/review">Ground-truth review</a>
         <button id="open-import" type="button" hidden>Add paper</button>
         <button id="download-all" type="button" hidden>Export results</button>
         <span id="reviewer" class="pill">Connecting…</span>
@@ -48,7 +78,7 @@
     <main id="comparison-shell" class="comparison-shell">
       <aside id="comparison-list-panel" class="comparison-list-panel">
         <div class="sidebar-head">
-          <h2>Assigned papers</h2>
+          <h2 id="sidebar-heading">Assigned papers</h2>
           <p class="muted">Compare Extraction A and Extraction B against the paper. Sources are randomized and hidden.</p>
         </div>
         <div id="comparison-list" class="paper-list"></div>
@@ -65,6 +95,7 @@
             <h2 id="comparison-title"></h2>
             <div class="ab-paper-meta">
               <a id="comparison-doi" target="_blank" rel="noopener noreferrer" hidden></a>
+              <span id="comparison-license" class="license-pill" hidden></span>
               <span id="comparison-meta" class="muted"></span>
             </div>
           </div>

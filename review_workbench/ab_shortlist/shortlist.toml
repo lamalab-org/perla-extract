@@ -1,0 +1,196 @@
+# Curated CC-BY Open Access shortlist of human-extracted papers from the
+# original Perovskite Solar Cells Database (Jacobsson et al., 2022, NOMAD).
+#
+# Every paper below is:
+#   - Verified CC-BY Open Access (safe to display publicly in a global A/B web app)
+#   - Part of the original human-curated Perovskite Database (14 distinct human curators)
+#   - Sized at 3-9 extracted cells per paper for focused ~2 min expert comparison
+#   - Stratified across architectures (n-i-p, p-i-n, HTL-free/carbon), compositions
+#     (triple-cation, FA, 2D/3D, all-inorganic Cs, Pb-Sn, lead-free Sn, MAPbI3),
+#     stability reporting, and 6 open-access journals.
+#
+# Fetch/refresh the historical human JSONs from NOMAD:
+#   python -m review_workbench.perovskite_db shortlist review_workbench/ab_shortlist/shortlist.toml
+
+study_name = "perla-vs-perovskite-db-ccby-v1"
+license_requirement = "cc-by"
+
+[[papers]]
+doi = "10.1038/s41467-019-10985-5"
+title = "Atomic-level passivation mechanism of ammonium salts enabling highly efficient perovskite solar cells"
+journal = "Nature Communications"
+year = 2019
+license = "cc-by"
+category = "triple_cation_nip"
+oa_url = "https://www.nature.com/articles/s41467-019-10985-5.pdf"
+has_stability = true
+
+[[papers]]
+doi = "10.1038/s41467-019-08507-4"
+title = "Strain engineering in perovskite solar cells and its impacts on carrier dynamics"
+journal = "Nature Communications"
+year = 2019
+license = "cc-by"
+category = "triple_cation_nip"
+oa_url = "https://www.nature.com/articles/s41467-019-08507-4.pdf"
+has_stability = false
+
+[[papers]]
+doi = "10.1038/s41467-018-05531-8"
+title = "Dipolar cations confer defect tolerance in wide-bandgap metal halide perovskites"
+journal = "Nature Communications"
+year = 2018
+license = "cc-by"
+category = "wide_bandgap_triple_cation"
+oa_url = "https://www.nature.com/articles/s41467-018-05531-8.pdf"
+has_stability = false
+
+[[papers]]
+doi = "10.1038/ncomms16045"
+title = "Meniscus-assisted solution printing of large-grained perovskite films for high-efficiency solar cells"
+journal = "Nature Communications"
+year = 2017
+license = "cc-by"
+category = "mixed_nip_pin_fa"
+oa_url = "https://www.nature.com/articles/ncomms16045.pdf"
+has_stability = false
+
+[[papers]]
+doi = "10.1002/advs.201901591"
+title = "Template-Assisted Formation of High-Quality alpha-Phase HC(NH2)2PbI3 Perovskite Solar Cells"
+journal = "Advanced Science"
+year = 2019
+license = "cc-by"
+category = "fa_nip"
+oa_url = "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/advs.201901591"
+has_stability = false
+
+[[papers]]
+doi = "10.1002/advs.201802223"
+title = "Superior Stability and Efficiency Over 20% Perovskite Solar Cells Achieved by a Novel Molecularly Engineered Rutin-AgNPs/Thiophene Copolymer"
+journal = "Advanced Science"
+year = 2019
+license = "cc-by"
+category = "fa_nip_stability"
+oa_url = "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/advs.201802223"
+has_stability = true
+
+[[papers]]
+doi = "10.1038/s41467-019-08843-5"
+title = "Tailoring vertical phase distribution of quasi-two-dimensional perovskite films via surface modification of hole-transporting layer"
+journal = "Nature Communications"
+year = 2019
+license = "cc-by"
+category = "quasi_2d_3d_pin"
+oa_url = "https://www.nature.com/articles/s41467-019-08843-5.pdf"
+has_stability = false
+
+[[papers]]
+doi = "10.1002/advs.201900548"
+title = "Benefiting from Spontaneously Generated 2D/3D Bulk-Heterojunctions in Ruddlesden-Popper Perovskite by Incorporation of S-Bearing Spacer Cation"
+journal = "Advanced Science"
+year = 2019
+license = "cc-by"
+category = "quasi_2d_3d_pin"
+oa_url = "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/advs.201900548"
+has_stability = true
+
+[[papers]]
+doi = "10.1038/s41467-019-12678-5"
+title = "Ba-induced phase segregation and band gap reduction in mixed-halide inorganic perovskite solar cells"
+journal = "Nature Communications"
+year = 2019
+license = "cc-by"
+category = "inorganic_cs_nip"
+oa_url = "https://www.nature.com/articles/s41467-019-12678-5.pdf"
+has_stability = true
+
+[[papers]]
+doi = "10.1063/5.0011918"
+title = "Redox-inactive samarium(III) acetylacetonate as dopant enabling cation substitution and interfacial passivation for efficient and stable CsPbI2Br perovskite solar cells"
+journal = "APL Materials"
+year = 2020
+license = "cc-by"
+category = "inorganic_cs_pin"
+oa_url = "https://doi.org/10.1063/5.0011918"
+has_stability = true
+
+[[papers]]
+doi = "10.1039/c9ra06363c"
+title = "Highly crystalline CsPbI2Br films for efficient perovskite solar cells via compositional engineering"
+journal = "RSC Advances"
+year = 2019
+license = "cc-by"
+category = "inorganic_cs_pin"
+oa_url = "https://pubs.rsc.org/en/content/articlepdf/2019/ra/c9ra06363c"
+has_stability = true
+
+[[papers]]
+doi = "10.1038/s41467-019-13908-6"
+title = "Sub-1.4eV bandgap inorganic perovskite solar cells with long-term stability"
+journal = "Nature Communications"
+year = 2020
+license = "cc-by"
+category = "pb_sn_inorganic_pin"
+oa_url = "https://www.nature.com/articles/s41467-019-13908-6.pdf"
+has_stability = true
+
+[[papers]]
+doi = "10.1002/advs.201800793"
+title = "Management of Crystallization Kinetics for Efficient and Stable Low-Dimensional Ruddlesden-Popper (LDRP) Lead-Free Perovskite Solar Cells"
+journal = "Advanced Science"
+year = 2018
+license = "cc-by"
+category = "lead_free_sn_pin"
+oa_url = "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/advs.201800793"
+has_stability = true
+
+[[papers]]
+doi = "10.1038/s41467-019-12613-8"
+title = "Reconfiguration of interfacial energy band structure for high-performance inverted structure perovskite solar cells"
+journal = "Nature Communications"
+year = 2019
+license = "cc-by"
+category = "mapbi3_pin"
+oa_url = "https://www.nature.com/articles/s41467-019-12613-8.pdf"
+has_stability = false
+
+[[papers]]
+doi = "10.1038/s41467-018-04028-8"
+title = "Molecular doping enabled scalable blading of efficient hole-transport-layer-free perovskite solar cells"
+journal = "Nature Communications"
+year = 2018
+license = "cc-by"
+category = "htl_free_pin"
+oa_url = "https://www.nature.com/articles/s41467-018-04028-8.pdf"
+has_stability = false
+
+[[papers]]
+doi = "10.1038/s41598-018-19612-7"
+title = "Highly efficient and stable inverted perovskite solar cell employing PEDOT:GO composite layer as a hole transport layer"
+journal = "Scientific Reports"
+year = 2018
+license = "cc-by"
+category = "mapbbri_pin"
+oa_url = "https://www.nature.com/articles/s41598-018-19612-7.pdf"
+has_stability = true
+
+[[papers]]
+doi = "10.1021/acsomega.9b02934"
+title = "Performance of WO3-Incorporated Carbon Electrodes for Ambient Mesoscopic Perovskite Solar Cells"
+journal = "ACS Omega"
+year = 2019
+license = "cc-by"
+category = "carbon_electrode_nip"
+oa_url = "https://doi.org/10.1021/acsomega.9b02934"
+has_stability = true
+
+[[papers]]
+doi = "10.1038/ncomms12305"
+title = "Facile fabrication of large-grain CH3NH3PbI3-xBrx films for high-efficiency solar cells via CH3NH3Br-selective Ostwald ripening"
+journal = "Nature Communications"
+year = 2016
+license = "cc-by"
+category = "mapbbri_nip"
+oa_url = "https://www.nature.com/articles/ncomms12305.pdf"
+has_stability = false

@@ -1,0 +1,675 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 7.95,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 16.4,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.801,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 60.5
+      },
+      "number_devices": 5,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 500.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        },
+        "humidity": {
+          "value": 50.0,
+          "unit": "%"
+        },
+        "temperature": {
+          "value": 25.0,
+          "unit": "°C"
+        },
+        "PCE_T80": {
+          "value": 200.0,
+          "unit": "h"
+        },
+        "PCE_at_the_start_of_the_experiment": {
+          "value": 7.95,
+          "unit": "%"
+        },
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": {
+          "value": 3.5,
+          "unit": "%"
+        },
+        "potential_bias": "Open circuit"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI"
+        },
+        {
+          "name": "Al2O3-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Drop-infiltration",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 50.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Carbon; WO3-np",
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Screen printing",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: WO3-np"
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 10.3,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 21.1,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.842,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 58.0
+      },
+      "number_devices": 5,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 500.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        },
+        "humidity": {
+          "value": 50.0,
+          "unit": "%"
+        },
+        "temperature": {
+          "value": 25.0,
+          "unit": "°C"
+        },
+        "PCE_T80": {
+          "value": 300.0,
+          "unit": "h"
+        },
+        "PCE_at_the_start_of_the_experiment": {
+          "value": 10.3,
+          "unit": "%"
+        },
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": {
+          "value": 6.5,
+          "unit": "%"
+        },
+        "potential_bias": "Open circuit"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI"
+        },
+        {
+          "name": "Al2O3-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Drop-infiltration",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 50.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Carbon; WO3-np",
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Screen printing",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: WO3-np"
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 9.15,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 19.3,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.84,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 56.0
+      },
+      "number_devices": 5,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 500.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        },
+        "humidity": {
+          "value": 50.0,
+          "unit": "%"
+        },
+        "temperature": {
+          "value": 25.0,
+          "unit": "°C"
+        },
+        "PCE_T80": {
+          "value": 400.0,
+          "unit": "h"
+        },
+        "PCE_at_the_start_of_the_experiment": {
+          "value": 9.15,
+          "unit": "%"
+        },
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": {
+          "value": 7.0,
+          "unit": "%"
+        },
+        "potential_bias": "Open circuit"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI"
+        },
+        {
+          "name": "Al2O3-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Drop-infiltration",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 50.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Carbon; WO3-np",
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Screen printing",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: WO3-np"
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 7.4,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 15.16,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.789,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 62.0
+      },
+      "number_devices": 5,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI"
+        },
+        {
+          "name": "Al2O3-mp",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Drop-infiltration",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 50.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Carbon",
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Screen printing",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

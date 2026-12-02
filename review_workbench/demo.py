@@ -150,6 +150,7 @@ def create_demo(root: Path) -> ReviewApplication:
             "comparison_id": "demo-ab-001",
             "paper_id": PAPER_ID,
             "doi": "10.0000/synthetic-ui-demo",
+            "license": "CC-BY-4.0",
             "title": "Synthetic A/B demo: compare two anonymized extractions",
             "split": "dev",
             "historical": historical_demo,
@@ -157,6 +158,7 @@ def create_demo(root: Path) -> ReviewApplication:
             "reviewer_ids": ["local-reviewer"],
             "randomization_seed": "demo-seed",
             "mode": "direct_ab",
+            "public": True,
         }
     )
     return application
@@ -164,13 +166,29 @@ def create_demo(root: Path) -> ReviewApplication:
 
 @click.command()
 @click.option("--port", default=8765, type=click.IntRange(0, 65535), show_default=True)
-def main(port: int) -> None:
+@click.option(
+    "--public-ab",
+    is_flag=True,
+    default=False,
+    help="Enable public loginless A/B participation mode on /compare.",
+)
+def main(port: int, public_ab: bool) -> None:
     """Launch a disposable local review workspace with synthetic source evidence."""
+
+    from review_workbench.public_ab import PublicSessionManager
 
     with TemporaryDirectory(prefix="perla-review-demo-") as directory:
         application = create_demo(Path(directory))
-        server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(application))
+        public_sessions = PublicSessionManager(enabled=public_ab) if public_ab else None
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", port),
+            make_handler(application, public_sessions=public_sessions),
+        )
         click.echo(f"Synthetic review workspace: http://127.0.0.1:{server.server_port}")
+        if public_ab:
+            click.echo(
+                f"Public loginless A/B study: http://127.0.0.1:{server.server_port}/compare"
+            )
         click.echo(
             "Open Records. Correct Champion cell's linked family to Alternative;"
         )

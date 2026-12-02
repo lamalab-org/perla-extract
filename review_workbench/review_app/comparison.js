@@ -1,8 +1,21 @@
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = "review-token";
+const PUBLIC_TOKEN_KEY = "perla-public-ab-token";
+const BG_LABELS = {
+  pv_researcher: "PV researcher",
+  materials_scientist: "Materials / chem",
+  student: "Student",
+  other: "Community",
+};
 
 const state = {
   authMode: "local",
+  publicMode: false,
+  publicConfig: null,
+  publicParticipant: null,
+  publicBackground: null,
+  turnstileToken: "",
+  turnstileWidgetId: null,
   clerk: null,
   clerkListenerAdded: false,
   starting: false,
@@ -25,6 +38,10 @@ const state = {
 };
 
 async function headers(extra = {}) {
+  if (state.publicMode) {
+    const pub = localStorage.getItem(PUBLIC_TOKEN_KEY);
+    return pub ? { ...extra, Authorization: `Bearer ${pub}` } : extra;
+  }
   const local = localStorage.getItem(TOKEN_KEY);
   if (local) return { ...extra, Authorization: `Bearer ${local}` };
   const token = await state.clerk?.session?.getToken();
@@ -107,8 +124,54 @@ function showAuthenticationError(error) {
 }
 
 function showComparison() {
+  $("public-gate").hidden = true;
   $("auth-gate").hidden = true;
   $("comparison-app").hidden = false;
+}
+
+async function showPublicGate(message = "") {
+  $("comparison-app").hidden = true;
+  $("auth-gate").hidden = true;
+  $("public-gate").hidden = false;
+  if (state.publicConfig?.study_title) {
+    $("public-title").textContent = state.publicConfig.study_title;
+  }
+  $("public-status").textContent = message;
+  const requiresCaptcha = Boolean(state.publicConfig?.captcha_required && state.publicConfig?.turnstile_site_key);
+  $("turnstile-wrap").hidden = !requiresCaptcha;
+  $("public-start-btn").disabled = requiresCaptcha && !state.turnstileToken;
+  if (requiresCaptcha) {
+    if (!window.turnstile) {
+      await loadScript("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit", { async: "true", defer: "true" });
+    }
+    if (window.turnstile && state.turnstileWidgetId === null) {
+      state.turnstileWidgetId = window.turnstile.render("#turnstile-container", {
+        sitekey: state.publicConfig.turnstile_site_key,
+        callback: (token) => {
+          state.turnstileToken = token;
+          $("public-start-btn").disabled = false;
+          $("public-status").textContent = "";
+        },
+        "expired-callback": () => {
+          state.turnstileToken = "";
+          $("public-start-btn").disabled = true;
+        },
+      });
+    }
+  }
+}
+
+function applyPublicChrome() {
+  $("review-nav-link").hidden = true;
+  $("open-import").hidden = true;
+  $("download-all").hidden = true;
+  $("download-analysis").hidden = true;
+  $("sign-out").hidden = true;
+  $("sidebar-heading").textContent = "Open-access papers";
+  const bg = state.publicParticipant?.background;
+  $("reviewer").textContent = bg && BG_LABELS[bg]
+    ? `${BG_LABELS[bg]} · Anonymous`
+    : "Anonymous participant";
 }
 
 function resetVoteState() {
@@ -135,6 +198,40 @@ function clearComparison() {
 }
 
 async function initializeAuth() {
+  const forceStaff = new URLSearchParams(window.location.search).get("staff") === "1";
+  if (!forceStaff) {
+    try {
+      const pubResp = await fetch("/api/public/config");
+      if (pubResp.ok) {
+        const pubCfg = await pubResp.json();
+        if (pubCfg.enabled) {
+          state.publicMode = true;
+          state.publicConfig = pubCfg;
+          if (localStorage.getItem(PUBLIC_TOKEN_KEY)) {
+            try {
+              const listing = await request("/api/public/comparisons");
+              state.publicParticipant = listing.participant;
+              state.assignments = listing.comparisons;
+              showComparison();
+              applyPublicChrome();
+              return true;
+            } catch (error) {
+              if (error.status === 401) {
+                localStorage.removeItem(PUBLIC_TOKEN_KEY);
+              } else {
+                throw error;
+              }
+            }
+          }
+          await showPublicGate();
+          return false;
+        }
+      }
+    } catch {
+      // Fall through to normal workbench auth when public config is unavailable
+    }
+  }
+  state.publicMode = false;
   const response = await fetch("/api/auth/config");
   if (!response.ok) throw new Error("The sign-in service is temporarily unavailable.");
   const config = await response.json();
@@ -183,7 +280,9 @@ async function startComparison() {
   state.starting = true;
   try {
     if (!await initializeAuth()) return;
-    state.assignments = (await request("/api/comparisons")).comparisons;
+    if (!state.publicMode) {
+      state.assignments = (await request("/api/comparisons")).comparisons;
+    }
     renderList();
     // Auto-open the first unreviewed assigned paper so scientists land directly in the A/B view
     const firstPending = state.assignments.find((a) => a.assigned && a.status !== "complete")
@@ -655,8 +754,9 @@ async function loadPdf() {
       split: state.current.split,
       scale: state.zoom.toFixed(2),
     });
+    const pdfEndpoint = state.publicMode ? "/api/public/pdf-page" : "/api/pdf-page";
     const response = await fetch(
-      `/api/pdf-page/${encodeURIComponent(state.current.paper_id)}?${query}`,
+      `${pdfEndpoint}/${encodeURIComponent(state.current.paper_id)}?${query}`,
       { headers: await headers() }
     );
     if (!response.ok) {
@@ -678,7 +778,10 @@ async function loadPdf() {
 async function openComparison(id) {
   $("save-state").textContent = "Loading…";
   try {
-    state.current = await request(`/api/pairwise-comparisons/${encodeURIComponent(id)}`);
+    const endpoint = state.publicMode
+      ? `/api/public/comparisons/${encodeURIComponent(id)}`
+      : `/api/pairwise-comparisons/${encodeURIComponent(id)}`;
+    state.current = await request(endpoint);
     state.source = "main";
     state.page = 1;
     state.activeSeconds = state.current.review?.active_seconds || 0;
@@ -696,8 +799,16 @@ async function openComparison(id) {
       $("comparison-doi").hidden = true;
       $("comparison-meta").textContent = state.current.paper_id;
     }
+    if (state.current.license) {
+      $("comparison-license").textContent = state.current.license.toUpperCase();
+      $("comparison-license").hidden = false;
+    } else {
+      $("comparison-license").hidden = true;
+    }
     const listEntry = state.assignments.find((item) => item.comparison_id === id);
-    $("download-analysis").hidden = !(state.user.role === "admin" && listEntry?.batch_ready);
+    $("download-analysis").hidden = Boolean(
+      state.publicMode || !(state.user?.role === "admin" && listEntry?.batch_ready)
+    );
     hydrateVote(state.current.review);
     renderCandidates();
     renderList();
@@ -713,8 +824,11 @@ async function submitVote() {
   $("submit-vote").disabled = true;
   $("save-state").textContent = "Saving vote…";
   try {
+    const voteEndpoint = state.publicMode
+      ? `/api/public/comparisons/${encodeURIComponent(state.current.comparison_id)}/vote`
+      : `/api/pairwise-preference-reviews/${encodeURIComponent(state.current.comparison_id)}`;
     const saved = await request(
-      `/api/pairwise-preference-reviews/${encodeURIComponent(state.current.comparison_id)}`,
+      voteEndpoint,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -726,11 +840,14 @@ async function submitVote() {
       }
     );
     state.current.review = saved;
-    state.assignments = (await request("/api/comparisons")).comparisons;
+    const listEndpoint = state.publicMode ? "/api/public/comparisons" : "/api/comparisons";
+    state.assignments = (await request(listEndpoint)).comparisons;
     hydrateVote(saved);
     renderList();
     const listEntry = state.assignments.find((i) => i.comparison_id === state.current.comparison_id);
-    $("download-analysis").hidden = !(state.user.role === "admin" && listEntry?.batch_ready);
+    $("download-analysis").hidden = Boolean(
+      state.publicMode || !(state.user?.role === "admin" && listEntry?.batch_ready)
+    );
   } catch (error) {
     $("save-state").textContent = error.message;
     syncVoteHighlight();
@@ -824,6 +941,44 @@ $("import-form").onsubmit = async (event) => {
     $("import-dialog").close();
   } catch (error) {
     $("import-status").textContent = error.message;
+  }
+};
+
+$("public-bg-choices").addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-bg]");
+  if (!btn) return;
+  const chosen = btn.dataset.bg;
+  state.publicBackground = state.publicBackground === chosen ? null : chosen;
+  $("public-bg-choices").querySelectorAll("button[data-bg]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.bg === state.publicBackground);
+    el.setAttribute("aria-pressed", String(el.dataset.bg === state.publicBackground));
+  });
+});
+
+$("public-start-btn").onclick = async () => {
+  $("public-start-btn").disabled = true;
+  $("public-status").textContent = "Starting anonymous session…";
+  try {
+    const response = await fetch("/api/public/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        turnstile_token: state.turnstileToken,
+        background: state.publicBackground,
+      }),
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Could not start session.");
+    localStorage.setItem(PUBLIC_TOKEN_KEY, payload.token);
+    state.publicParticipant = payload.participant;
+    await startComparison();
+  } catch (error) {
+    $("public-status").textContent = error.message;
+    $("public-start-btn").disabled = false;
+    if (window.turnstile && state.turnstileWidgetId !== null) {
+      window.turnstile.reset(state.turnstileWidgetId);
+      state.turnstileToken = "";
+    }
   }
 };
 

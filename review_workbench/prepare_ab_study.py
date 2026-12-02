@@ -29,6 +29,7 @@ class ABPaperItem(BaseModel):
     paper_id: str | None = None
     comparison_id: str | None = None
     title: str | None = None
+    license: str | None = None
     pdf: str
     supplement: str | None = None
     historical_json: str
@@ -43,7 +44,8 @@ class ABStudyConfig(BaseModel):
     pdf_dir: str = "review_pdfs"
     data_dir: str = "review_data"
     split: Literal["calibration", "dev", "test"] = "dev"
-    reviewer_ids: list[str] = Field(min_length=1)
+    public: bool = False
+    reviewer_ids: list[str] = Field(default_factory=list)
     randomization_seed: str = Field(min_length=4)
     papers: list[ABPaperItem] = Field(min_length=1)
 
@@ -104,6 +106,7 @@ def prepare_ab_study(manifest_path: Path) -> dict[str, object]:
                 "comparison_id": comparison_id,
                 "paper_id": paper_id,
                 "doi": item.doi,
+                "license": item.license,
                 "title": title,
                 "split": cfg.split,
                 "historical": historical,
@@ -111,6 +114,7 @@ def prepare_ab_study(manifest_path: Path) -> dict[str, object]:
                 "reviewer_ids": cfg.reviewer_ids,
                 "randomization_seed": cfg.randomization_seed,
                 "mode": "direct_ab",
+                "public": cfg.public,
             }
         )
         created.append(res)

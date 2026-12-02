@@ -1,0 +1,402 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 15.1,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 21.05,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.046,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 71.6
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: F4-TCNQ"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating >> Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  },
+                  {
+                    "name": "DMSO >> IPA"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBB-3N",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Al",
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 20.4,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 23.46,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.105,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 81.4
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: F4-TCNQ"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating >> Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  },
+                  {
+                    "name": "DMSO >> IPA"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBB-3N-3I",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Al",
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "MAPbI3",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "3.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.6,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 17.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.61,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.068,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 73.3
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: F4-TCNQ"
+        },
+        {
+          "name": "MAPbI3",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating >> Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 1.0
+                  },
+                  {
+                    "name": "DMSO >> IPA"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Al",
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

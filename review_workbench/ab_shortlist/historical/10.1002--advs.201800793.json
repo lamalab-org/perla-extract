@@ -1,0 +1,462 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "BA2MA23Sn4I13",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "2D",
+        "b_ions": [
+          {
+            "abbreviation": "Sn",
+            "common_name": "tin(2+)",
+            "molecular_formula": "Sn2+",
+            "coefficient": "4.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "13.0"
+          }
+        ],
+        "additives": {
+          "abbreviation": "SnF2"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 3.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 21.87,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.38,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 48.0
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.05,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 2400.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 0.0,
+          "unit": "mW cm^-2"
+        },
+        "humidity": {
+          "value": 0.0,
+          "unit": "%"
+        },
+        "temperature": {
+          "value": 25.0,
+          "unit": "°C"
+        },
+        "PCE_at_the_start_of_the_experiment": {
+          "value": 3.0,
+          "unit": "%"
+        },
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": {
+          "value": 3.0,
+          "unit": "%"
+        },
+        "potential_bias": "Open circuit"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PEDOT:PSS",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BA2MA23Sn4I13",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 80.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 2.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: SnF2"
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "LiF",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Al",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "BA2MA23Sn4I13",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "2D",
+        "b_ions": [
+          {
+            "abbreviation": "Sn",
+            "common_name": "tin(2+)",
+            "molecular_formula": "Sn2+",
+            "coefficient": "4.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "13.0"
+          }
+        ],
+        "additives": {
+          "abbreviation": "SnF2"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 0.44,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 8.14,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.16,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 32.7
+      },
+      "active_area": {
+        "value": 0.05,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PEDOT:PSS",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BA2MA23Sn4I13",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 80.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 2.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: SnF2"
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "LiF",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Al",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "BA2MA23Sn4I13",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "2D",
+        "b_ions": [
+          {
+            "abbreviation": "Sn",
+            "common_name": "tin(2+)",
+            "molecular_formula": "Sn2+",
+            "coefficient": "4.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "13.0"
+          }
+        ],
+        "additives": {
+          "abbreviation": "SnF2"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 2.08,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 16.37,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.26,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 47.9
+      },
+      "active_area": {
+        "value": 0.05,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PEDOT:PSS",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BA2MA23Sn4I13",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 80.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 2.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "Methylammonium acetate",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: SnF2"
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "LiF",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Al",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

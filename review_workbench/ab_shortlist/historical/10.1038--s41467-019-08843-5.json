@@ -1,0 +1,668 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "BA2Cs0.15MA2.85Pb4I13",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "2D",
+        "a_ions": [
+          {
+            "abbreviation": "BA",
+            "common_name": "butylazanium",
+            "molecular_formula": "C4H12N+",
+            "coefficient": "2.0"
+          },
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.15"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "2.85"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "4.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "13.0"
+          }
+        ]
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 10.96,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 16.66,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.96,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 68.5
+      },
+      "number_devices": 55,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "active_area": {
+        "value": 0.0409999999999999,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PEDOT:PSS",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BA2Cs0.15MA2.85Pb4I13",
+          "thickness": {
+            "value": 400.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 10.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.3
+                  },
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 0.7
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 120.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "BA2Cs0.15MA2.85Pb4I13",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "2D",
+        "a_ions": [
+          {
+            "abbreviation": "BA",
+            "common_name": "butylazanium",
+            "molecular_formula": "C4H12N+",
+            "coefficient": "2.0"
+          },
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.15"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "2.85"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "4.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "13.0"
+          }
+        ]
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 13.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 17.08,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.11,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 72.5
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.0409999999999999,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PEDOT:PSS",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "4-bromobenzenediazonium tetrafluoroborate",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BA2Cs0.15MA2.85Pb4I13",
+          "thickness": {
+            "value": 400.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 10.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.3
+                  },
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 0.7
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 120.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "BA2Cs0.15MA2.85Pb4I13",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "2D",
+        "a_ions": [
+          {
+            "abbreviation": "BA",
+            "common_name": "butylazanium",
+            "molecular_formula": "C4H12N+",
+            "coefficient": "2.0"
+          },
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.15"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "2.85"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "4.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "13.0"
+          }
+        ]
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 12.59,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 16.62,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.08,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 70.0
+      },
+      "number_devices": 55,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "active_area": {
+        "value": 0.0409999999999999,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PEDOT:PSS",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "4-bromobenzenediazonium tetrafluoroborate",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BA2Cs0.15MA2.85Pb4I13",
+          "thickness": {
+            "value": 400.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 10.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.3
+                  },
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 0.7
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 120.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "BA2Cs0.15MA2.85Pb4I13",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "2D",
+        "a_ions": [
+          {
+            "abbreviation": "BA",
+            "common_name": "butylazanium",
+            "molecular_formula": "C4H12N+",
+            "coefficient": "2.0"
+          },
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.15"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "2.85"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "4.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "13.0"
+          }
+        ]
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 12.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 17.16,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.01,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 70.9
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.0409999999999999,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PEDOT:PSS",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BA2Cs0.15MA2.85Pb4I13",
+          "thickness": {
+            "value": 400.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 100.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 10.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.3
+                  },
+                  {
+                    "name": "GBL",
+                    "volume_fraction": 0.7
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 120.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

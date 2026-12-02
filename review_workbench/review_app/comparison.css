@@ -1,3 +1,7 @@
+[hidden] {
+  display: none !important;
+}
+
 .ab-header {
   height: 62px;
   padding: 0 18px;
@@ -606,7 +610,7 @@
   color: var(--muted);
   font-weight: 500;
 }
-.seg-btn:hover:not(:disabled) {
+.seg-btn:hover:not(:disabled):not([aria-pressed="true"]) {
   background: white;
   border-color: var(--line);
 }
@@ -710,4 +714,99 @@
   .ab-columns {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------- Public Loginless Study Welcome Card ---------- */
+
+.public-card {
+  max-width: 560px;
+  padding: 28px 30px;
+}
+.public-card h1 {
+  margin-top: 6px;
+  font-size: 1.45rem;
+}
+.public-lead {
+  margin: 10px 0 16px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.public-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.public-highlights span {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--brand-soft);
+  color: var(--brand);
+  border: 1px solid #b7d9cc;
+}
+.bg-picker {
+  margin-bottom: 18px;
+}
+.bg-picker-label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.bg-picker-label small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.bg-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.bg-choices button {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.bg-choices button:hover {
+  border-color: var(--brand);
+}
+.bg-choices button.active {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand);
+  font-weight: 650;
+}
+.turnstile-wrap {
+  margin: 14px 0 16px;
+  display: flex;
+  justify-content: center;
+}
+.public-start-btn {
+  width: 100%;
+  padding: 11px 16px;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+.license-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: var(--brand-soft);
+  color: var(--brand);
+  border: 1px solid #b7d9cc;
 }
