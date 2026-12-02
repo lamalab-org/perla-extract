@@ -40,7 +40,7 @@ export const METHOD_PARAMETERS = {
     parameter("carrier gas pressure", "psi", "20"), parameter("number of passes", "", "5"),
   ],
   "inkjet printing": [
-    parameter("drop spacing", "µm", "20"), parameter("printing resolution", "dpi", "1000"),
+    parameter("drop spacing", "µm", "20"), parameter("printing resolution", "", "1000"),
     parameter("jetting voltage", "V", "20"), parameter("jetting frequency", "kHz", "1"),
     parameter("nozzle temperature", "°C", "40"), parameter("number of printed layers", "", "2"),
   ],

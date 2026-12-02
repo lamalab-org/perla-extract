@@ -11,6 +11,7 @@ facts are regrouped by the record they belong to; nothing is added or left out.
 
 from __future__ import annotations
 
+import importlib.metadata
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -229,6 +230,25 @@ def _place(study: dict[str, Any], path: str) -> str:
     return f"{kinds[parts[0]]} {label}"
 
 
+def evaluator_version(report: EvaluationReport) -> str:
+    """Name the perla-evaluate version that produced ``report``.
+
+    Older reports state their matcher and fact profile; newer ones state no version,
+    so the installed package version identifies the scorer instead.
+    """
+
+    stated = [
+        getattr(report, "matcher_version", None),
+        getattr(report.core_facts, "profile", None),
+    ]
+    if any(stated):
+        return ", ".join(str(value) for value in stated if value)
+    try:
+        return f"perla-extract {importlib.metadata.version('perla-extract')}"
+    except importlib.metadata.PackageNotFoundError:
+        return "perla-extract (version unknown)"
+
+
 class PipelineScorer:
     """The pipeline's own evaluation, in its attributed or its recovery view."""
 
@@ -282,7 +302,7 @@ class PipelineScorer:
         truth = StudyExtraction.model_validate(first)
         prediction = StudyExtraction.model_validate(second)
         report = evaluate_study(truth, prediction)
-        self.version = f"{report.matcher_version}, {report.core_facts.profile}"
+        self.version = evaluator_version(report)
         studies = (
             truth.model_dump(mode="json"),
             prediction.model_dump(mode="json"),

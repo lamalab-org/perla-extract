@@ -5,7 +5,12 @@ import pytest
 from perla_extract.study_extraction.evaluation import evaluate_study
 from perla_extract.study_extraction.models import StudyExtraction
 from review_workbench.comparison_scores import similarity
-from review_workbench.scorers import SCORERS, PipelineScorer, pipeline_domain
+from review_workbench.scorers import (
+    SCORERS,
+    PipelineScorer,
+    evaluator_version,
+    pipeline_domain,
+)
 from review_workbench.study_prose import SUBHEADS
 from review_workbench.tests.test_study_diffs import study, value
 
@@ -74,7 +79,19 @@ def test_the_pipeline_scorer_reproduces_the_pipeline(view):
         scores = total[f"{truth}_true"]
         assert scores["precision"]["value"] == pytest.approx(precision)
         assert scores["recall"]["value"] == pytest.approx(recall)
-    assert result["version"] == f"{report.matcher_version}, {core.profile}"
+    assert result["version"] == evaluator_version(report)
+
+
+def test_the_version_falls_back_to_the_package_when_the_report_states_none():
+    from types import SimpleNamespace
+
+    stated = SimpleNamespace(
+        matcher_version="matcher-v1", core_facts=SimpleNamespace(profile="facts-v1")
+    )
+    unstated = SimpleNamespace(core_facts=SimpleNamespace())
+
+    assert evaluator_version(stated) == "matcher-v1, facts-v1"
+    assert evaluator_version(unstated).startswith("perla-extract ")
 
 
 def test_a_value_of_another_record_is_recovered_but_not_attributed():
