@@ -21,6 +21,7 @@ except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
 from .deployment import DeploymentSettings
+from .provider_compat import default_max_output_tokens, validate_provider_stage_policy
 from .request_policy import ResolvedStagePolicy
 
 DEFAULT_EXTRACTION_MODEL = "openai/gpt-5.2"
@@ -258,14 +259,27 @@ class ExtractionConfig:
         if deployment.max_input_tokens is not None:
             input_limit = min(input_limit, deployment.max_input_tokens)
         deployment = replace(deployment, max_input_tokens=input_limit)
-        return ResolvedStagePolicy.resolve(
+        model = self.effective_model(stage)
+        default_output = (
+            default_max_output_tokens(model, DEFAULT_OUTPUT_TOKENS[stage])
+            if deployment.max_output_tokens is None
+            else DEFAULT_OUTPUT_TOKENS[stage]
+        )
+        policy = ResolvedStagePolicy.resolve(
             stage,
-            model=self.effective_model(stage),
+            model=model,
             deployment=deployment,
-            max_output_tokens=DEFAULT_OUTPUT_TOKENS[stage],
+            max_output_tokens=default_output,
             reasoning_effort=None,
             temperature=None,
         )
+        validate_provider_stage_policy(
+            policy.model,
+            reasoning_effort=policy.reasoning_effort,
+            temperature=policy.deployment.temperature,
+            top_p=policy.deployment.top_p,
+        )
+        return policy
 
     def stage_policies(
         self, claim_mode: str | None = None

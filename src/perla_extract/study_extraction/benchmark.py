@@ -33,11 +33,9 @@ from .models import (
     EvidenceBlock,
     StrictModel,
     StudyExtraction,
-    study_schema_sha256,
 )
 from .multi_arm_comparison import compare_arms, export_source_data
 from .reference_io import (
-    GROUND_TRUTH_FORMAT_VERSION,
     load_reference,
     read_json,
     reference_content_digest,
@@ -649,11 +647,8 @@ def promote_teacher_runs(
                 {"role": "supplement", "filename": supp_path.name, "sha256": supp_sha}
             )
         manifest = {
-            "artifact_format_version": GROUND_TRUTH_FORMAT_VERSION,
-            "study_schema_sha256": study_schema_sha256(),
             "paper_id": paper_id,
             "split": split,
-            "evidence_version": 1,
             "evidence_document_sha256": reference_content_digest(document_payload),
             "source_manifest": {"source_sha256": source_hashes, "sources": sources},
             "review": {

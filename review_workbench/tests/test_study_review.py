@@ -10,11 +10,7 @@ from openpyxl import load_workbook
 from openpyxl.comments import Comment
 from openpyxl.utils import get_column_letter
 
-from perla_extract.study_extraction.models import (
-    STUDY_SCHEMA_VERSION,
-    StudyExtraction,
-    study_schema_sha256,
-)
+from perla_extract.study_extraction.models import StudyExtraction
 from review_workbench.study_review import (
     FigurePanelCensus,
     InventoryAuditRequest,
@@ -186,9 +182,7 @@ def test_seed_is_immutable_and_truth_is_versioned(
     ] == ["Initial model note"]
     assert updated["events"][-1]["before"] == "Initial model note"
     assert updated["revision"] == 2
-    assert bundle["manifest"]["schema_version"] == STUDY_SCHEMA_VERSION
-    assert bundle["manifest"]["schema_sha256"] == study_schema_sha256()
-    assert bundle["schema_compatibility"]["exact_match"] is True
+    assert bundle["schema_compatibility"]["readable_by_current_schema"] is True
 
 
 def test_reviewer_can_undo_an_untouched_saved_correction(
@@ -993,33 +987,15 @@ def test_summary_renames_legacy_searched_sources_without_rewriting_the_event(
     assert event["details"]["searched_sources"] == ["main"]
 
 
-def test_bundle_marks_readable_older_schema_as_not_exactly_comparable(
+def test_bundle_reports_readable_by_current_schema(
     tmp_path, empty_study, document_payload
 ):
     store = StudyReviewStore(tmp_path)
     bundle = seed(store, empty_study, document_payload)
-    source = store.storage.load_source("calibration", "10.0000--example")
-    source.manifest["schema_version"] = 1
-    source.manifest["schema_sha256"] = "historical"
-    source_path = (
-        store.root / "state" / "sources" / "calibration" / "10.0000--example.json"
-    )
-    payload = json.loads(source_path.read_text())
-    payload["manifest"] = source.manifest
-    source_path.write_text(json.dumps(payload))
-
     reloaded = store.load_bundle("calibration", "10.0000--example")
 
-    assert bundle["schema_compatibility"]["exact_match"] is True
-    assert reloaded["schema_compatibility"] == {
-        "seed_schema_version": 1,
-        "current_schema_version": STUDY_SCHEMA_VERSION,
-        "seed_schema_sha256": "historical",
-        "current_schema_sha256": study_schema_sha256(),
-        "exact_match": False,
-        "readable_by_current_schema": True,
-        "structurally_compatible": False,
-    }
+    assert bundle["schema_compatibility"] == {"readable_by_current_schema": True}
+    assert reloaded["schema_compatibility"] == {"readable_by_current_schema": True}
 
 
 def test_human_citations_use_the_extraction_evidence_policy(

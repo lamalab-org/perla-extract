@@ -31,7 +31,6 @@ from perla_extract.study_extraction.models import (
     StabilityCheckpoint,
     StabilityTest,
     StudyExtraction,
-    study_schema_sha256,
 )
 from perla_extract.study_extraction.scoring_facts import (
     UnorderedContext,
@@ -1054,7 +1053,7 @@ def test_global_assignment_avoids_greedy_order_errors():
     assert sorted(_maximum_assignment(scores)) == [(0, 1), (1, 0)]
 
 
-def _write_frozen_truth_inputs(tmp_path, artifact_version):
+def _write_frozen_truth_inputs(tmp_path):
     """Build the same frozen-input contract for acceptance and rejection tests."""
     payload = study().model_dump(mode="json")
     encoded = (
@@ -1067,10 +1066,7 @@ def _write_frozen_truth_inputs(tmp_path, artifact_version):
     (truth / "manifest.json").write_text(
         json.dumps(
             {
-                "artifact_format_version": artifact_version,
-                "evidence_version": 1,
                 "evidence_document_sha256": "a" * 64,
-                "study_schema_sha256": study_schema_sha256(),
                 "paper_id": "paper-a",
                 "split": "test",
                 "source_manifest": {"main": "source.pdf"},
@@ -1092,12 +1088,12 @@ def _write_frozen_truth_inputs(tmp_path, artifact_version):
 
 
 @pytest.mark.parametrize("damage", ["stage", "status", "issues", "boolean_count"])
-def test_format_four_requires_declared_finalization_and_clean_validation(
+def test_frozen_reference_requires_declared_finalization_and_clean_validation(
     tmp_path, damage
 ):
     from perla_extract.study_extraction.reference_io import load_reference
 
-    directory, _ = _write_frozen_truth_inputs(tmp_path, 4)
+    directory, _ = _write_frozen_truth_inputs(tmp_path)
     path = directory / "manifest.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     if damage == "stage":
@@ -1111,9 +1107,8 @@ def test_format_four_requires_declared_finalization_and_clean_validation(
         load_reference(directory)
 
 
-@pytest.mark.parametrize("artifact_version", [4])
-def test_cli_verifies_frozen_truth_manifest(tmp_path, artifact_version):
-    truth, prediction = _write_frozen_truth_inputs(tmp_path, artifact_version)
+def test_cli_verifies_frozen_truth_manifest(tmp_path):
+    truth, prediction = _write_frozen_truth_inputs(tmp_path)
     output = tmp_path / "evaluation.json"
 
     result = CliRunner().invoke(
@@ -1134,12 +1129,9 @@ def test_cli_verifies_frozen_truth_manifest(tmp_path, artifact_version):
     assert result_payload["benchmark"]["paper_id"] == "paper-a"
 
 
-@pytest.mark.parametrize("artifact_version", [4])
-def test_cli_rejects_unresolved_reference_without_writing_scores(
-    tmp_path, artifact_version
-):
-    # Start with a valid legacy/current manifest, then expose an unresolved decision.
-    _write_frozen_truth_inputs(tmp_path, artifact_version)
+def test_cli_rejects_unresolved_reference_without_writing_scores(tmp_path):
+    # Start with a valid manifest, then expose an unresolved decision.
+    _write_frozen_truth_inputs(tmp_path)
     manifest_path = tmp_path / "truth" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["review"]["uncertain_record_keys"] = ["device_families:truth-family"]
@@ -1512,13 +1504,12 @@ def test_dataset_cost_preserves_complete_incomplete_and_unknown_coverage():
     assert aggregate_evaluations(reports[:1]).efficiency.cost_tracking_complete is True
 
 
-def test_old_scoring_report_is_not_silently_loaded_as_current():
+def test_scoring_report_round_trips_strict_validation():
     from pydantic import ValidationError
 
     payload = evaluate_study(study(), study()).model_dump()
-    assert payload["format_version"] == 17
-    assert payload["core_facts"]["profile"] == "core-scientific-facts-v19"
-    payload["format_version"] = 9
+    assert EvaluationReport.model_validate(payload).core_facts.micro.f1 == 1
+    payload["unexpected_extra_field"] = 9
     with pytest.raises(ValidationError):
         EvaluationReport.model_validate(payload)
 

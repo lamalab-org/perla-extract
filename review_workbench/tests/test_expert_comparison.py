@@ -81,7 +81,6 @@ def test_comparison_balances_reviewers_and_keeps_origins_private(tmp_path):
         "B",
         "B",
     ]
-    assert frozen.format_version == 2
     assert len(frozen.pairwise_rubrics) == 8
     assert {rubric.key for rubric in frozen.pairwise_rubrics} == set(
         preference_payload()["preferences"]

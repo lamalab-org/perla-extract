@@ -69,15 +69,32 @@ adaptive_refinement = true
 [arms.fast_e2e.stages.default]
 model = "openai/gpt-5-mini"
 
-# --- Optional second model-family anchor (avoids single-vendor ceiling bias) ---
-# [arms.cross_family_3pass]
-# label = "Cross-Family Anchor (3-pass + refine)"
-# claim_recall_passes = 3
-# distill_backmatter = false
-# adaptive_refinement = false
+# --- Optional cross-family anchors (Anthropic & Gemini via LiteLLM) ---
+# Direct Anthropic (`ANTHROPIC_API_KEY`):
+# [arms.claude_sonnet_1pass]
+# label = "Claude Sonnet 4.6 (1-pass + adaptive refine)"
+# claim_recall_passes = 1
+# distill_backmatter = true
+# adaptive_refinement = true
 #
-# [arms.cross_family_3pass.stages.default]
-# model = "openrouter/<second-frontier-model>"
+# [arms.claude_sonnet_1pass.stages.default]
+# model = "anthropic/claude-sonnet-4-6"
+# reasoning_effort = "medium"
+#
+# Direct Google AI Studio Gemini (`GEMINI_API_KEY`; or `vertex_ai/gemini-*` with ADC):
+# [arms.gemini_pro_1pass]
+# label = "Gemini 3.1 Pro (1-pass + adaptive refine)"
+# claim_recall_passes = 1
+# distill_backmatter = true
+# adaptive_refinement = true
+#
+# [arms.gemini_pro_1pass.stages.default]
+# model = "gemini/gemini-3.1-pro-preview"
+# reasoning_effort = "medium"
+#
+# [arms.gemini_pro_1pass.stages.read]
+# model = "gemini/gemini-3-flash-preview"
+# reasoning_effort = "low"
 
 # --- Papers (paste generated [[papers]] entries from promote-teacher or human test) ---
 # [[papers]]

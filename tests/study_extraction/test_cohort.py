@@ -18,10 +18,6 @@ from perla_extract.study_extraction.configuration import (
     runtime_versions,
 )
 from perla_extract.study_extraction.extraction_prompts import prompt_sha256
-from perla_extract.study_extraction.models import (
-    study_schema_prose_sha256,
-    study_schema_sha256,
-)
 from perla_extract.study_extraction.run_artifacts import write_run_manifest
 
 
@@ -73,7 +69,6 @@ def sealed_run(directory, pdf, value, supplement=None):
             source=role,
             source_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
             dependency_versions=cohort._parser_dependency_versions(value.parser),
-            parser_implementation_sha256=cohort._parser_implementation_sha256(),
         )
         for role, path in [("main", pdf), ("supplement", supplement)]
         if path is not None
@@ -91,8 +86,6 @@ def sealed_run(directory, pdf, value, supplement=None):
         scientific_settings=cohort._paper_config(
             value, pdf, supplement, directory
         ).scientific_settings(),
-        schema_sha256=study_schema_sha256(),
-        schema_prose_sha256=study_schema_prose_sha256(),
         pipeline_implementation_sha256=implementation_sha256(),
         runtime_versions=runtime_versions(),
         prompt_sha256=prompt_sha256(),

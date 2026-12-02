@@ -22,11 +22,7 @@ from pydantic import ValidationError
 
 from perla_extract.study_extraction.artifacts import write_json_atomic
 from perla_extract.study_extraction.evidence import source_contains_text
-from perla_extract.study_extraction.models import (
-    EvidenceBlock,
-    StudyExtraction,
-    study_schema_sha256,
-)
+from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
 from perla_extract.study_extraction.validation import validate_study
 from review_workbench.spreadsheet_review import (
     WorkbookChange,
@@ -268,7 +264,6 @@ def compile_workbook(
             paper_id=metadata.paper_id,
             split=metadata.split,
             revision=current_revision,
-            schema_sha256=study_schema_sha256(),
         )
         workbook_match = "exact_seed"
     except ValueError as error:
@@ -277,7 +272,6 @@ def compile_workbook(
             for message in (
                 "older paper revision",
                 "older layout",
-                "does not match schema_sha256",
             )
         ):
             raise

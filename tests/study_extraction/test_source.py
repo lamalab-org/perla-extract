@@ -56,11 +56,8 @@ def test_pymupdf_parser_preserves_blocks_and_uses_cache(tmp_path):
     assert [block.block_id for block in cached] == [block.block_id for block in blocks]
     assert first["cache_hit"] is False
     assert second["cache_hit"] is True
-    assert first["cache_format_version"] == 1
-    assert (
-        first["parser_implementation_sha256"] == second["parser_implementation_sha256"]
-    )
-    assert first["evidence_schema_sha256"] == second["evidence_schema_sha256"]
+    assert first["source_sha256"] == second["source_sha256"]
+    assert first["dependency_versions"] == second["dependency_versions"]
 
 
 @pytest.mark.parametrize("invalid_cache", ["{", "[]"])
@@ -88,7 +85,7 @@ def test_mismatched_cache_identity_is_rebuilt(tmp_path):
     parse_pdf(FIXTURE, "main", parser="pymupdf", cache_dir=tmp_path)
     cache_path = next(tmp_path.glob("*.json"))
     payload = json.loads(cache_path.read_text(encoding="utf-8"))
-    payload["cache_identity"]["cache_format_version"] = 0
+    payload["cache_identity"]["parser"] = "other"
     cache_path.write_text(json.dumps(payload), encoding="utf-8")
 
     _, event = parse_pdf(FIXTURE, "main", parser="pymupdf", cache_dir=tmp_path)

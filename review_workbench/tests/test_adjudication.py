@@ -184,7 +184,6 @@ def test_adopt_unchanged_expert_review_and_export(queue):
     assert view["inherited_count"] == 1
     assert finalize(queue)["finalized"]
     export = build_ground_truth_export(queue.store, "dev", PAPER)
-    assert export.manifest.artifact_format_version == 4
     assert export.manifest.review.adjudicators == ["admin"]
     assert export.review_events[-1].details["adopted_reviews"] == {
         "device_families:family-control": {"expert": "verified"}

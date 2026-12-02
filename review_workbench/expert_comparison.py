@@ -224,7 +224,6 @@ class ComparisonSource(BaseModel):
     """Freeze inputs, assignment, and provenance before expert review begins."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    format_version: Literal[1, 2] = 2
     mode: ComparisonMode = "direct_ab"
     public: bool = False
     comparison_id: str = Field(pattern=IDENTIFIER_PATTERN)
@@ -1329,7 +1328,6 @@ class ComparisonService:
                 )
                 counts[resolved_choice] += 1
         return {
-            "format_version": 1,
             "mode": source.mode,
             "comparison_id": comparison_id,
             "paper_id": source.paper_id,

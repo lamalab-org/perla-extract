@@ -355,7 +355,6 @@ def run(
         rows = [r for r in results if r["case"] == name]
         counts[name] = {"tested": len(rows), "passed": sum(r["passed"] for r in rows)}
     return {
-        "format_version": 3,
         "calibration_controls": calibration,
         "calibration_coverage": {
             name: {
@@ -412,7 +411,6 @@ def run(
         "feedback_zip_sha256": hashlib.sha256(feedback_zip.read_bytes()).hexdigest()
         if feedback_zip
         else None,
-        "matcher_version": baseline.matcher_version,
         "configurations": {
             k: v.model_dump(mode="json") for k, v in configurations.items()
         },

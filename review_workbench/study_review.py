@@ -23,13 +23,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from perla_extract.study_extraction.artifacts import write_json_atomic
 from perla_extract.study_extraction.evidence import source_contains_text
-from perla_extract.study_extraction.models import (
-    STUDY_SCHEMA_VERSION,
-    EvidenceBlock,
-    StudyExtraction,
-    compatible_study_schema,
-    study_schema_sha256,
-)
+from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
 from perla_extract.study_extraction.scoring_coverage import ReferenceCoverage
 from perla_extract.study_extraction.validation import validate_study
 from review_workbench.review_storage import (
@@ -892,9 +886,6 @@ class StudyReviewStore:
         source = self.storage.load_source(split, paper_id)
         revision = self.storage.load_revision(split, paper_id)
         self._materialize(split, paper_id, source, revision)
-        current_schema_hash = study_schema_sha256()
-        seed_schema_version = source.manifest.get("schema_version")
-        seed_schema_hash = source.manifest.get("schema_sha256")
         try:
             StudyExtraction.model_validate(revision.ground_truth)
             readable_by_current_schema = True
@@ -909,15 +900,6 @@ class StudyReviewStore:
             "events": revision.events,
             "manifest": source.manifest,
             "schema_compatibility": {
-                "seed_schema_version": seed_schema_version,
-                "current_schema_version": STUDY_SCHEMA_VERSION,
-                "seed_schema_sha256": seed_schema_hash,
-                "current_schema_sha256": current_schema_hash,
-                "exact_match": (
-                    seed_schema_version == STUDY_SCHEMA_VERSION
-                    and seed_schema_hash == current_schema_hash
-                ),
-                "structurally_compatible": compatible_study_schema(seed_schema_hash),
                 "readable_by_current_schema": readable_by_current_schema,
             },
             "summary": self.summary(revision.ground_truth, revision.events),
@@ -1226,8 +1208,6 @@ class StudyReviewStore:
             manifest={
                 **(manifest or {}),
                 "schema": "StudyExtraction",
-                "schema_version": STUDY_SCHEMA_VERSION,
-                "schema_sha256": study_schema_sha256(),
                 "seed_sha256": seed_digest,
                 "evidence_document_sha256": (
                     _digest(document) if document is not None else None
@@ -1431,7 +1411,6 @@ class StudyReviewStore:
             paper_id=paper_id,
             split=split,
             revision=revision.revision,
-            schema_sha256=study_schema_sha256(),
             current_decisions=decisions,
             device_id=device_id,
         )
@@ -1465,7 +1444,6 @@ class StudyReviewStore:
                 paper_id=paper_id,
                 split=split,
                 revision=current.revision,
-                schema_sha256=study_schema_sha256(),
             )
         except ValueError as error:
             if not any(

@@ -314,9 +314,6 @@ def build_example(output: Path) -> dict:
             standalone_mode=False,
         )
         report = json.loads(report_path.read_text(encoding="utf-8"))
-        for key in ("format_version", "matcher_version"):
-            if report[key] != expected[key]:
-                raise ValueError(f"{key} changed; review the example contract")
         actual[name] = {
             group: {
                 key: report["core_facts"]["groups"][group][key]
@@ -328,8 +325,6 @@ def build_example(output: Path) -> dict:
             raise ValueError(
                 "Scoring configuration changed; review the example contract"
             )
-        if report["core_facts"]["profile"] != expected["profile"]:
-            raise ValueError("Scoring profile changed; review the example contract")
     summary = {
         "synthetic": True,
         "actual": actual,

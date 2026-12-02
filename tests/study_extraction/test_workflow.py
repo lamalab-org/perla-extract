@@ -21,14 +21,12 @@ from perla_extract.study_extraction.guidance import (
     SHARED_QUANTITY_POLICY,
 )
 from perla_extract.study_extraction.models import (
-    STUDY_SCHEMA_VERSION,
     EvidenceBlock,
     EvidenceCitation,
     IndividualDevice,
     PaperMetadata,
     ReportedValue,
     StudyExtraction,
-    study_schema_sha256,
 )
 from perla_extract.study_extraction.repair import REPAIR_PROMPT
 from perla_extract.study_extraction.workflow import _run_model_calls, run_extraction
@@ -125,13 +123,10 @@ def test_dry_run_writes_a_complete_request_plan(tmp_path):
     configuration = json.loads(
         (tmp_path / "output" / "run_configuration.json").read_text()
     )
-    assert configuration["schema_version"] == STUDY_SCHEMA_VERSION
-    assert configuration["schema_sha256"] == study_schema_sha256()
     assert configuration["prompt_sha256"] == prompt_sha256()
     assert all(
         len(configuration[field]) == 64
         for field in (
-            "schema_sha256",
             "prompt_sha256",
             "evidence_spans_sha256",
             "configuration_sha256",

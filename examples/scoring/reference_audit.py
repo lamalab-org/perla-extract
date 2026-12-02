@@ -32,10 +32,6 @@ def inspect_reference(directory: Path, config: EvaluationConfig | None = None):
     """
 
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("artifact_format_version") != 4:
-        raise ValueError(
-            "Evaluation requires finalized format-4 references; export the reviewed revision"
-        )
     truth, provenance = load_reference(directory)
     if provenance is None:
         raise ValueError("A frozen reference directory is required")
@@ -109,11 +105,9 @@ def audit_release(path: Path) -> dict:
         facts.update(check["fact_counts"])
         coverage.update(name for name, count in check["fact_counts"].items() if count)
     return {
-        "format_version": 2,
         "release_sha256": release.digest(),
         "split": release.split,
         "paper_count": aggregate.paper_count,
-        "matcher_version": aggregate.matcher_version,
         "software_checks": "passed",
         "papers_with_unreviewed_scope": aggregate.papers_with_unreviewed_scope,
         "review_worklist": {

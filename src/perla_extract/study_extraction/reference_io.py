@@ -10,17 +10,15 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from .models import StudyExtraction, compatible_study_schema
+from .models import StudyExtraction
 from .scoring_coverage import ReferenceCoverage
 
 if TYPE_CHECKING:
     from .evaluation import BenchmarkProvenance
-
-GROUND_TRUTH_FORMAT_VERSION: Final[Literal[4]] = 4
 
 
 def read_json(path: Path) -> object:
@@ -80,25 +78,13 @@ def load_reference(
     manifest = read_json(manifest_path)
     if not isinstance(manifest, dict):
         raise ValueError(f"{manifest_path} is not a JSON object")
-    if manifest.get("artifact_format_version") != GROUND_TRUTH_FORMAT_VERSION:
-        raise ValueError(
-            "ground-truth artifact format is unsupported; regenerate or migrate it"
-        )
-    evidence_version = manifest.get("evidence_version")
     evidence_digest = manifest.get("evidence_document_sha256")
-    if (
-        type(evidence_version) is not int
-        or evidence_version < 1
-        or not isinstance(evidence_digest, str)
+    if evidence_digest is not None and (
+        not isinstance(evidence_digest, str)
         or not re.fullmatch(r"[0-9a-f]{64}", evidence_digest)
     ):
         raise ValueError(
-            "format-4 reference requires an evidence version and document hash"
-        )
-    expected_schema = manifest.get("study_schema_sha256")
-    if not compatible_study_schema(expected_schema):
-        raise ValueError(
-            "ground-truth schema hash differs from the installed evaluator"
+            "reference evidence_document_sha256 must be a 64-character hex digest"
         )
     files = manifest.get("files")
     expected_truth = files.get("ground_truth.json") if isinstance(files, dict) else None
@@ -118,8 +104,8 @@ def load_reference(
             "a finalized reference before scoring"
         )
     # Public manifests redact reviewer IDs but retain stage names. Private
-    # exports retain the stage-to-reviewer mapping. Neither is authentication;
-    # both must at least declare the final gate that format 4 promises.
+    # exports retain the stage-to-reviewer mapping. Both must declare completed
+    # adjudication and verified zero-issue validation.
     stages = review.get("completed_stage_names", review.get("completed_stages"))
     validation = manifest.get("validation")
     if (
@@ -132,7 +118,7 @@ def load_reference(
         or validation["issue_count"] != 0
     ):
         raise ValueError(
-            "format-4 reference requires completed adjudication and verified "
+            "reference requires completed adjudication and verified "
             "validation with zero issues; export the finalized revision again"
         )
     paper_id = manifest.get("paper_id")
@@ -158,7 +144,6 @@ def load_reference(
             ground_truth_sha256=expected_truth,
             source_manifest_sha256=reference_content_digest(source_manifest),
             source_sha256=source_hashes,
-            evidence_version=evidence_version,
             evidence_document_sha256=evidence_digest,
         ),
     )

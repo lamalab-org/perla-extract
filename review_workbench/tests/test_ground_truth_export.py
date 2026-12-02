@@ -9,11 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from perla_extract.study_extraction.evaluation_cli import main as evaluate
-from perla_extract.study_extraction.models import (
-    STUDY_SCHEMA_VERSION,
-    StudyExtraction,
-    study_schema_sha256,
-)
+from perla_extract.study_extraction.models import StudyExtraction
 from review_workbench.ground_truth_export import (
     GROUND_TRUTH_FILENAMES,
     build_ground_truth_export,
@@ -325,11 +321,7 @@ def test_export_is_deterministic_and_refuses_conflicting_overwrites(
     assert first == second
     assert first.manifest.revision == bundle["revision"]
     assert first.manifest.frozen_at == bundle["events"][-1]["timestamp"]
-    assert first.manifest.artifact_format_version == 4
-    assert first.manifest.evidence_version == 1
     assert len(first.manifest.evidence_document_sha256) == 64
-    assert first.manifest.study_schema_version == STUDY_SCHEMA_VERSION
-    assert first.manifest.study_schema_sha256 == study_schema_sha256()
     assert first.manifest.review.uncertain_record_keys == []
     assert set(first.manifest.files) == set(GROUND_TRUTH_FILENAMES) - {"manifest.json"}
     assert all(len(digest) == 64 for digest in first.manifest.files.values())
