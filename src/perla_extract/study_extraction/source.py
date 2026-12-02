@@ -659,11 +659,12 @@ def _vlm_transcribe_page(
 
     import litellm
 
+    from .provider_compat import extract_message_text, supports_zero_temperature
+
     encoded = base64.b64encode(png_bytes).decode("ascii")
-    response = litellm.completion(
-        model=model,
-        temperature=0,
-        messages=[
+    kwargs: dict[str, object] = {
+        "model": model,
+        "messages": [
             {
                 "role": "user",
                 "content": [
@@ -678,9 +679,11 @@ def _vlm_transcribe_page(
                 ],
             }
         ],
-    )
-    content = response.choices[0].message.content
-    return str(content or "").strip()
+    }
+    if supports_zero_temperature(model):
+        kwargs["temperature"] = 0
+    response = litellm.completion(**kwargs)
+    return extract_message_text(response.choices[0].message.content).strip()
 
 
 def _markdown_to_page_blocks(

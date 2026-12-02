@@ -34,6 +34,12 @@ from .deployment import (
 from .logging import logger
 from .observability import EventJournal
 from .progress import heartbeat
+from .provider_compat import (
+    extract_raw_json_content,
+    model_supports_param,
+    normalize_provider_request,
+    parse_json_content,
+)
 from .request_policy import ResolvedStagePolicy
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
@@ -335,13 +341,14 @@ class ModelClient:
                     "schema": schema,
                 },
             },
-            "seed": 0,
             "max_tokens": max_output_tokens,
             "stream": False,
             "timeout": self.timeout_seconds,
             "num_retries": 0,
             "drop_params": False,
         }
+        if model_supports_param(model, "seed"):
+            body["seed"] = 0
         if reasoning_effort not in {None, "omit"}:
             body["reasoning_effort"] = reasoning_effort
         if self.temperature is not None:
@@ -390,7 +397,7 @@ class ModelClient:
             else {}
         )
         message = choice.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
+        content = extract_raw_json_content(message)
         usage = dict(payload["usage"]) if isinstance(payload.get("usage"), dict) else {}
         hidden = getattr(response, "_hidden_params", {})
         # OpenRouter reports charges in usage.cost. Some LiteLLM versions also
@@ -442,9 +449,7 @@ class ModelClient:
             }
         )
         try:
-            if not isinstance(content, (str, bytes, bytearray)):
-                raise TypeError("response content is not JSON text")
-            result = json.loads(content)
+            result = parse_json_content(content)
         except (TypeError, json.JSONDecodeError) as exc:
             try:
                 write_json_atomic(
@@ -542,6 +547,10 @@ class ModelClient:
             extra["chat_template_kwargs"] = deployment.chat_template_kwargs
         if extra:
             body["extra_body"] = extra
+        normalize_provider_request(
+            body,
+            explicit_temperature=deployment.temperature is not None,
+        )
         identity = deployment.identity()
         request_hash = hashlib.sha256(
             _canonical({"request": body, "deployment": identity})
