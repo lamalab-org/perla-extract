@@ -330,9 +330,14 @@ votes per origin for every subhead and overall.
 ### Try it locally
 
 ```bash
-python -m review_workbench.demo --simple-ab
+python -m review_workbench.demo --simple-ab --port 8799
 ```
 
-This builds a synthetic one-page paper, applies the two corrections from the record
-demo, finalizes the review, and compares the original extraction with the corrected
-ground truth. Open the printed URL, click citations, choose, and justify.
+This invents a three-page paper on pristine and 1D/3D-capped perovskite cells, with
+fabrication steps, J–V scans, device statistics, EQE, PL and two stability tests,
+finalizes it as ground truth, and compares it with an extraction that makes six
+typical mistakes, such as a device linked to the wrong family, a value in the wrong
+unit, a missing processing step or an invented condition. A random seed chooses the
+numbers and the mistakes; the demo prints it, and `--seed <n>` shows the same demo
+again. Open the printed URL, click citations, choose, and justify. The transparent
+view lists both sides' origins. The paper, its numbers and the mistakes are invented.

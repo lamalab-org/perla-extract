@@ -1,12 +1,16 @@
-"""Run an isolated reviewer UI with invented evidence and two correctable errors.
+"""Run an isolated reviewer UI with invented evidence.
 
-No source papers, API keys, or extraction calls are needed. The generated one-page
-PDF and review state live in a temporary directory removed when the server stops.
+The record demo asks a reviewer to correct two errors in a one-page paper. The
+simplified A/B demo compares the finalized truth of a three-page invented study with
+a flawed extraction of it (see ``demo_study``). No source papers, API keys, or
+extraction calls are needed. The generated PDFs and review state live in a temporary
+directory removed when the server stops.
 """
 
 from __future__ import annotations
 
 import json
+import random
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -28,11 +32,17 @@ from perla_extract.study_extraction.models import (  # noqa: E402
     ReportedValue,
     StudyExtraction,
 )
+from review_workbench.demo_study import (  # noqa: E402
+    AUTHORS,
+    JOURNAL,
+    TITLE,
+    flawed_extraction,
+    invent_study,
+)
 from review_workbench.server import ReviewApplication, make_handler  # noqa: E402
 from review_workbench.study_review import (  # noqa: E402
     RECORD_IDENTIFIERS,
     InventoryAuditRequest,
-    MutationRequest,
     RecordDecisionRequest,
     StageRequest,
 )
@@ -131,44 +141,43 @@ def create_demo(root: Path) -> ReviewApplication:
 
 
 SIMPLE_AB_ID = "synthetic-simple-ab"
+SIMPLE_AB_PAPER_ID = "10.0000--synthetic-ab-demo"
 DEMO_REVIEWER = "local-reviewer"
 
 
-def create_simple_ab_demo(root: Path) -> ReviewApplication:
-    """Correct and finalize the demo paper, then compare it with the original output.
+def _pdf(blocks: list[EvidenceBlock], title: str) -> bytes:
+    """Lay the invented paragraphs out page by page, headed by their section."""
 
-    The two corrections are the ones the record demo asks a reviewer to make, so the
-    simplified A/B view shows the original extraction against its corrected ground
-    truth. Every step goes through the same public transitions the UI uses.
-    """
+    with fitz.open() as pdf:
+        for number in sorted({block.page for block in blocks}):
+            page = pdf.new_page()
+            top = 50.0
+            if number == 1:
+                page.insert_textbox(
+                    fitz.Rect(50, top, 545, top + 60), title, fontsize=15
+                )
+                top += 70
+            for block in (b for b in blocks if b.page == number):
+                page.insert_text((50, top + 12), block.section_path[0], fontsize=12)
+                height = 16 * (len(block.text) // 85 + 2)
+                page.insert_textbox(
+                    fitz.Rect(50, top + 20, 545, top + 20 + height),
+                    block.text,
+                    fontsize=10.5,
+                )
+                top += height + 34
+        return pdf.tobytes()
 
-    application = create_demo(root)
+
+def _finalize(application: ReviewApplication, paper_id: str) -> None:
+    """Verify every record and complete every stage, as a reviewer would."""
+
     store = application.store
-    citation = [{"block_id": "demo-main-1", "quote": SOURCE_TEXT}]
-    truth = store.load_truth("dev", PAPER_ID)
-    pce = dict(truth["performance_observations"][0]["metrics"][0])
-    pce.update(raw_value="20%", value_number=20)
-    for path, value in (
-        ("/individual_devices/0/family_id", "alternative"),
-        ("/performance_observations/0/metrics/0", pce),
-    ):
-        store.mutate(
-            "dev",
-            PAPER_ID,
-            MutationRequest(
-                action="replace",
-                path=path,
-                value=value,
-                base_revision=store.revision("dev", PAPER_ID),
-                evidence=citation,
-            ),
-            DEMO_REVIEWER,
-        )
     bundle = store.inventory_audit(
         "dev",
-        PAPER_ID,
+        paper_id,
         InventoryAuditRequest(
-            base_revision=store.revision("dev", PAPER_ID),
+            base_revision=store.revision("dev", paper_id),
             searched_sources=["main"],
             expected_counts={},
         ),
@@ -176,7 +185,7 @@ def create_simple_ab_demo(root: Path) -> ReviewApplication:
     )
     bundle = store.complete_stage(
         "dev",
-        PAPER_ID,
+        paper_id,
         StageRequest(stage="inventory", base_revision=bundle["revision"]),
         DEMO_REVIEWER,
     )
@@ -184,7 +193,7 @@ def create_simple_ab_demo(root: Path) -> ReviewApplication:
         for record in bundle["ground_truth"].get(collection, []):
             bundle = store.decide_record(
                 "dev",
-                PAPER_ID,
+                paper_id,
                 RecordDecisionRequest(
                     collection=collection,
                     record_id=record[identifier],
@@ -196,24 +205,52 @@ def create_simple_ab_demo(root: Path) -> ReviewApplication:
     for stage in ("fields", "completeness", "adjudication"):
         bundle = store.complete_stage(
             "dev",
-            PAPER_ID,
+            paper_id,
             StageRequest(stage=stage, base_revision=bundle["revision"]),
             DEMO_REVIEWER,
         )
+
+
+def create_simple_ab_demo(root: Path, seed: int = 0) -> ReviewApplication:
+    """Compare the finalized truth of an invented paper with a flawed extraction.
+
+    The seed picks the paper's numbers and which typical mistakes the extraction
+    makes, so every seed gives another reproducible demo. Every step goes through the
+    same public transitions the UI uses.
+    """
+
+    truth, blocks = invent_study(seed)
+    flawed, _ = flawed_extraction(truth, seed)
+    document = {"blocks": [block.model_dump(mode="json") for block in blocks]}
+    application = ReviewApplication(root / "pdfs", root / "review-data")
+    application.import_paper(
+        "dev",
+        SIMPLE_AB_PAPER_ID,
+        _pdf(blocks, TITLE),
+        truth.model_dump_json().encode(),
+        document_bytes=json.dumps(document).encode(),
+        reviewer_id="synthetic-demo",
+    )
+    _finalize(application, SIMPLE_AB_PAPER_ID)
     application.create_simple_comparison(
         {
             "comparison_id": SIMPLE_AB_ID,
-            "paper_id": PAPER_ID,
+            "paper_id": SIMPLE_AB_PAPER_ID,
             "split": "dev",
-            "extractor": {"kind": "seed"},
+            "extractor": {
+                "kind": "run",
+                "source": {"name": f"Synthetic flawed run, seed {seed}"},
+                "extraction": flawed.model_dump(mode="json"),
+                "document": document,
+            },
             "paper": {
-                "title": "Synthetic UI demo: correct the owner and PCE",
-                "authors": ["Ada Example", "Grace Sample", "Alan Placeholder"],
-                "journal": "Synthetic Examples",
+                "title": TITLE,
+                "authors": AUTHORS,
+                "journal": JOURNAL,
                 "year": 2026,
             },
             "reviewer_ids": [DEMO_REVIEWER],
-            "randomization_seed": "synthetic demo seed",
+            "randomization_seed": f"synthetic demo seed {seed}",
         }
     )
     return application
@@ -224,20 +261,32 @@ def create_simple_ab_demo(root: Path) -> ReviewApplication:
 @click.option(
     "--simple-ab",
     is_flag=True,
-    help="Open a simplified A/B comparison: original extraction vs corrected truth.",
+    help="Open a simplified A/B comparison: an invented paper's truth vs a flawed run.",
 )
-def main(port: int, simple_ab: bool) -> None:
+@click.option(
+    "--seed",
+    type=int,
+    default=None,
+    help="Seed for the invented numbers and mistakes; random if not given.",
+)
+def main(port: int, simple_ab: bool, seed: int | None) -> None:
     """Launch a disposable local review workspace with synthetic source evidence."""
 
     with TemporaryDirectory(prefix="perla-review-demo-") as directory:
-        create = create_simple_ab_demo if simple_ab else create_demo
-        application = create(Path(directory))
+        if seed is None:
+            seed = random.randrange(10_000)
+        application = (
+            create_simple_ab_demo(Path(directory), seed)
+            if simple_ab
+            else create_demo(Path(directory))
+        )
         server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(application))
         address = f"http://127.0.0.1:{server.server_port}"
         if simple_ab:
             click.echo(
                 f"Simplified A/B: {address}/simple-compare?comparison={SIMPLE_AB_ID}"
             )
+            click.echo(f"Seed {seed}; --seed {seed} shows this demo again.")
             click.echo(
                 "Read A and B, click citations to see them in the paper, choose the "
                 "better one and justify it. Ctrl-C stops and removes this demo."
