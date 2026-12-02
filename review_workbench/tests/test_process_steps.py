@@ -41,9 +41,11 @@ def run_javascript(script):
         "const {createRecordEditor} = record_editor;\n"
     )
     result = subprocess.run(
-        ["node", "--input-type=module", "-e", imports + script],
+        ["node", "--input-type=module"],
+        input=imports + script,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
     return result.stdout

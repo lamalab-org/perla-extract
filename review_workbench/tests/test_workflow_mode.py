@@ -17,9 +17,11 @@ def run_javascript(script):
         f"import * as W from {json.dumps((APP / 'workflow-mode.js').as_uri())};\n"
     )
     result = subprocess.run(
-        ["node", "--input-type=module", "-e", source + script],
+        ["node", "--input-type=module"],
+        input=source + script,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
 
