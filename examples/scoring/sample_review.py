@@ -177,9 +177,7 @@ def prepare(
             "baseline_truth_content_sha256": previous["truth_content_sha256"]
             if previous
             else None,
-            "baseline_contract": {
-                key: previous[key] for key in ("matcher_version", "config")
-            }
+            "baseline_contract": {"config": previous["config"]}
             if previous
             else None,
             "seed": seed,
@@ -192,8 +190,6 @@ def prepare(
             "truth_content_sha256": score.truth_content_sha256,
             "prediction_content_sha256": score.prediction_content_sha256,
             "config": score.config.model_dump(mode="json"),
-            "matcher_version": score.matcher_version,
-            "fact_profile": score.core_facts.profile,
             "review_files_sha256": {
                 path.name: file_digest(path) for path in sorted(review.iterdir())
             },

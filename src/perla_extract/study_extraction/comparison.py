@@ -165,11 +165,8 @@ def _settings(configuration: dict) -> dict:
         key: value for key, value in source.items() if key not in _RUNTIME_FIELDS
     }
     for name in (
-        "schema_sha256",
-        "schema_prose_sha256",
         "prompt_sha256",
         "parser_dependencies",
-        "parser_implementation_sha256",
         "pipeline_implementation_sha256",
         "runtime_versions",
     ):
@@ -440,14 +437,8 @@ def summarize(
     found = list(verified_scores.values())
     if found:
         first = found[0]
-        if any(
-            (score.config, score.matcher_version, score.study_schema_sha256)
-            != (first.config, first.matcher_version, first.study_schema_sha256)
-            for score in found
-        ):
-            comparability_issues.append(
-                "Scorer configuration, matcher or schema differs"
-            )
+        if any(score.config != first.config for score in found):
+            comparability_issues.append("Scorer configuration differs")
         for paper in papers:
             group = [score for key, score in verified_scores.items() if key[0] == paper]
             if group and any(

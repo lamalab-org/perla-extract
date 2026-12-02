@@ -108,10 +108,6 @@ class FactExplanation(StrictModel):
 class ScoreExplanation(StrictModel):
     """Explain selected canonical facts and source aliases from one evaluation."""
 
-    format_version: Literal[6] = 6
-    evaluation_format_version: int
-    matcher_version: str
-    fact_profile: str
     truth_content_sha256: str
     prediction_content_sha256: str
     config: dict[str, object]
@@ -387,9 +383,6 @@ class ExplanationCollector:
 
     def finish(self, report: EvaluationReport) -> ScoreExplanation:
         return ScoreExplanation(
-            evaluation_format_version=report.format_version,
-            matcher_version=report.matcher_version,
-            fact_profile=report.core_facts.profile,
             truth_content_sha256=report.truth_content_sha256,
             prediction_content_sha256=report.prediction_content_sha256,
             config=report.config.model_dump(mode="json"),

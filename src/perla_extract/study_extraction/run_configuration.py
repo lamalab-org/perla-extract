@@ -8,12 +8,7 @@ from dataclasses import asdict
 
 from .configuration import ExtractionConfig, implementation_sha256, runtime_versions
 from .extraction_prompts import prompt_sha256
-from .models import (
-    STUDY_SCHEMA_VERSION,
-    EvidenceBlock,
-    study_schema_prose_sha256,
-    study_schema_sha256,
-)
+from .models import EvidenceBlock
 from .spans import build_evidence_spans, evidence_spans_sha256
 
 
@@ -38,9 +33,6 @@ def build_run_configuration(
                 stage: policy.identity()
                 for stage, policy in config.stage_policies(mode).items()
             },
-            "schema_version": STUDY_SCHEMA_VERSION,
-            "schema_sha256": study_schema_sha256(),
-            "schema_prose_sha256": study_schema_prose_sha256(),
             "pipeline_implementation_sha256": implementation_sha256(),
             "runtime_versions": runtime_versions(),
             "scientific_settings": config.scientific_settings(),
@@ -52,14 +44,6 @@ def build_run_configuration(
                     if event.get("dependency_versions")
                 ),
                 {},
-            ),
-            "parser_implementation_sha256": next(
-                (
-                    event.get("parser_implementation_sha256")
-                    for event in source_events
-                    if event.get("parser_implementation_sha256")
-                ),
-                None,
             ),
             "source_parsing": source_events,
             "prompt_sha256": prompt_sha256(),
@@ -79,13 +63,10 @@ def build_run_configuration(
             "scientific_settings",
             "effective_mode",
             "resolved_stage_policies",
-            "schema_sha256",
-            "schema_prose_sha256",
             "prompt_sha256",
             "evidence_spans_sha256",
             "source_sha256",
             "parser_dependencies",
-            "parser_implementation_sha256",
             "pipeline_implementation_sha256",
             "runtime_versions",
         )

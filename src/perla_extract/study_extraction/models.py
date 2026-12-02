@@ -8,8 +8,6 @@ instead of one field per possible processing or material property.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -23,7 +21,6 @@ EntityKind = Literal[
     "population_statistic",
     "stability_test",
 ]
-STUDY_SCHEMA_VERSION = 8
 
 
 class StrictModel(BaseModel):
@@ -525,75 +522,3 @@ class StudyExtraction(StrictModel):
         migrated = dict(value)
         migrated.pop("identity_links")
         return migrated
-
-
-def _schema_contract(value: object) -> object:
-    """Remove JSON Schema prose while preserving fields, constraints and defaults."""
-
-    if isinstance(value, list):
-        return [_schema_contract(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    result: dict[str, object] = {}
-    for key, item in value.items():
-        if key in {"title", "description", "$comment", "examples"}:
-            continue
-        if key in {
-            "properties",
-            "$defs",
-            "definitions",
-            "patternProperties",
-            "dependentSchemas",
-        }:
-            result[key] = {
-                name: _schema_contract(schema) for name, schema in item.items()
-            }
-        elif key in {"default", "const", "enum"}:
-            result[key] = item
-        else:
-            result[key] = _schema_contract(item)
-    return result
-
-
-def study_schema_sha256() -> str:
-    """Identify the data contract independently of explanatory schema prose.
-
-    Field names, required fields, types, bounds, defaults and validators represented
-    in JSON Schema remain significant. A contract change requires explicit reference
-    compatibility handling; editing descriptions alone does not invalidate truth.
-    """
-
-    encoded = json.dumps(
-        _schema_contract(StudyExtraction.model_json_schema()),
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def study_schema_prose_sha256() -> str:
-    """Identify the exact schema supplied to a model, including its instructions."""
-
-    encoded = json.dumps(
-        StudyExtraction.model_json_schema(), sort_keys=True, separators=(",", ":")
-    ).encode()
-    return hashlib.sha256(encoded).hexdigest()
-
-
-# Schemas 7 and 8 only add optional context fields with explicit unknown defaults.
-# Archived schema-6 inputs can be read losslessly, without inventing that context.
-# There is one current evaluator; this is data compatibility, not legacy scoring.
-_SCHEMA_6_CONTRACT = "5703bf0addcf3ba8d20104de05673184efb05f33324f6d04c1e6c6f7dacc8e33"
-_SCHEMA_6_ARCHIVED = "0f242f5cb719b47ae6bbcd1818ce8bd382b358136334ecc2abfb9de9db011413"
-_SCHEMA_7_CONTRACT = "073f012a95389a7fd4f9b17d3ff3702e72eac868cb5f545b937715c25117fef3"
-
-
-_SCHEMA_8_CONTRACT = "8c907b376309579bbb73d5137453107abdd508a12185c936bba9cbc678534364"
-
-
-def compatible_study_schema(fingerprint: object) -> bool:
-    current = study_schema_sha256()
-    return fingerprint == current or (
-        current == _SCHEMA_8_CONTRACT
-        and fingerprint in (_SCHEMA_6_CONTRACT, _SCHEMA_6_ARCHIVED, _SCHEMA_7_CONTRACT)
-    )

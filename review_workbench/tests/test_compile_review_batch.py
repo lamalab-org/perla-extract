@@ -11,7 +11,6 @@ from click.testing import CliRunner
 from openpyxl import load_workbook
 from openpyxl.comments import Comment
 
-from perla_extract.study_extraction.models import study_schema_sha256
 from review_workbench.compile_review_batch import compile_workbook, main
 from review_workbench.spreadsheet_review import create_review_workbook
 from review_workbench.study_review import (
@@ -64,7 +63,6 @@ def batch(tmp_path, empty_study, document_payload):
         paper_id=paper_id,
         split="dev",
         revision=1,
-        schema_sha256=study_schema_sha256(),
         current_decisions={},
     )
     book = load_workbook(BytesIO(workbook))

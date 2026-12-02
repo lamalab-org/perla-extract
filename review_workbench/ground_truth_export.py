@@ -10,18 +10,12 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from perla_extract.study_extraction.artifacts import write_json_atomic
-from perla_extract.study_extraction.models import (
-    STUDY_SCHEMA_VERSION,
-    EvidenceBlock,
-    StudyExtraction,
-    study_schema_sha256,
-)
-from perla_extract.study_extraction.reference_io import GROUND_TRUTH_FORMAT_VERSION
+from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
 from perla_extract.study_extraction.scoring_coverage import ReferenceCoverage
 from perla_extract.study_extraction.validation import validate_study
 from review_workbench.study_review import ReviewEvent, StudyReviewStore
@@ -78,13 +72,9 @@ class GroundTruthManifest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    artifact_format_version: Literal[4] = GROUND_TRUTH_FORMAT_VERSION
-    study_schema_version: int = Field(ge=1)
-    study_schema_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     paper_id: str
     split: str
     revision: int = Field(ge=1)
-    evidence_version: int = Field(ge=1)
     evidence_document_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     frozen_at: str
     source_manifest: dict[str, Any]
@@ -204,13 +194,9 @@ def build_ground_truth_export(
     }
     reviewers = sorted({event.reviewer_id for event in events})
     manifest = GroundTruthManifest(
-        artifact_format_version=GROUND_TRUTH_FORMAT_VERSION,
-        study_schema_version=STUDY_SCHEMA_VERSION,
-        study_schema_sha256=study_schema_sha256(),
         paper_id=paper_id,
         split=split,
         revision=revision.revision,
-        evidence_version=revision.evidence_version,
         evidence_document_sha256=_sha256(document),
         frozen_at=final_event.timestamp,
         coverage=ReferenceCoverage.model_validate(

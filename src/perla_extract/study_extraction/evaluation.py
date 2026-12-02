@@ -15,7 +15,7 @@ import random
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
-from typing import Annotated, Final, Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -25,7 +25,6 @@ from .models import (
     ReportedValue,
     StrictModel,
     StudyExtraction,
-    study_schema_sha256,
 )
 from .reference_release import ReferenceRelease
 from .scoring_coverage import ReferenceCoverage
@@ -67,9 +66,7 @@ from .scoring_identity import record_similarity as _record_similarity
 from .scoring_layers import align_layers
 from .scoring_process import align_processes
 
-EVALUATION_FORMAT_VERSION: Final[Literal[17]] = 17
 MAX_FACT_CANDIDATES = 1_000_000
-MATCHER_VERSION: Final[Literal["rich-study-hungarian-v22"]] = "rich-study-hungarian-v22"
 RecordKind = Literal[
     "device_families",
     "individual_devices",
@@ -257,7 +254,6 @@ class BenchmarkProvenance(StrictModel):
     source_sha256: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(
         default_factory=list
     )
-    evidence_version: int | None = Field(default=None, ge=1)
     evidence_document_sha256: Annotated[
         str | None, Field(pattern=r"^[0-9a-f]{64}$")
     ] = None
@@ -396,7 +392,6 @@ class ScoringIssue(StrictModel):
 class CoreFactScore(FactScoreView):
     """Correctly attributed claims, with recovery over the identical fact inventory."""
 
-    profile: Literal["core-scientific-facts-v19"] = "core-scientific-facts-v19"
     recovery: FactScoreView
     scoring_status: Literal["ready", "needs_review"]
     issues: list[ScoringIssue]
@@ -464,9 +459,6 @@ class CoreFactScore(FactScoreView):
 class EvaluationReport(StrictModel):
     """Represent a reproducible score without collapsing distinct error modes."""
 
-    format_version: Literal[17] = EVALUATION_FORMAT_VERSION
-    matcher_version: Literal["rich-study-hungarian-v22"] = MATCHER_VERSION
-    study_schema_sha256: str
     truth_content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     prediction_content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     run_id: str | None = None
@@ -556,9 +548,6 @@ class EvaluationInput(StrictModel):
 class DatasetEvaluationReport(StrictModel):
     """Aggregate immutable paper reports without rerunning their record matcher."""
 
-    format_version: Literal[17] = EVALUATION_FORMAT_VERSION
-    matcher_version: Literal["rich-study-hungarian-v22"] = MATCHER_VERSION
-    study_schema_sha256: str
     config: EvaluationConfig
     bootstrap_samples: int = Field(ge=0)
     bootstrap_seed: int
@@ -1605,7 +1594,6 @@ def evaluate_study(
         interpretation="reviewed_scope"
         if benchmark and benchmark.coverage.complete()
         else "reference_agreement",
-        study_schema_sha256=study_schema_sha256(),
         truth_content_sha256=truth_digest,
         prediction_content_sha256=prediction_digest,
         run_manifest_sha256=run_manifest_sha256,
@@ -1795,14 +1783,11 @@ def aggregate_evaluations(
     incompatible = [
         index
         for index, report in enumerate(reports[1:], start=1)
-        if report.format_version != first.format_version
-        or report.study_schema_sha256 != first.study_schema_sha256
-        or report.matcher_version != first.matcher_version
-        or report.config != first.config
+        if report.config != first.config
     ]
     if incompatible:
         raise ValueError(
-            f"evaluation reports use incompatible schema, matcher, or config: {incompatible}"
+            f"evaluation reports use incompatible scorer config: {incompatible}"
         )
     provenance = [report.benchmark for report in reports]
     if reference_release is not None:
@@ -1853,7 +1838,6 @@ def aggregate_evaluations(
             seed=seed + offset,
         )
     return DatasetEvaluationReport(
-        study_schema_sha256=first.study_schema_sha256,
         config=first.config,
         bootstrap_samples=bootstrap_samples,
         bootstrap_seed=seed,

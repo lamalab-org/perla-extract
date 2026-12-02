@@ -26,14 +26,9 @@ from .configuration import (
 )
 from .extraction_prompts import prompt_sha256
 from .logging import configure_logging, logger
-from .models import (
-    EvidenceBlock,
-    StudyExtraction,
-    study_schema_prose_sha256,
-    study_schema_sha256,
-)
+from .models import EvidenceBlock, StudyExtraction
 from .run_artifacts import COMPLETE_OUTPUT_STATUSES, verify_run_manifest
-from .source import _parser_dependency_versions, _parser_implementation_sha256
+from .source import _parser_dependency_versions
 
 
 class CohortPaper(BaseModel):
@@ -167,9 +162,7 @@ def _completed_run_matches(
         return (
             report.get("status") in COMPLETE_OUTPUT_STATUSES
             and configuration.get("scientific_settings") == wanted.scientific_settings()
-            and configuration.get("schema_sha256") == study_schema_sha256()
             and configuration.get("prompt_sha256") == prompt_sha256()
-            and configuration.get("schema_prose_sha256") == study_schema_prose_sha256()
             and configuration.get("pipeline_implementation_sha256")
             == implementation_sha256()
             and configuration.get("runtime_versions") == runtime_versions()
@@ -177,8 +170,6 @@ def _completed_run_matches(
             and sources == recorded
             and all(
                 event.get("dependency_versions") == parser_versions
-                and event.get("parser_implementation_sha256")
-                == _parser_implementation_sha256()
                 for event in parsing
             )
         )

@@ -38,7 +38,6 @@ from .request_policy import ResolvedStagePolicy
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 MessageContent = str | list[dict[str, object]]
-VALIDATION_REPAIR_VERSION = 2
 RETRYABLE_ERRORS = (
     litellm.RateLimitError,
     litellm.Timeout,
@@ -551,7 +550,6 @@ class ModelClient:
             _canonical(
                 {
                     "request_sha256": request_hash,
-                    "validation_repair_version": VALIDATION_REPAIR_VERSION,
                     "validation_contract": validation_contract,
                 }
             )

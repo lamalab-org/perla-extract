@@ -144,7 +144,7 @@ class WorkbookMetadata:
     paper_id: str
     split: str
     base_revision: int
-    schema_sha256: str
+    schema_sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -564,7 +564,7 @@ def create_review_workbook(
     paper_id: str,
     split: str,
     revision: int,
-    schema_sha256: str,
+    schema_sha256: str = "",
     current_decisions: dict[str, str] | None = None,
     device_id: str | None = None,
 ) -> bytes:
@@ -928,13 +928,11 @@ def _workbook_metadata(book: Workbook) -> WorkbookMetadata:
         raise ValueError("review workbook paper_id metadata is incomplete")
     if not isinstance(split, str) or not split:
         raise ValueError("review workbook split metadata is incomplete")
-    if not isinstance(schema_sha256, str) or not schema_sha256:
-        raise ValueError("review workbook identity metadata is incomplete")
     return WorkbookMetadata(
         paper_id=paper_id,
         split=split,
         base_revision=int(metadata.get("base_revision", 0)),
-        schema_sha256=schema_sha256,
+        schema_sha256=schema_sha256 if isinstance(schema_sha256, str) else "",
     )
 
 
@@ -1039,7 +1037,7 @@ def read_review_workbook(
     paper_id: str,
     split: str,
     revision: int,
-    schema_sha256: str,
+    schema_sha256: str | None = None,
 ) -> WorkbookReview:
     """Validate an uploaded workbook and return its intentional review content."""
 
@@ -1047,15 +1045,16 @@ def read_review_workbook(
     if "_meta" not in book.sheetnames:
         raise ValueError("review workbook metadata sheet is missing")
     metadata = _metadata(book["_meta"])
-    expected_meta = {
+    expected_meta: dict[str, Any] = {
         "format": FORMAT_NAME,
         "format_version": FORMAT_VERSION,
         "paper_id": paper_id,
         "split": split,
         "base_revision": revision,
-        "schema_sha256": schema_sha256,
         "ground_truth_sha256": _json_digest(truth),
     }
+    if schema_sha256:
+        expected_meta["schema_sha256"] = schema_sha256
     for key, expected in expected_meta.items():
         if metadata.get(key) != expected:
             if key in {"base_revision", "ground_truth_sha256"}:

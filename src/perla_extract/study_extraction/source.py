@@ -27,10 +27,6 @@ from .logging import logger
 from .models import EvidenceBlock
 from .progress import heartbeat
 
-# Bump only when the cache envelope itself becomes incompatible. Parser code,
-# block schema, source, and backend changes are fingerprinted automatically.
-DOCUMENT_CACHE_FORMAT_VERSION = 1
-
 
 def _package_version(name: str) -> str:
     """Read the parser dependency version that forms part of the cache identity.
@@ -55,34 +51,6 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-@lru_cache(maxsize=1)
-def _parser_implementation_sha256() -> str:
-    """Fingerprint parser behavior so code edits cannot reuse stale parses.
-
-    Hashing the module may invalidate a cache after a harmless refactor, but it is
-    safer than relying on a manually bumped version.
-    """
-
-    return _sha256(Path(__file__))
-
-
-@lru_cache(maxsize=1)
-def _evidence_schema_sha256() -> str:
-    """Invalidate parses when the serialized ``EvidenceBlock`` contract changes.
-
-    A parser can return the same text after a schema change while its cached JSON is no
-    longer a valid model input. Keeping this fingerprint separate from the cache-format
-    version means ordinary schema edits do not require a manual version bump.
-    """
-
-    schema = json.dumps(
-        EvidenceBlock.model_json_schema(),
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(schema).hexdigest()
 
 
 def _semantic_value(value: object) -> str:
@@ -844,9 +812,6 @@ def _cache_identity(
     """
 
     identity: dict[str, object] = {
-        "cache_format_version": DOCUMENT_CACHE_FORMAT_VERSION,
-        "parser_implementation_sha256": _parser_implementation_sha256(),
-        "evidence_schema_sha256": _evidence_schema_sha256(),
         "source_sha256": source_hash,
         "source": source,
         "parser": parser,
@@ -981,9 +946,6 @@ def parse_pdf(
         "parser": parser,
         "parser_version": dependency_versions[parser_version_key],
         "dependency_versions": dependency_versions,
-        "parser_implementation_sha256": identity["parser_implementation_sha256"],
-        "evidence_schema_sha256": identity["evidence_schema_sha256"],
-        "cache_format_version": DOCUMENT_CACHE_FORMAT_VERSION,
         "cache_hit": cache_hit,
         "parsed_block_count": len(parsed_blocks),
         "excluded_block_count": excluded,
