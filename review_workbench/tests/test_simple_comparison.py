@@ -22,7 +22,7 @@ from review_workbench.simple_comparison import (
     post_route,
 )
 from review_workbench.study_diffs import Difference, Statement
-from review_workbench.study_prose import SUBHEADS
+from review_workbench.study_overview import SUBHEADS
 from review_workbench.study_review import (
     RECORD_IDENTIFIERS,
     InventoryAuditRequest,

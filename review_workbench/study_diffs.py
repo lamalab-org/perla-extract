@@ -30,7 +30,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from perla_extract.study_extraction.models import EvidenceBlock, StudyExtraction
-from review_workbench.study_prose import (
+from review_workbench.study_overview import (
     MEASUREMENTS,
     Reference,
     ViewKey,

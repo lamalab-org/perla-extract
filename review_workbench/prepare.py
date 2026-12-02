@@ -67,7 +67,7 @@ def prepare(output: Path) -> Path:
         "review_workbench/spreadsheet_review.py",
         "review_workbench/study_review.py",
         "review_workbench/study_diffs.py",
-        "review_workbench/study_prose.py",
+        "review_workbench/study_overview.py",
         "review_workbench/study_text.py",
         "src/perla_extract/__init__.py",
         "src/perla_extract/pydantic_model_reduced.py",

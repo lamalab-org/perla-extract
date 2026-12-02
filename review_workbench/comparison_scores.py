@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from review_workbench.scorers import Scored, Scorer
 from review_workbench.study_diffs import Pair, Tally, tally
-from review_workbench.study_prose import SUBHEADS, ViewKey
+from review_workbench.study_overview import SUBHEADS, ViewKey
 
 Label = Literal["A", "B"]
 LABELS: tuple[Label, Label] = ("A", "B")

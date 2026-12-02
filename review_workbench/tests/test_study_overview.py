@@ -3,7 +3,7 @@ import json
 import pytest
 
 from perla_extract.study_extraction.models import EvidenceBlock
-from review_workbench.study_prose import (
+from review_workbench.study_overview import (
     SUBHEADS,
     PaperInfo,
     _Line,

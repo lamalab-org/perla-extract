@@ -46,7 +46,7 @@ from review_workbench.study_diffs import (
     choose_questions,
     compile_differences,
 )
-from review_workbench.study_prose import (
+from review_workbench.study_overview import (
     SUBHEADS,
     PaperInfo,
     ProseDocument,

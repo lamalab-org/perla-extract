@@ -20,7 +20,7 @@ from typing import Any, Protocol
 from perla_extract.study_extraction.evaluation import EvaluationReport, evaluate_study
 from perla_extract.study_extraction.models import StudyExtraction
 from review_workbench.study_diffs import Pair, compile_differences
-from review_workbench.study_prose import MEASUREMENTS, ViewKey, _quantity
+from review_workbench.study_overview import MEASUREMENTS, ViewKey, _quantity
 
 # Change it whenever a rule of the content matching changes a score.
 CONTENT_VERSION = "2.1"

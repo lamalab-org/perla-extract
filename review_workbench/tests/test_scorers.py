@@ -11,7 +11,7 @@ from review_workbench.scorers import (
     evaluator_version,
     pipeline_domain,
 )
-from review_workbench.study_prose import SUBHEADS
+from review_workbench.study_overview import SUBHEADS
 from review_workbench.tests.test_study_diffs import study, value
 
 SIDES = {"first": "A", "second": "B"}

@@ -141,7 +141,7 @@ extractor study above when that is the question.
 
 The paper is shown on top, rendered from the same PDF and supporting information as
 the ground-truth review. Below it, both extractions stand side by side, written by
-one deterministic renderer (`review_workbench/study_prose.py`) under five subheads:
+one deterministic renderer (`review_workbench/study_overview.py`) under five subheads:
 
 1. **Investigated devices**: families, layer stacks, absorbers and devices.
 2. **Fabrication workflow**: one row per layer in stack order. Steps without a layer,
