@@ -1,0 +1,1110 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.89,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 10.19,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 13.74,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.03,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 71.8
+      },
+      "number_devices": 20,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "light_source": {
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 200.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 0.0,
+          "unit": "mW cm^-2"
+        },
+        "humidity": {
+          "value": 65.0,
+          "unit": "%"
+        },
+        "PCE_at_the_start_of_the_experiment": null,
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": null,
+        "potential_bias": "Open circuit"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "NiO-c",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "temperature": {
+                "value": 325.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              }
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ZnO-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Undoped"
+        },
+        {
+          "name": "C60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.89,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "Sm(acac)3"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 11.35,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 14.12,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.1,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 72.9
+      },
+      "number_devices": 20,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "light_source": {
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "NiO-c",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "temperature": {
+                "value": 325.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              }
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: Sm(acac)3"
+        },
+        {
+          "name": "ZnO-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Undoped"
+        },
+        {
+          "name": "C60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.89,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "Sm(acac)3"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 10.87,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 14.15,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.05,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 72.9
+      },
+      "number_devices": 20,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "light_source": {
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "NiO-c",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "temperature": {
+                "value": 325.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              }
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: Sm(acac)3"
+        },
+        {
+          "name": "ZnO-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Undoped"
+        },
+        {
+          "name": "C60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.89,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "Sm(acac)3"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 11.72,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 14.55,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.116,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 72.2
+      },
+      "number_devices": 20,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "light_source": {
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 200.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 0.0,
+          "unit": "mW cm^-2"
+        },
+        "PCE_at_the_start_of_the_experiment": null,
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": null,
+        "potential_bias": "Open circuit"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "NiO-c",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "temperature": {
+                "value": 325.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              }
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: Sm(acac)3"
+        },
+        {
+          "name": "ZnO-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Undoped"
+        },
+        {
+          "name": "C60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.89,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "Sm(acac)3"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 10.22,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 13.29,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.06,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 72.6
+      },
+      "number_devices": 20,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "light_source": {
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "NiO-c",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "temperature": {
+                "value": 325.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              }
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: Sm(acac)3"
+        },
+        {
+          "name": "ZnO-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Undoped"
+        },
+        {
+          "name": "C60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.89,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "Sm(acac)3"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 10.61,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 14.39,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.06,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 69.5
+      },
+      "number_devices": 20,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "light_source": {
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "NiO-c",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "temperature": {
+                "value": 325.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              }
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: Sm(acac)3"
+        },
+        {
+          "name": "ZnO-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Undoped"
+        },
+        {
+          "name": "C60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.89,
+          "unit": "eV"
+        },
+        "additives": {
+          "abbreviation": "Sm(acac)3"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 12.19,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 14.95,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.11,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 73.4
+      },
+      "number_devices": 20,
+      "averaged_quantities": true,
+      "performance_aggregation": "mean",
+      "light_source": {
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 200.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 0.0,
+          "unit": "mW cm^-2"
+        },
+        "PCE_at_the_start_of_the_experiment": null,
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": null,
+        "potential_bias": "Open circuit"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "NiO-c",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "temperature": {
+                "value": 325.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 60.0,
+                "unit": "min"
+              }
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null,
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ],
+          "additional_treatment": "Additives: Sm(acac)3"
+        },
+        {
+          "name": "ZnO-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Undoped"
+        },
+        {
+          "name": "C60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

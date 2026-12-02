@@ -39,7 +39,8 @@ def test_docling_parser_satisfies_the_shared_block_and_cache_contract(
         }
     )
     monkeypatch.setattr(
-        "docling.document_converter.DocumentConverter", lambda: converter
+        "docling.document_converter.DocumentConverter",
+        lambda *args, **kwargs: converter,
     )
 
     blocks, first = parse_pdf(

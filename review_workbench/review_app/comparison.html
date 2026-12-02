@@ -3,15 +3,45 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PERLA blinded extractor study</title>
+  <title>PERLA · Blinded A/B Extraction Study</title>
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/comparison.css" />
 </head>
 <body>
+  <section id="public-gate" class="auth-gate" hidden>
+    <div class="auth-card public-card">
+      <span class="eyebrow">PERLA · Open Community Study</span>
+      <h1 id="public-title">Perovskite Extraction A/B Study</h1>
+      <p class="public-lead">
+        Help benchmark automated literature extraction against human-curated records from the Perovskite Database.
+        Inspect an open-access paper alongside two anonymized extractions (<strong>A</strong> and <strong>B</strong>) and vote for the one you would rather use.
+      </p>
+      <div class="public-highlights">
+        <span>~2 min per paper</span>
+        <span>No login · 100% anonymous</span>
+        <span>CC-BY open-access papers</span>
+      </div>
+      <div class="bg-picker">
+        <span class="bg-picker-label">Your background <small>(optional — helps us stratify results)</small></span>
+        <div id="public-bg-choices" class="bg-choices" role="radiogroup" aria-label="Participant background">
+          <button type="button" data-bg="pv_researcher">PV / perovskite researcher</button>
+          <button type="button" data-bg="materials_scientist">Materials / chemistry</button>
+          <button type="button" data-bg="student">Student</button>
+          <button type="button" data-bg="other">Other</button>
+        </div>
+      </div>
+      <div id="turnstile-wrap" class="turnstile-wrap" hidden>
+        <div id="turnstile-container"></div>
+      </div>
+      <button id="public-start-btn" type="button" class="primary public-start-btn">Start comparing →</button>
+      <p id="public-status" role="alert"></p>
+    </div>
+  </section>
+
   <section id="auth-gate" class="auth-gate" hidden>
     <div class="auth-card">
       <span class="eyebrow">PERLA</span>
-      <h1 id="auth-title">Sign in to the extractor study</h1>
+      <h1 id="auth-title">Sign in to the A/B study</h1>
       <p id="auth-help">Use the review account provided by the project team.</p>
       <form id="internal-sign-in" class="internal-sign-in" hidden>
         <label>Email<input id="login-email" type="email" autocomplete="username" required /></label>
@@ -27,122 +57,189 @@
   </section>
 
   <div id="comparison-app" hidden>
-  <header>
-    <div><span class="eyebrow">PERLA</span><h1>Blinded extractor study</h1></div>
-    <div class="header-actions">
-      <a class="button-link" href="/review">Ground-truth review</a>
-      <button id="open-import" type="button" hidden>Create comparison</button>
-      <button id="download-analysis" type="button" hidden>Download analysis</button>
-      <span id="reviewer" class="pill">Connecting…</span>
-      <button id="sign-out" type="button">Sign out</button>
-    </div>
-  </header>
-
-  <main class="comparison-shell">
-    <aside class="comparison-list-panel">
-      <h2>Assigned papers</h2>
-      <p class="muted">You see one randomly assigned output for each paper. Its origin stays hidden until the batch is complete.</p>
-      <div id="comparison-list" class="paper-list"></div>
-    </aside>
-    <section id="comparison-empty" class="empty-state">
-      <h2>Choose an assigned paper</h2>
-      <p>Judge claims only against the paper and supporting information.</p>
-    </section>
-    <section id="comparison-workspace" hidden>
-      <div class="comparison-heading">
-        <div><span class="eyebrow">Independent blinded review</span><h2 id="comparison-title"></h2><p id="comparison-meta"></p></div>
-        <div><span id="candidate-label" class="candidate-pill"></span><span id="save-state" role="status"></span></div>
+    <header class="ab-header">
+      <div class="ab-brand">
+        <button id="toggle-sidebar" type="button" class="icon-button" aria-expanded="true" title="Toggle paper list">☰ Papers</button>
+        <div>
+          <span class="eyebrow">PERLA · Blinded A/B Study</span>
+          <h1>Extraction Preference</h1>
+        </div>
       </div>
-      <div class="comparison-grid">
-        <section class="pdf-panel">
-          <div class="panel-toolbar">
-            <select id="pdf-source"><option value="main">Main paper</option><option value="supplement">Supporting information</option></select>
-            <button id="previous-page" type="button">←</button>
-            <label>Page <input id="page-number" type="number" min="1" value="1" /></label>
-            <span id="page-count"></span>
-            <button id="next-page" type="button">→</button>
-          </div>
-          <div id="pdf-stage"><p id="pdf-status" class="pdf-message">Loading source…</p><img id="pdf-page" alt="Rendered source page" /></div>
-        </section>
-        <section class="comparison-review">
-          <div class="review-intro">
-            <h3>Reported fields</h3>
-            <p>For each value, choose whether the paper supports the value and its meaning. Values and units are separate claims.</p>
-            <p id="progress"></p>
-          </div>
-          <div id="records"></div>
-          <section class="omission-review">
-            <h3>Missing or structural information</h3>
-            <div class="count-grid">
-              <label>Extra records<input id="extra-records" type="number" min="0" value="0" /></label>
-              <label>Missing records<input id="missing-records" type="number" min="0" value="0" /></label>
-              <label>Wrong links<input id="wrong-links" type="number" min="0" value="0" /></label>
-            </div>
-            <div id="missing-facts"></div>
-            <button id="add-missing" type="button">Add missing fact from this page</button>
-            <label>Confidence in this accuracy review<select id="confidence"><option value="">Choose…</option></select></label>
-            <label>Accuracy-review notes<textarea id="notes" rows="3" placeholder="Ambiguity, systematic errors, or important source context…"></textarea></label>
-          </section>
-          <section id="utility-review" class="utility-review" hidden>
-            <h3>Native-output usefulness</h3>
-            <p>Your accuracy review is locked. Now inspect this workflow's native output and rate it on its own. Its origin remains hidden; 1 is poor and 5 is excellent.</p>
-            <details><summary>Inspect complete native JSON</summary><pre id="native-output"></pre></details>
-            <div class="rating-grid">
-              <label>Chemical detail<select id="chemical-detail"><option value="">Choose…</option></select></label>
-              <label>Relationships between records<select id="relationships"><option value="">Choose…</option></select></label>
-              <label>Ease of verification<select id="verification-ease"><option value="">Choose…</option></select></label>
-              <label>Usefulness for NOMAD<select id="nomad-usefulness"><option value="">Choose…</option></select></label>
-            </div>
-            <label>Would this be a suitable starting point for expert database curation?<select id="curation-suitability"><option value="">Choose…</option><option value="yes">Yes</option><option value="no">No</option><option value="unsure">Unsure</option></select></label>
-            <label>Utility notes<textarea id="utility-notes" rows="3" placeholder="What makes this output useful or difficult to use?…"></textarea></label>
-            <button id="submit-utility" type="button" class="primary">Submit native-output review</button>
-          </section>
-          <section id="preference-review" class="preference-review" hidden>
-            <h3>Blinded A/B preference</h3>
-            <p>Your independent assessment is locked. Compare both anonymous native outputs against the source and choose separately for each rubric. A tie, both inadequate, and cannot judge are valid results.</p>
-            <details class="preference-choice-rubric" open>
-              <summary>How to apply the preference choices</summary>
-              <dl>
-                <div><dt>Candidate A or B</dt><dd>Choose only when that candidate has a meaningful advantage on this criterion.</dd></div>
-                <div><dt>Tie</dt><dd>Both are adequate and any difference is too small or mixed to prefer one reliably.</dd></div>
-                <div><dt>Both inadequate</dt><dd>Neither candidate reaches the criterion's minimum acceptable bar.</dd></div>
-                <div><dt>Cannot judge</dt><dd>The paper, outputs, or your expertise do not support a reliable comparison.</dd></div>
-              </dl>
-            </details>
-            <div class="candidate-comparison">
-              <details><summary>Inspect candidate A</summary><pre id="pairwise-a"></pre></details>
-              <details><summary>Inspect candidate B</summary><pre id="pairwise-b"></pre></details>
-            </div>
-            <div id="preference-rubrics" class="preference-rubrics"></div>
-            <label>Confidence in these comparisons<select id="preference-confidence"><option value="">Choose…</option></select></label>
-            <label>Preference rationale<textarea id="preference-rationale" rows="3" placeholder="Explain the most important trade-offs or why no reliable preference was possible…"></textarea></label>
-            <button id="submit-preference" type="button" class="primary">Submit A/B preferences</button>
-          </section>
-          <div class="comparison-actions">
-            <button id="save-draft" type="button">Save draft</button>
-            <button id="submit-review" type="button" class="primary">Submit final review</button>
-          </div>
-        </section>
+      <div class="header-actions">
+        <span id="batch-progress" class="progress-pill">0 / 0 voted</span>
+        <a id="review-nav-link" class="button-link" href="/review">Ground-truth review</a>
+        <button id="open-import" type="button" hidden>Add paper</button>
+        <button id="download-all" type="button" hidden>Export results</button>
+        <span id="reviewer" class="pill">Connecting…</span>
+        <button id="sign-out" type="button">Sign out</button>
       </div>
-    </section>
-  </main>
+    </header>
 
-  <dialog id="import-dialog">
-    <form id="import-form" class="dialog-card">
-      <div class="dialog-heading"><div><span class="eyebrow">Administrator</span><h2>Create blinded comparison</h2></div><button id="close-import" type="button">×</button></div>
-      <p class="callout">Both JSON files are validated and frozen. Reviewers receive balanced A/B assignments; the model identity is never returned by reviewer APIs.</p>
-      <label>Comparison ID<input name="comparison_id" required /></label>
-      <label>Existing paper ID<input name="paper_id" required /></label>
-      <label>Paper title<input name="title" required /></label>
-      <label>Dataset split<select name="split"><option value="dev">Current review</option><option value="calibration">Legacy calibration</option><option value="test">Held-out test</option></select></label>
-      <label>Historical PERLA JSON<input name="historical" type="file" accept="application/json" required /></label>
-      <label>New extraction.json<input name="extracted" type="file" accept="application/json" required /></label>
-      <label>Reviewer IDs <span>(comma-separated exact IDs)</span><input name="reviewer_ids" required /></label>
-      <label>Randomization seed <span>(stored only as a hash)</span><input name="randomization_seed" type="password" required /></label>
-      <div class="dialog-actions"><span></span><button id="cancel-import" type="button">Cancel</button><button class="primary">Create</button></div>
-      <p id="import-status" role="status"></p>
-    </form>
-  </dialog>
+    <main id="comparison-shell" class="comparison-shell">
+      <aside id="comparison-list-panel" class="comparison-list-panel">
+        <div class="sidebar-head">
+          <h2 id="sidebar-heading">Assigned papers</h2>
+          <p class="muted">Compare Extraction A and Extraction B against the paper. Sources are randomized and hidden.</p>
+        </div>
+        <div id="comparison-list" class="paper-list"></div>
+      </aside>
+
+      <section id="comparison-empty" class="empty-state">
+        <h2>Choose a paper to compare</h2>
+        <p>Inspect the paper on the left and two anonymized extractions side-by-side on the right, then vote for the one you would rather see in the Perovskite Database.</p>
+      </section>
+
+      <section id="comparison-workspace" class="ab-workspace" hidden>
+        <div class="ab-paper-bar">
+          <div class="ab-paper-info">
+            <h2 id="comparison-title"></h2>
+            <div class="ab-paper-meta">
+              <a id="comparison-doi" target="_blank" rel="noopener noreferrer" hidden></a>
+              <span id="comparison-license" class="license-pill" hidden></span>
+              <span id="comparison-meta" class="muted"></span>
+            </div>
+          </div>
+          <div class="ab-view-controls">
+            <label class="toggle-chip"><input id="toggle-details" type="checkbox" /> Expand processing</label>
+            <label class="toggle-chip"><input id="toggle-json" type="checkbox" /> Normalized JSON</label>
+            <button id="download-analysis" type="button" hidden>Export paper</button>
+            <span id="save-state" class="save-state" role="status"></span>
+          </div>
+        </div>
+
+        <div class="ab-split">
+          <section class="ab-pdf-pane">
+            <div class="panel-toolbar">
+              <select id="pdf-source" aria-label="PDF source">
+                <option value="main">Main paper</option>
+                <option value="supplement">Supporting information</option>
+              </select>
+              <div class="toolbar-group">
+                <button id="previous-page" type="button" title="Previous page (←)">←</button>
+                <label class="page-input"><span class="sr-only">Page</span><input id="page-number" type="number" min="1" value="1" aria-label="Page number" /></label>
+                <span id="page-count" class="muted"></span>
+                <button id="next-page" type="button" title="Next page (→)">→</button>
+              </div>
+              <div class="toolbar-group">
+                <button id="zoom-out" type="button" title="Zoom out">−</button>
+                <span id="zoom-level" class="muted">100%</span>
+                <button id="zoom-in" type="button" title="Zoom in">+</button>
+              </div>
+            </div>
+            <div id="pdf-stage" class="ab-pdf-stage">
+              <p id="pdf-status" class="pdf-message">Loading source…</p>
+              <img id="pdf-page" alt="Rendered source page" />
+            </div>
+          </section>
+
+          <section class="ab-compare-pane">
+            <div class="ab-columns-scroll">
+              <div class="ab-columns">
+                <section class="candidate-col" data-candidate="A">
+                  <div class="candidate-col-head">
+                    <span class="candidate-badge">Extraction A</span>
+                    <div id="summary-a" class="candidate-summary"></div>
+                  </div>
+                  <div id="cards-a" class="cell-cards"></div>
+                  <pre id="json-a" class="normalized-json" hidden></pre>
+                </section>
+
+                <section class="candidate-col" data-candidate="B">
+                  <div class="candidate-col-head">
+                    <span class="candidate-badge">Extraction B</span>
+                    <div id="summary-b" class="candidate-summary"></div>
+                  </div>
+                  <div id="cards-b" class="cell-cards"></div>
+                  <pre id="json-b" class="normalized-json" hidden></pre>
+                </section>
+              </div>
+            </div>
+
+            <section id="vote-bar" class="vote-bar" aria-label="Blinded A/B preference vote">
+              <div class="vote-primary-row">
+                <div class="vote-prompt">
+                  <strong>Which extraction would you prefer in the Perovskite Database?</strong>
+                </div>
+                <div id="vote-overall" class="segmented-group" role="radiogroup" aria-label="Overall preference">
+                  <button type="button" class="seg-btn" data-choice="A">Extraction A</button>
+                  <button type="button" class="seg-btn" data-choice="tie">Tie</button>
+                  <button type="button" class="seg-btn" data-choice="B">Extraction B</button>
+                  <button type="button" class="seg-btn seg-muted" data-choice="both_inadequate">Both poor</button>
+                  <button type="button" class="seg-btn seg-muted" data-choice="cannot_judge">Can't judge</button>
+                </div>
+              </div>
+
+              <div class="vote-sub-grid">
+                <div class="sub-criterion" data-dim="factual_correctness">
+                  <span class="sub-label">Accuracy <small>(fewer errors)</small></span>
+                  <div class="mini-seg">
+                    <button type="button" data-choice="A">A</button>
+                    <button type="button" data-choice="tie">Tie</button>
+                    <button type="button" data-choice="B">B</button>
+                    <button type="button" data-choice="both_inadequate">Neither</button>
+                  </div>
+                </div>
+                <div class="sub-criterion" data-dim="coverage_completeness">
+                  <span class="sub-label">Completeness <small>(key devices &amp; data)</small></span>
+                  <div class="mini-seg">
+                    <button type="button" data-choice="A">A</button>
+                    <button type="button" data-choice="tie">Tie</button>
+                    <button type="button" data-choice="B">B</button>
+                    <button type="button" data-choice="both_inadequate">Neither</button>
+                  </div>
+                </div>
+                <div class="sub-criterion" data-dim="chemical_detail">
+                  <span class="sub-label">Clarity &amp; detail <small>(stack &amp; chemistry)</small></span>
+                  <div class="mini-seg">
+                    <button type="button" data-choice="A">A</button>
+                    <button type="button" data-choice="tie">Tie</button>
+                    <button type="button" data-choice="B">B</button>
+                    <button type="button" data-choice="both_inadequate">Neither</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="vote-footer-row">
+                <input id="vote-rationale" type="text" maxlength="2000" placeholder="Optional note (e.g. missed champion cell, wrong Voc, cleaner stack)" />
+                <button id="submit-vote" type="button" class="primary" disabled>Submit vote</button>
+                <button id="next-paper" type="button" hidden>Next unreviewed →</button>
+              </div>
+            </section>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="import-dialog">
+      <form id="import-form" class="dialog-card">
+        <div class="dialog-heading">
+          <div><span class="eyebrow">Administrator</span><h2>Add paper to A/B study</h2></div>
+          <button id="close-import" type="button">×</button>
+        </div>
+        <p class="callout">Both extractions are projected into the same anonymized schema and randomly assigned to A or B. Origins stay hidden until the batch is complete.</p>
+        <label>Comparison ID<input name="comparison_id" placeholder="e.g. ab-adma-202305822" required /></label>
+        <label>Existing paper ID (must have PDF loaded)<input name="paper_id" placeholder="e.g. 10.1002--adma.202305822" required /></label>
+        <label>DOI (optional)<input name="doi" placeholder="e.g. 10.1002/adma.202305822" /></label>
+        <label>Paper title<input name="title" required /></label>
+        <label>Dataset split
+          <select name="split">
+            <option value="dev">Current review</option>
+            <option value="calibration">Legacy calibration</option>
+            <option value="test">Held-out test</option>
+          </select>
+        </label>
+        <label>Historical Perovskite DB JSON<input name="historical" type="file" accept="application/json" required /></label>
+        <label>LLM pipeline extraction.json<input name="extracted" type="file" accept="application/json" required /></label>
+        <label>Reviewer IDs <span>(comma-separated)</span><input name="reviewer_ids" required /></label>
+        <label>Randomization seed <span>(stored only as SHA-256)</span><input name="randomization_seed" type="password" required /></label>
+        <div class="dialog-actions">
+          <span></span>
+          <button id="cancel-import" type="button">Cancel</button>
+          <button type="submit" class="primary">Create</button>
+        </div>
+        <p id="import-status" role="status"></p>
+      </form>
+    </dialog>
   </div>
   <script src="/comparison.js" type="module"></script>
 </body>

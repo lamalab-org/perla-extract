@@ -8,6 +8,7 @@ and source wording.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import importlib.metadata
 import json
@@ -465,32 +466,110 @@ def _native_typography_blocks(
     return blocks
 
 
+DEFAULT_VLM_PARSER_MODEL = "openai/gpt-5-mini"
+
+_VLM_PAGE_PROMPT = """\
+Transcribe this scientific paper page faithfully into clean Markdown for data extraction.
+
+Rules:
+- Preserve exact headings using `#`, `##`, `###`.
+- Transcribe every table completely as a Markdown table, keeping its caption right above and any table footnotes right below. Never drop or round numbers.
+- Preserve exact chemical formulas, subscripts/superscripts (e.g. Cs0.05FA0.80MA0.15PbI3, mA cm^-2, °C), and units verbatim.
+- For each figure/chart/schematic on the page, include a block starting with `[Figure]` containing its caption plus any legible numeric values, curve labels, J-V parameters, stability retention times/temperatures, or device layer stacks shown in the graphic.
+- Omit running page headers/footers and line numbers. Output only the transcribed Markdown.
+"""
+
+
+def _interleave_typography_blocks(
+    blocks: list[EvidenceBlock],
+    typography_blocks: list[EvidenceBlock],
+) -> list[EvidenceBlock]:
+    """Attach each page's typography hints beside that page's text, deduplicating repeats."""
+
+    by_page: dict[int, list[EvidenceBlock]] = {}
+    for tblock in typography_blocks:
+        by_page.setdefault(tblock.page, []).append(tblock)
+    if not by_page:
+        return blocks
+
+    page_text: dict[int, str] = {}
+    last_index_on_page: dict[int, int] = {}
+    for idx, block in enumerate(blocks):
+        page_text[block.page] = page_text.get(block.page, "") + "\n" + block.text
+        last_index_on_page[block.page] = idx
+
+    merged: list[EvidenceBlock] = []
+    emitted_pages: set[int] = set()
+    for idx, block in enumerate(blocks):
+        merged.append(block)
+        if last_index_on_page.get(block.page) == idx and block.page in by_page:
+            emitted_pages.add(block.page)
+            existing = page_text.get(block.page, "")
+            for tblock in by_page[block.page]:
+                lines = [
+                    line
+                    for line in tblock.text.splitlines()[1:]
+                    if line.strip() and line.strip() not in existing
+                ]
+                if not lines:
+                    continue
+                text = "Typography-preserving source fragments:\n" + "\n".join(lines)
+                merged.append(
+                    tblock.model_copy(
+                        update={
+                            "block_id": _block_id(
+                                tblock.source, tblock.page, idx + 1, "typography", text
+                            ),
+                            "section_path": list(block.section_path),
+                            "text": text,
+                        }
+                    )
+                )
+    for page in sorted(by_page.keys() - emitted_pages):
+        merged.extend(by_page[page])
+    return merged
+
+
 @lru_cache(maxsize=1)
 def _docling_runtime() -> tuple[Any, Any, Any]:
-    """Load Docling's converter and local layout models once per batch process.
+    """Load Docling's converter with accurate table-structure modeling once per process.
 
     A converter owns large ML models. Recreating it for every paper and supplement is
-    expensive and can trigger needless remote registry checks even though extraction
-    is sequential. Returning the Docling enums with it keeps those dependency-specific
-    objects inside this adapter.
+    expensive and can trigger needless remote registry checks. Configuring
+    ``TableFormerMode.ACCURATE`` with cell matching improves multi-column PV tables
+    without changing downstream block contracts.
     """
 
     try:
-        from docling.document_converter import DocumentConverter
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import (
+            PdfPipelineOptions,
+            TableFormerMode,
+        )
+        from docling.document_converter import DocumentConverter, PdfFormatOption
         from docling_core.types.doc import ContentLayer, DocItemLabel
     except ImportError as exc:
         raise RuntimeError("Docling is not installed; reinstall perla-extract") from exc
-    return DocumentConverter(), ContentLayer, DocItemLabel
+
+    pipeline_options = PdfPipelineOptions()
+    pipeline_options.do_table_structure = True
+    pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
+    pipeline_options.table_structure_options.do_cell_matching = True
+    converter = DocumentConverter(
+        format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)
+        }
+    )
+    return converter, ContentLayer, DocItemLabel
 
 
 def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
     """Adapt Docling structure without leaking its object model downstream.
 
-    Docling supplies reading order, headings, tables, provenance, and semantic content
-    labels. The adapter converts those once into ordinary layout items and records which
-    references or document furniture should be excluded from model evidence; filtering
-    happens later so the complete parse remains cacheable and inspectable. Compact native
-    typography blocks support subscripts and superscripts that conversion may normalize.
+    Docling supplies reading order, headings, accurate tables, captions, provenance,
+    and semantic content labels. Tables prefer Markdown export with attached captions
+    to preserve multi-level headers. Compact native typography blocks are interleaved
+    by page rather than appended at the end of the paper.
     """
 
     converter, ContentLayer, DocItemLabel = _docling_runtime()
@@ -528,6 +607,18 @@ def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
             kind = "heading"
         elif "table" in class_name or label.endswith("table"):
             kind = "table"
+            caption = ""
+            try:
+                caption = _normalize_layout_text(item.caption_text(doc=document))
+            except Exception:  # noqa: BLE001 - optional caption helper varies by release
+                caption = ""
+            markdown_table = ""
+            try:
+                markdown_table = _normalize_layout_text(
+                    item.export_to_markdown(doc=document)
+                )
+            except Exception:  # noqa: BLE001
+                markdown_table = ""
             try:
                 dataframe = item.export_to_dataframe(doc=document)
                 rows = [
@@ -542,10 +633,17 @@ def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
                         .values.tolist()
                     ],
                 ]
-                text = "\n".join(" | ".join(cell or "" for cell in row) for row in rows)
                 metadata["rows"] = rows
+                if not markdown_table:
+                    markdown_table = "\n".join(
+                        " | ".join(cell or "" for cell in row) for row in rows
+                    )
             except Exception as exc:  # noqa: BLE001 - Docling APIs vary by release
                 logger.debug("Docling table export failed: {}", exc)
+            if markdown_table:
+                text = (
+                    f"{caption}\n{markdown_table}" if caption else markdown_table
+                )
         if not text:
             continue
         bbox = _docling_bbox(item) or [
@@ -576,18 +674,139 @@ def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
         if block.kind != "heading"
         and block.metadata.get("include_in_evidence", True) is not False
     }
-    blocks.extend(
-        _native_typography_blocks(
-            path, source, len(blocks) + 1, included_pages=scientific_pages
-        )
+    typography = _native_typography_blocks(
+        path, source, len(blocks) + 1, included_pages=scientific_pages
     )
+    return _interleave_typography_blocks(blocks, typography)
+
+
+def _vlm_transcribe_page(
+    png_bytes: bytes,
+    *,
+    model: str,
+    page: int,
+    total_pages: int,
+) -> str:
+    """Transcribe one rendered PDF page image via any LiteLLM-supported vision model."""
+
+    import litellm
+
+    encoded = base64.b64encode(png_bytes).decode("ascii")
+    response = litellm.completion(
+        model=model,
+        temperature=0,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"{_VLM_PAGE_PROMPT}\nPage {page} of {total_pages}.",
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{encoded}"},
+                    },
+                ],
+            }
+        ],
+    )
+    content = response.choices[0].message.content
+    return str(content or "").strip()
+
+
+def _markdown_to_page_blocks(
+    markdown: str,
+    *,
+    source: str,
+    page: int,
+    start_order: int,
+    section_stack: list[tuple[int, str]],
+    model: str,
+) -> list[EvidenceBlock]:
+    """Split one VLM-transcribed Markdown page into typed ``EvidenceBlock`` entries."""
+
+    blocks: list[EvidenceBlock] = []
+    chunks = [chunk.strip() for chunk in re.split(r"\n\s*\n+", markdown) if chunk.strip()]
+    for chunk in chunks:
+        heading_match = re.match(r"^(#{1,6})\s+(.+)$", chunk.splitlines()[0].strip())
+        if heading_match and len(chunk.splitlines()) == 1:
+            level = len(heading_match[1])
+            title = heading_match[2].strip()
+            while section_stack and section_stack[-1][0] >= level:
+                section_stack.pop()
+            section_stack.append((level, title))
+            kind = "heading"
+            text = title
+        elif any(
+            line.strip().startswith("|") and line.strip().endswith("|")
+            for line in chunk.splitlines()
+        ):
+            kind = "table"
+            text = chunk
+        elif chunk.startswith("[Figure"):
+            kind = "figure"
+            text = chunk
+        else:
+            kind = "text"
+            text = chunk
+        order = start_order + len(blocks)
+        blocks.append(
+            EvidenceBlock(
+                block_id=_block_id(source, page, order, kind, text),
+                source=source,
+                page=page,
+                section_path=[title for _, title in section_stack],
+                kind=kind,
+                text=text,
+                bbox=None,
+                metadata={"parser": "vlm", "vlm_model": model},
+            )
+        )
+    return blocks
+
+
+def _parse_vlm(
+    path: Path,
+    source: str,
+    *,
+    vlm_model: str = DEFAULT_VLM_PARSER_MODEL,
+    dpi: int = 150,
+) -> list[EvidenceBlock]:
+    """Render PDF pages to images and transcribe text, tables, and figures via VLM."""
+
+    blocks: list[EvidenceBlock] = []
+    section_stack: list[tuple[int, str]] = []
+    with pymupdf.open(path) as document:
+        total_pages = len(document)
+        for page_index, page in enumerate(document, start=1):
+            pixmap = page.get_pixmap(dpi=dpi)
+            png_bytes = pixmap.tobytes("png")
+            markdown = _vlm_transcribe_page(
+                png_bytes,
+                model=vlm_model,
+                page=page_index,
+                total_pages=total_pages,
+            )
+            if not markdown:
+                continue
+            blocks.extend(
+                _markdown_to_page_blocks(
+                    markdown,
+                    source=source,
+                    page=page_index,
+                    start_order=len(blocks) + 1,
+                    section_stack=section_stack,
+                    model=vlm_model,
+                )
+            )
     return blocks
 
 
 def available_parsers() -> list[str]:
     """List stable user-facing parser choices."""
 
-    return ["docling", "pymupdf"]
+    return ["docling", "pymupdf", "vlm"]
 
 
 def _scientific_evidence_blocks(
@@ -614,6 +833,7 @@ def _cache_identity(
     source: str,
     parser: str,
     dependency_versions: dict[str, str],
+    vlm_model: str | None = None,
 ) -> dict[str, object]:
     """Describe all reproducibility-relevant inputs to a parsed document.
 
@@ -623,7 +843,7 @@ def _cache_identity(
     change scientific evidence.
     """
 
-    return {
+    identity: dict[str, object] = {
         "cache_format_version": DOCUMENT_CACHE_FORMAT_VERSION,
         "parser_implementation_sha256": _parser_implementation_sha256(),
         "evidence_schema_sha256": _evidence_schema_sha256(),
@@ -632,17 +852,24 @@ def _cache_identity(
         "parser": parser,
         "dependency_versions": dependency_versions,
     }
+    if parser == "vlm":
+        identity["vlm_model"] = vlm_model or DEFAULT_VLM_PARSER_MODEL
+    return identity
 
 
 def _parser_dependency_versions(parser: str) -> dict[str, str]:
     """Fingerprint every installed package that contributes parser output.
 
     The Docling adapter supplements structural conversion with PyMuPDF typography,
-    so either dependency can change the resulting evidence. The lightweight parser
-    depends on PyMuPDF alone.
+    and the VLM adapter renders pages with PyMuPDF before calling LiteLLM.
     """
 
-    names = ("docling", "PyMuPDF") if parser == "docling" else ("PyMuPDF",)
+    if parser == "docling":
+        names: tuple[str, ...] = ("docling", "PyMuPDF")
+    elif parser == "vlm":
+        names = ("litellm", "PyMuPDF")
+    else:
+        names = ("PyMuPDF",)
     return {name: _package_version(name) for name in names}
 
 
@@ -651,6 +878,7 @@ def parse_pdf(
     source: str,
     *,
     parser: str = "docling",
+    vlm_model: str | None = None,
     cache_dir: Path | None = None,
     refresh_cache: bool = False,
     heartbeat_seconds: float = 20,
@@ -678,11 +906,13 @@ def parse_pdf(
         raise RuntimeError(
             f"The selected {parser} parser requires {missing}; reinstall perla-extract"
         )
+    resolved_vlm_model = vlm_model or DEFAULT_VLM_PARSER_MODEL
     identity = _cache_identity(
         source_hash=source_hash,
         source=source,
         parser=parser,
         dependency_versions=dependency_versions,
+        vlm_model=resolved_vlm_model if parser == "vlm" else None,
     )
     key = hashlib.sha256(
         json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -713,11 +943,12 @@ def parse_pdf(
     if parsed_blocks is None:
         logger.info("Parsing {} with {}", path.name, parser)
         with heartbeat(f"{parser} parsing for {path.name}", heartbeat_seconds):
-            parsed_blocks = (
-                _parse_docling(path, source)
-                if parser == "docling"
-                else _parse_pymupdf(path, source)
-            )
+            if parser == "docling":
+                parsed_blocks = _parse_docling(path, source)
+            elif parser == "vlm":
+                parsed_blocks = _parse_vlm(path, source, vlm_model=resolved_vlm_model)
+            else:
+                parsed_blocks = _parse_pymupdf(path, source)
         if cache_path:
             write_json_atomic(
                 cache_path,
@@ -738,14 +969,17 @@ def parse_pdf(
         len(evidence_blocks),
         excluded,
     )
-    return evidence_blocks, {
+    parser_version_key = (
+        "docling"
+        if parser == "docling"
+        else ("litellm" if parser == "vlm" else "PyMuPDF")
+    )
+    event: dict[str, object] = {
         "source": source,
         "source_path": str(path),
         "source_sha256": source_hash,
         "parser": parser,
-        "parser_version": dependency_versions[
-            "docling" if parser == "docling" else "PyMuPDF"
-        ],
+        "parser_version": dependency_versions[parser_version_key],
         "dependency_versions": dependency_versions,
         "parser_implementation_sha256": identity["parser_implementation_sha256"],
         "evidence_schema_sha256": identity["evidence_schema_sha256"],
@@ -755,6 +989,9 @@ def parse_pdf(
         "excluded_block_count": excluded,
         "block_count": len(evidence_blocks),
     }
+    if parser == "vlm":
+        event["vlm_model"] = resolved_vlm_model
+    return evidence_blocks, event
 
 
 def _normalized_block_text_key(block: EvidenceBlock) -> str:
@@ -810,6 +1047,7 @@ def parse_documents(
     supplement: Path | None = None,
     *,
     parser: str = "docling",
+    vlm_model: str | None = None,
     cache_dir: Path | None = None,
     refresh_cache: bool = False,
     heartbeat_seconds: float = 20,
@@ -826,6 +1064,7 @@ def parse_documents(
         pdf,
         "main",
         parser=parser,
+        vlm_model=vlm_model,
         cache_dir=cache_dir,
         refresh_cache=refresh_cache,
         heartbeat_seconds=heartbeat_seconds,
@@ -836,6 +1075,7 @@ def parse_documents(
             supplement,
             "supplement",
             parser=parser,
+            vlm_model=vlm_model,
             cache_dir=cache_dir,
             refresh_cache=refresh_cache,
             heartbeat_seconds=heartbeat_seconds,

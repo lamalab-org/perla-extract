@@ -26,6 +26,12 @@ from .deployment import (
     estimate_request_input,
     strict_response_schema,
 )
+from .distillation import (
+    AdaptiveRefinementDecision,
+    DistillationReport,
+    distill_evidence_blocks,
+    should_run_refinement,
+)
 from .enrichment import (
     EnrichmentAudit,
 )
@@ -121,13 +127,21 @@ def _summarize_usage(calls: list[dict[str, object]]) -> dict[str, object]:
     return summarize_calls(calls)
 
 
-def _run_model_calls(
+def _assemble_and_refine(
     config: ExtractionConfig,
     client: ModelClient,
     blocks: list[EvidenceBlock],
     ledger: ClaimLedger,
     journal: EventJournal | None = None,
-) -> tuple[StudyExtraction, StudyExtraction | None, list[str]]:
+    *,
+    all_blocks: list[EvidenceBlock] | None = None,
+    grounded_claims: ClaimLedger | None = None,
+) -> tuple[
+    StudyExtraction,
+    StudyExtraction | None,
+    list[str],
+    AdaptiveRefinementDecision | None,
+]:
     """Build one complete study, then optionally review it against the same source.
 
     Without usable reader notes both calls receive the complete parsed source.
@@ -137,6 +151,7 @@ def _run_model_calls(
 
     errors: list[str] = []
     initial_extraction: StudyExtraction | None = None
+    adaptive_decision: AdaptiveRefinementDecision | None = None
     prompt = _direct_prompt(blocks, ledger)
     spans = assembly_spans(blocks, ledger)
     logger.info("Building the complete study from source evidence")
@@ -161,29 +176,84 @@ def _run_model_calls(
             if outcome is not None:
                 outcome.record("failed", errors=[str(exc)], fallback="empty_extraction")
     if config.use_refinement and not errors:
-        initial_extraction = extraction
-        logger.info("Reconciling the complete draft against claims and source evidence")
-        with journal.stage("refine") if journal else nullcontext() as outcome:
-            extraction, error = refine_draft(
-                client,
-                draft=extraction,
-                evidence_prompt=prompt,
-                evidence_components=_assembly_components(blocks, ledger),
-                blocks=blocks,
-                model=config.effective_model("refine"),
-                reasoning_effort=config.stage_policy("refine").reasoning_effort,
-                max_output_tokens=config.stage_policy("refine").max_output_tokens,
-                system_prompt=SYSTEM_PROMPT,
-                kind="study_refinement",
-                slug="study_refinement",
-                draft_path=config.output_dir / "draft_extraction.json",
-                audit_path=config.output_dir / "refinement_audit.json",
-                spans=spans,
+        should_refine = True
+        if config.adaptive_refinement:
+            val_blocks = all_blocks if all_blocks is not None else blocks
+            checked_draft, _ = repair_noncontiguous_citation_quotes(
+                extraction, val_blocks
             )
-            if error and outcome is not None:
-                outcome.record("failed", errors=[error], fallback="retain_draft")
-        if error:
-            errors.append(f"study_refinement: {error}")
+            checked_draft, _ = repair_unique_citation_pointers(
+                checked_draft, val_blocks
+            )
+            draft_val = validate_study(checked_draft, val_blocks)
+            draft_cov = (
+                audit_claim_coverage(grounded_claims, checked_draft)
+                if grounded_claims is not None
+                else None
+            )
+            adaptive_decision = should_run_refinement(
+                checked_draft,
+                draft_val,
+                draft_cov,
+                coverage_threshold=config.adaptive_coverage_threshold,
+                require_coverage=config.use_claim_ledger,
+            )
+            write_json_atomic(
+                config.output_dir / "adaptive_refinement.json",
+                adaptive_decision.model_dump(mode="json"),
+            )
+            if journal is not None:
+                journal.emit(
+                    "refine.adaptive_gate",
+                    **adaptive_decision.model_dump(mode="json"),
+                )
+            should_refine = adaptive_decision.run_refinement
+            if not should_refine:
+                logger.info(
+                    "Skipping global refinement via adaptive gate: {}",
+                    "; ".join(adaptive_decision.reasons),
+                )
+        if should_refine:
+            initial_extraction = extraction
+            logger.info(
+                "Reconciling the complete draft against claims and source evidence"
+            )
+            with journal.stage("refine") if journal else nullcontext() as outcome:
+                extraction, error = refine_draft(
+                    client,
+                    draft=extraction,
+                    evidence_prompt=prompt,
+                    evidence_components=_assembly_components(blocks, ledger),
+                    blocks=blocks,
+                    model=config.effective_model("refine"),
+                    reasoning_effort=config.stage_policy("refine").reasoning_effort,
+                    max_output_tokens=config.stage_policy("refine").max_output_tokens,
+                    system_prompt=SYSTEM_PROMPT,
+                    kind="study_refinement",
+                    slug="study_refinement",
+                    draft_path=config.output_dir / "draft_extraction.json",
+                    audit_path=config.output_dir / "refinement_audit.json",
+                    spans=spans,
+                )
+                if error and outcome is not None:
+                    outcome.record("failed", errors=[error], fallback="retain_draft")
+            if error:
+                errors.append(f"study_refinement: {error}")
+    return extraction, initial_extraction, errors, adaptive_decision
+
+
+def _run_model_calls(
+    config: ExtractionConfig,
+    client: ModelClient,
+    blocks: list[EvidenceBlock],
+    ledger: ClaimLedger,
+    journal: EventJournal | None = None,
+) -> tuple[StudyExtraction, StudyExtraction | None, list[str]]:
+    """Build one complete study and optionally refine it (3-tuple wrapper)."""
+
+    extraction, initial_extraction, errors, _ = _assemble_and_refine(
+        config, client, blocks, ledger, journal=journal
+    )
     return extraction, initial_extraction, errors
 
 
@@ -314,6 +384,7 @@ def _prepare_source(
             config.pdf,
             config.supplement,
             parser=config.parser,
+            vlm_model=config.vlm_parser_model,
             cache_dir=config.document_cache_dir,
             refresh_cache=config.refresh_document_cache,
             heartbeat_seconds=config.heartbeat_seconds,
@@ -332,6 +403,21 @@ def _prepare_source(
                 ]
             },
         )
+    working_blocks = blocks
+    distillation: DistillationReport | None = None
+    if config.distill_backmatter:
+        working_blocks, distillation = distill_evidence_blocks(blocks)
+        write_json_atomic(
+            config.output_dir / "distillation.json",
+            distillation.model_dump(mode="json"),
+        )
+        journal.emit("evidence.distilled", **distillation.model_dump(mode="json"))
+        logger.info(
+            "Distilled back-matter: kept {}/{} blocks ({:.1f}% characters removed)",
+            distillation.kept_blocks,
+            distillation.total_blocks,
+            distillation.character_reduction_pct,
+        )
     with journal.stage("plan"):
         write_json_atomic(
             config.output_dir / "run_configuration.json",
@@ -340,11 +426,11 @@ def _prepare_source(
         schema = StudyExtraction.model_json_schema()
         if config.use_claim_ledger:
             claim_mode, claim_tokens, claim_plan = _plan_claim_collection(
-                config, blocks
+                config, working_blocks
             )
         else:
             claim_mode, claim_tokens, claim_plan = "disabled", 0, []
-        approximate_tokens = _plan_extraction(blocks, _empty_ledger(), config)
+        approximate_tokens = _plan_extraction(working_blocks, _empty_ledger(), config)
         run_configuration = _run_configuration(
             config, claim_mode, source_events, blocks
         )
@@ -361,8 +447,9 @@ def _prepare_source(
             EnrichmentAudit.model_json_schema(),
         )
         logger.info(
-            "Prepared {} evidence blocks (claims ~{} tokens, assembly ~{} tokens); claim_mode={}",
+            "Prepared {} evidence blocks ({} working; claims ~{} tokens, assembly ~{} tokens); claim_mode={}",
             len(blocks),
+            len(working_blocks),
             claim_tokens,
             approximate_tokens,
             claim_mode,
@@ -393,6 +480,8 @@ def _prepare_source(
         claim_mode,
         len(claim_plan) * config.claim_recall_passes,
         approximate_tokens,
+        working_blocks=working_blocks,
+        distillation=distillation,
     )
 
 
@@ -459,12 +548,15 @@ def _build_study(
     client: ModelClient,
     reading: ReadingResult,
     journal: EventJournal,
+    *,
+    all_blocks: list[EvidenceBlock] | None = None,
 ) -> BuiltStudy:
     selected_blocks = reading.selected_blocks
     grounded_claims = reading.grounded_claims
     approximate_tokens = reading.assembly_input_tokens
     limit_issues = config.stage_policy("assemble").limit_issues(approximate_tokens)
     assembly_blocked = bool(limit_issues)
+    adaptive_decision: AdaptiveRefinementDecision | None = None
     if assembly_blocked:
         message = f"assembly request estimate {approximate_tokens}: " + "; ".join(
             limit_issues
@@ -476,16 +568,24 @@ def _build_study(
         initial_extraction = None
         extraction_errors = [message]
     else:
-        extraction, initial_extraction, extraction_errors = _run_model_calls(
-            config,
-            client,
-            selected_blocks,
-            grounded_claims or _empty_ledger(),
-            journal=journal,
+        extraction, initial_extraction, extraction_errors, adaptive_decision = (
+            _assemble_and_refine(
+                config,
+                client,
+                selected_blocks,
+                grounded_claims or _empty_ledger(),
+                journal=journal,
+                all_blocks=all_blocks,
+                grounded_claims=grounded_claims,
+            )
         )
 
     return BuiltStudy(
-        extraction, initial_extraction, extraction_errors, assembly_blocked
+        extraction,
+        initial_extraction,
+        extraction_errors,
+        assembly_blocked,
+        adaptive_refinement=adaptive_decision,
     )
 
 
@@ -770,8 +870,12 @@ def _run_extraction(
         journal=journal,
     )
     state.client = client
-    reading = _read_source(config, client, source.blocks, journal)
-    built = _build_study(config, client, reading, journal)
+    reading = _read_source(
+        config, client, source.working_blocks or source.blocks, journal
+    )
+    built = _build_study(
+        config, client, reading, journal, all_blocks=source.blocks
+    )
     with journal.stage("correct") as outcome:
         corrected = _correct_study(
             config,

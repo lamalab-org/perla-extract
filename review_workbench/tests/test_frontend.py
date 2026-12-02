@@ -11,32 +11,18 @@ def test_blinded_comparison_is_a_separate_review_workflow():
 
     assert 'href="/comparison.html"' in main
     assert 'href="/review"' in html
-    assert "one randomly assigned output" in html
-    assert "Values and units are separate claims" in html
-    assert (
-        "Extra records" in html and "Missing records" in html and "Wrong links" in html
-    )
-    assert "Chemical detail" in html and "Usefulness for NOMAD" in html
-    assert "/api/comparison-reviews/" in javascript
-    assert "/api/native-comparisons/" in javascript
-    assert "/api/native-utility-reviews/" in javascript
+    assert "Extraction A" in html and "Extraction B" in html
     assert "/api/pairwise-comparisons/" in javascript
     assert "/api/pairwise-preference-reviews/" in javascript
-    assert "Your accuracy review is locked" in html
-    assert "Blinded A/B preference" in html
-    assert "Both inadequate" in javascript
-    assert "Cannot judge" in javascript
+    assert "/api/comparison-export-all" in javascript
+    assert "Which extraction would you prefer in the Perovskite Database?" in html
+    assert "both_inadequate" in html
+    assert "cannot_judge" in html
     assert "Factual correctness" in backend
     assert "Coverage and completeness" in backend
-    assert "NOMAD readiness" in backend
-    assert "Minimum acceptable:" in javascript
-    assert "Preference rule:" in javascript
-    assert "state.preference.rubrics" in javascript
-    assert "How to apply the preference choices" in html
-    assert "Neither candidate reaches" in html
-    assert "Submit and lock this review" in javascript
     assert "historical_database" not in javascript
     assert "new_extractor" not in javascript
+    assert "native_payload" not in javascript
 
 
 def test_refreshed_review_dataset_is_the_clear_default():
@@ -100,8 +86,8 @@ def test_comparison_authentication_stays_on_its_own_hostname():
     assert "finally" in javascript
     assert "function clearComparison()" in javascript
     assert "state.current = null" in javascript
-    assert "state.judgments.clear()" in javascript
-    assert '$("records").replaceChildren()' in javascript
+    assert '$("cards-a").replaceChildren()' in javascript
+    assert '$("cards-b").replaceChildren()' in javascript
     assert '$("comparison-workspace").hidden = true' in javascript
 
 

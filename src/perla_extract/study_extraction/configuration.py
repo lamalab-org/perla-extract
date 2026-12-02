@@ -119,8 +119,12 @@ class ExtractionConfig:
     claim_recall_passes: int = 2
     use_enrichment: bool = True
     use_refinement: bool = True
+    adaptive_refinement: bool = False
+    adaptive_coverage_threshold: float = 0.95
     use_targeted_repair: bool = True
+    distill_backmatter: bool = False
     parser: str = "docling"
+    vlm_parser_model: str = "openai/gpt-5-mini"
     claim_mode: str = "auto"
     single_call_max_input_tokens: int = 90_000
     claim_window_input_tokens: int = 60_000
@@ -147,13 +151,17 @@ class ExtractionConfig:
                 object.__setattr__(self, name, Path(value))
         if self.claim_mode not in {"auto", "single", "windowed"}:
             raise ValueError("claim_mode must be auto, single or windowed")
-        if self.parser not in {"docling", "pymupdf"}:
-            raise ValueError("parser must be docling or pymupdf")
+        if self.parser not in {"docling", "pymupdf", "vlm"}:
+            raise ValueError("parser must be docling, pymupdf or vlm")
+        if not isinstance(self.vlm_parser_model, str) or not self.vlm_parser_model.strip():
+            raise ValueError("vlm_parser_model must be a non-empty model string")
         for name in (
             "use_claim_ledger",
             "use_enrichment",
             "use_refinement",
+            "adaptive_refinement",
             "use_targeted_repair",
+            "distill_backmatter",
             "refresh_document_cache",
             "reduced_export",
             "dry_run",
@@ -162,6 +170,15 @@ class ExtractionConfig:
         ):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be true or false")
+        if (
+            isinstance(self.adaptive_coverage_threshold, bool)
+            or not isinstance(self.adaptive_coverage_threshold, (int, float))
+            or not math.isfinite(self.adaptive_coverage_threshold)
+            or not 0.0 <= self.adaptive_coverage_threshold <= 1.0
+        ):
+            raise ValueError(
+                "adaptive_coverage_threshold must be a finite number between 0 and 1"
+            )
         integers = (
             "claim_recall_passes",
             "single_call_max_input_tokens",

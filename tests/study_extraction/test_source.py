@@ -183,3 +183,100 @@ def test_duplicate_supplement_retains_original_source_location():
     assert retained[0].metadata["duplicate_locations"] == [
         {"source": "supplement", "page": 4, "block_id": "si"}
     ]
+
+
+def test_interleave_typography_places_hints_on_same_page_and_deduplicates() -> None:
+    from perla_extract.study_extraction.source import _interleave_typography_blocks
+
+    blocks = [
+        EvidenceBlock(
+            block_id="p1",
+            source="main",
+            page=1,
+            section_path=["Results"],
+            kind="text",
+            text="Cs_{0.05}FA_{0.95}PbI_{3} film",
+        ),
+        EvidenceBlock(
+            block_id="p2",
+            source="main",
+            page=2,
+            section_path=["Methods"],
+            kind="text",
+            text="Annealed at 100 C",
+        ),
+    ]
+    typo = [
+        EvidenceBlock(
+            block_id="t1",
+            source="main",
+            page=1,
+            section_path=[],
+            kind="typography",
+            text="Typography-preserving source fragments:\nCs_{0.05}FA_{0.95}PbI_{3} film\n10^{16} cm^{-3}",
+        )
+    ]
+    merged = _interleave_typography_blocks(blocks, typo)
+    assert [b.page for b in merged] == [1, 1, 2]
+    assert merged[1].kind == "typography"
+    assert merged[1].section_path == ["Results"]
+    assert "10^{16}" in merged[1].text
+    assert "Cs_{0.05}" not in merged[1].text
+
+
+def test_vlm_parser_transcribes_markdown_tables_figures_and_caches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perla_extract.study_extraction import source as src_mod
+
+    calls: list[tuple[str, int]] = []
+
+    def fake_transcribe(
+        png_bytes: bytes, *, model: str, page: int, total_pages: int
+    ) -> str:
+        assert png_bytes.startswith(b"\x89PNG")
+        calls.append((model, page))
+        if page == 1:
+            return (
+                "# Results\n\n"
+                "Champion cell achieved 24.5% PCE.\n\n"
+                "| Device | Voc (V) | PCE (%) |\n| --- | --- | --- |\n| Target | 1.18 | 24.5 |\n\n"
+                "[Figure 1] Stability curve shows T80 = 1200 h at 65 °C."
+            )
+        return ""
+
+    monkeypatch.setattr(src_mod, "_vlm_transcribe_page", fake_transcribe)
+    blocks, first = parse_pdf(
+        FIXTURE,
+        "main",
+        parser="vlm",
+        vlm_model="openai/gpt-5-mini",
+        cache_dir=tmp_path,
+    )
+    assert first["cache_hit"] is False
+    assert first["vlm_model"] == "openai/gpt-5-mini"
+    assert [b.kind for b in blocks] == ["heading", "text", "table", "figure"]
+    assert blocks[1].section_path == ["Results"]
+    assert "T80 = 1200 h" in blocks[3].text
+
+    cached, second = parse_pdf(
+        FIXTURE,
+        "main",
+        parser="vlm",
+        vlm_model="openai/gpt-5-mini",
+        cache_dir=tmp_path,
+    )
+    assert second["cache_hit"] is True
+    assert [b.block_id for b in cached] == [b.block_id for b in blocks]
+    prior_calls = len(calls)
+    # Changing the VLM parser model must invalidate the cache cleanly.
+    _, third = parse_pdf(
+        FIXTURE,
+        "main",
+        parser="vlm",
+        vlm_model="google/gemini-2.5-pro",
+        cache_dir=tmp_path,
+    )
+    assert third["cache_hit"] is False
+    assert len(calls) > prior_calls
+

@@ -1,0 +1,246 @@
+{
+  "name": "perla-human-reviewed-15-test",
+  "split": "human_test_15",
+  "selection_criterion": "All finalized v2 studies with click-by-click expert record_decision review and adopt_completed_expert_review in the review workbench.",
+  "paper_count": 15,
+  "papers": [
+    {
+      "paper_id": "10.1002--adfm.201500335",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--adfm.201500335",
+      "revision": 35,
+      "ground_truth_sha256": "213c1918081c1a13fd2a669bc473373a6108f9fe92fcec8688c7993ec8871154",
+      "source_sha256": [
+        "4bcde6215559a4e20fef5fd25b7b42054489935a0f9d552f23b6f71260630162"
+      ],
+      "evidence_document_sha256": "184186ca5c76a48c9b4b82714430ad6234826cfe54104a828a7127f0869e941d",
+      "review_provenance": {
+        "record_decisions": 14,
+        "manual_edits": 5,
+        "adjudication_decisions": 6
+      }
+    },
+    {
+      "paper_id": "10.1002--adfm.201904856",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--adfm.201904856",
+      "revision": 90,
+      "ground_truth_sha256": "92d70f6f1cc06746f5929f897adb70b00ee9b0184ae9fb8aaf945ab67a79ab40",
+      "source_sha256": [
+        "816d927fffc005f149526bdb5a7108e91e4d5c9e0200d05c4452dad5609ae995",
+        "a9ef4ab78aad380bbe2d915d91141de6458be79475fdd8fb067b9010e76191e9"
+      ],
+      "evidence_document_sha256": "1db94a4a6d29ef1c5ad8af22b96d35afaa9541b1bc3018bd01c2d241b9199da2",
+      "review_provenance": {
+        "record_decisions": 61,
+        "manual_edits": 11,
+        "adjudication_decisions": 5
+      }
+    },
+    {
+      "paper_id": "10.1002--adfm.202212698",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--adfm.202212698",
+      "revision": 108,
+      "ground_truth_sha256": "99a821733fbcec6e6785258c525ed4e24c848c11352642e7427404b1b50b14cd",
+      "source_sha256": [
+        "955841c2434386e9a723a581c63f5a5f330fd4dd312a46573b370df07f02639a",
+        "5dd3648ddb9aa20e409618bc03e267537af7d463c28760c29275ed6dd6392446"
+      ],
+      "evidence_document_sha256": "f39d18e037cb5327cd90417e215fca82220b0ebb046ad90f6404be75bcd89e80",
+      "review_provenance": {
+        "record_decisions": 79,
+        "manual_edits": 3,
+        "adjudication_decisions": 13
+      }
+    },
+    {
+      "paper_id": "10.1002--adma.202302143",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--adma.202302143",
+      "revision": 88,
+      "ground_truth_sha256": "d52d071fdb8f2006ca61da2179576a6b7bc517c91cbb59505c9e3e9743eac43d",
+      "source_sha256": [
+        "386dc4a6bdd97b9f7e7d3ccb48c8dbb174a2638c184ccd7e0a168ff978147eb2",
+        "adcddec397f74533b68433ca95319cbc57287431dcdcfe8d96be9019386bbf7b"
+      ],
+      "evidence_document_sha256": "b2b5d67a07710920c6bf9e9fa2e2d10e319207668b6cf4ed046fe4e0ff826ee6",
+      "review_provenance": {
+        "record_decisions": 56,
+        "manual_edits": 8,
+        "adjudication_decisions": 9
+      }
+    },
+    {
+      "paper_id": "10.1002--adma.202305822",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--adma.202305822",
+      "revision": 64,
+      "ground_truth_sha256": "4a6d5b06008259778405696f677570f310090904083ed673bd956b2568c625f3",
+      "source_sha256": [
+        "8bbda35851239869e1fd8866ceaa63a6d74f4f4b72fcd7d2f2749e5d840d93cf",
+        "fa109d83493a20243fcc011421c03b6c2c473448d63f27d5da4950aee8cc64f7"
+      ],
+      "evidence_document_sha256": "3dd7630cff709d54699d0ee8f2a358d92860bde197c391c229437251739a5e4b",
+      "review_provenance": {
+        "record_decisions": 49,
+        "manual_edits": 2,
+        "adjudication_decisions": 4
+      }
+    },
+    {
+      "paper_id": "10.1002--aenm.201500477",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--aenm.201500477",
+      "revision": 10,
+      "ground_truth_sha256": "411e211c5d0e58f6b24f4b79f3ffd07a138887973a19f010aabe8733d5fdacfe",
+      "source_sha256": [
+        "0d316a2baefba225c0953c417c293b92b9efe50b91993b76f8f93e07da8682d4",
+        "f380797016a51587fb50a7fb33bc5d8165114777833e1028cada1f8f60e9b9d2"
+      ],
+      "evidence_document_sha256": "0f269d225592c346dcf5a7bd3bf7627b0ded88b8cdbff7c3935f4e0b5a6b9be4",
+      "review_provenance": {
+        "record_decisions": 5,
+        "manual_edits": 0,
+        "adjudication_decisions": 1
+      }
+    },
+    {
+      "paper_id": "10.1002--solr.201900370",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--solr.201900370",
+      "revision": 46,
+      "ground_truth_sha256": "4ec7e7f2b21cf5f84cc837ecf873e764f8ce7b07fa293360073949e01d6f7801",
+      "source_sha256": [
+        "12f7dba655869894ff80f5daf9f49185deda7ac2b6acbc1508919c6682d6d738",
+        "0b63374ec4130bca60205be3457be23bea83fe0266c729b4108bb28136721967"
+      ],
+      "evidence_document_sha256": "2c5e51a1e8bbf65815ad29cb237070c54741a97319e882ca8fd30b616cb32f6f",
+      "review_provenance": {
+        "record_decisions": 21,
+        "manual_edits": 0,
+        "adjudication_decisions": 14
+      }
+    },
+    {
+      "paper_id": "10.1002--solr.202100879",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--solr.202100879",
+      "revision": 30,
+      "ground_truth_sha256": "cdd6fde201dc524061f28fc21bbfb7e200608eb1869ea2bbecfc13aee5bf8660",
+      "source_sha256": [
+        "645cc4cff1c9f5cd24c5e5e44786e68a897c3bbcf0b2014e1f14bc91fbdb89e3",
+        "4b5acf2d6eb41f2471440c322e8e31d03a3df1501bde0d4487bc951de4c9df01"
+      ],
+      "evidence_document_sha256": "f9645c4cf924118a4654c5e3c4706a532eb99f7ffc84c1f0a30c3db7b4198e5e",
+      "review_provenance": {
+        "record_decisions": 21,
+        "manual_edits": 0,
+        "adjudication_decisions": 3
+      }
+    },
+    {
+      "paper_id": "10.1002--solr.202300817",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1002--solr.202300817",
+      "revision": 40,
+      "ground_truth_sha256": "079cd8a45c7c96d913f23f9e0177a4959eb73e62e4ca001a1775d77b16dbae8a",
+      "source_sha256": [
+        "23b98c6ea4844461e683726398d3ba649f969e5bd54de499e480dc342b4bd676",
+        "e33b0617ef9ed0f32c1f9e7f531202b51b761a6198742f7fff5428ce1fa4e776"
+      ],
+      "evidence_document_sha256": "3ce58ac3961d366b802f0860016d0550ccb00f64903470ff2fb87bc2ee1f14f0",
+      "review_provenance": {
+        "record_decisions": 17,
+        "manual_edits": 6,
+        "adjudication_decisions": 11
+      }
+    },
+    {
+      "paper_id": "10.1016--j.jallcom.2023.170970",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1016--j.jallcom.2023.170970",
+      "revision": 53,
+      "ground_truth_sha256": "e596b92ff772b569d079148d3ff7fd8c8877da57f0cfd7c94d1bfaf0340dede0",
+      "source_sha256": [
+        "69f2e7faf2c937dee85fb80af415064dff5eebb15a652331cb01082417889455",
+        "35686b0a788ccd72927a9247d98b2bee26a34d6cfa3acd2e71c864a60abdead2"
+      ],
+      "evidence_document_sha256": "8700353a6c48184ed959840e32555a1c9576bca90f2cfd9923603fe309766995",
+      "review_provenance": {
+        "record_decisions": 38,
+        "manual_edits": 5,
+        "adjudication_decisions": 3
+      }
+    },
+    {
+      "paper_id": "10.1016--j.jmst.2021.03.045",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1016--j.jmst.2021.03.045",
+      "revision": 36,
+      "ground_truth_sha256": "6b4d137c6326080a285916b5579aa75cc0666df50b66a6e22b0a10df0194ea7c",
+      "source_sha256": [
+        "8cddd23205207e79c87ef89d0893fb6f98fc8d938f4924be805203e9dc695900",
+        "2369bfdad5b1dbe2ed7eaccadc802f76f2e3e6fd2a249204825d47c6087b7fee"
+      ],
+      "evidence_document_sha256": "58261419e23797c0e874bbc82e2586057565759e6751fbebab3ed7ecf747620b",
+      "review_provenance": {
+        "record_decisions": 18,
+        "manual_edits": 8,
+        "adjudication_decisions": 4
+      }
+    },
+    {
+      "paper_id": "10.1016--j.joule.2019.06.014",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1016--j.joule.2019.06.014",
+      "revision": 50,
+      "ground_truth_sha256": "79cb326ba0fd2f1f9ced8e64c4081ff6a52c76611017356e7e016995094ee3d4",
+      "source_sha256": [
+        "97f63459c1635de2fcb10f531594a5f108f149eb26c742e185f60fc6f7f1532c",
+        "4dad3a13686a035ec5a7d5385376ee5357a0c3407f16b3ac702ab4d196d58383"
+      ],
+      "evidence_document_sha256": "89dd7e776a0e46fb423a059d98674f954f91485694b1ac2b2722adbb8daa7101",
+      "review_provenance": {
+        "record_decisions": 39,
+        "manual_edits": 0,
+        "adjudication_decisions": 5
+      }
+    },
+    {
+      "paper_id": "10.1016--j.joule.2022.03.005",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1016--j.joule.2022.03.005",
+      "revision": 64,
+      "ground_truth_sha256": "0bb01cf15e94e60778464c49b414d572435b076e5591f719d476a622c4b5b32e",
+      "source_sha256": [
+        "d0f31cf49e9f8d0ead0ea782e85b511527aa36bc09c15c77052960fe4af4bdcf",
+        "178d7b237c415b773a69be9ace1e03f850bf383f4c22aa386cd380aeeb5cf734"
+      ],
+      "evidence_document_sha256": "32a73c6d2846e1a5eaea6c1924a22c5e90f86ea414ef685553005d7f8cee7ee1",
+      "review_provenance": {
+        "record_decisions": 48,
+        "manual_edits": 6,
+        "adjudication_decisions": 3
+      }
+    },
+    {
+      "paper_id": "10.1016--j.matlet.2016.07.004",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1016--j.matlet.2016.07.004",
+      "revision": 25,
+      "ground_truth_sha256": "0a45b5f0a606cec2fef19749f7a504ec061a42b82808108f3afd3cfa9fb2b2b5",
+      "source_sha256": [
+        "a2c688b6e6f166c44903a9fd907dbe9a2a0ca2ff7a47264670dd50c0a3f91184"
+      ],
+      "evidence_document_sha256": "d9386172a9b3970c90d1bdfd71744a30c24b5cd71df5219977c7705d1013bdc7",
+      "review_provenance": {
+        "record_decisions": 13,
+        "manual_edits": 0,
+        "adjudication_decisions": 3
+      }
+    },
+    {
+      "paper_id": "10.1016--j.matt.2023.09.006",
+      "truth": "data/study_extraction/ground_truth/v2/dev/10.1016--j.matt.2023.09.006",
+      "revision": 71,
+      "ground_truth_sha256": "74881604710557d417d97b73370b7653ff16daa489a0e88eef0827e593728232",
+      "source_sha256": [
+        "79dee9373f0fbdf166291de0a2c29a0681d7b6dfcb53e4c18eb6c29f4803fde0",
+        "c86c869ab1e784e4df83a70ec3fcbb0002c75323602aa2efdb0f5cd059585d8b"
+      ],
+      "evidence_document_sha256": "703442805c5a8fdadf94f7a097f2c8f02f7b8175f71bedc283d30a168a742a4c",
+      "review_provenance": {
+        "record_decisions": 47,
+        "manual_edits": 13,
+        "adjudication_decisions": 4
+      }
+    }
+  ]
+}

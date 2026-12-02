@@ -36,7 +36,7 @@ def empty_rich_payload() -> dict:
     }
 
 
-def source(reviewers: list[str] | None = None):
+def source(reviewers: list[str] | None = None, *, mode: str = "staged"):
     return build_comparison_source(
         comparison_id="example-001",
         paper_id="10.0000--example",
@@ -47,6 +47,7 @@ def source(reviewers: list[str] | None = None):
         reviewer_ids=reviewers or ["ada", "grace"],
         randomization_seed="secret pre-registered seed",
         source_hashes={"main": "a" * 64},
+        mode=mode,
     )
 
 
@@ -212,3 +213,85 @@ def test_origin_reveal_is_blocked_until_all_reviews_are_final(tmp_path):
     forced = service.reveal("example-001", force=True)
     assert set(forced["mapping"].values()) == {"historical_database", "new_extractor"}
     assert sorted(forced["incomplete_reviewers"]) == ["ada", "grace"]
+
+
+def test_direct_ab_mode_allows_immediate_blinded_voting_and_export(tmp_path):
+    storage = LocalComparisonStorage(tmp_path)
+    frozen = source(["ada", "grace"], mode="direct_ab")
+    storage.create(frozen)
+    service = ComparisonService(storage)
+
+    # Reviewers can open side-by-side blinded A/B immediately without staged gates
+    view = service.open_pairwise("example-001", "ada")
+    assert view["mode"] == "direct_ab"
+    assert view["doi"] == "10.0000/example"
+    assert "origin" not in str(view)
+    assert "historical_database" not in str(view)
+    assert "new_extractor" not in str(view)
+    # Direct A/B only sends blinded common_payload (never leaks native schema differences)
+    assert "native_payload" not in view["candidates"]["A"]
+    assert "common_payload" in view["candidates"]["A"]
+
+    for reviewer, choice in (("ada", "A"), ("grace", "A")):
+        saved = service.save_pairwise(
+            "example-001",
+            reviewer,
+            {
+                "active_seconds": 18,
+                "preferences": {
+                    "overall_preference": choice,
+                    "factual_correctness": choice,
+                },
+                "rationale": "Cleaner layer stack and accurate Voc.",
+            },
+        )
+        assert saved["preferences"]["overall_preference"] == choice
+        assert service.list_for(reviewer)[0]["status"] == "complete"
+
+    exported = service.export("example-001")
+    assert exported["mode"] == "direct_ab"
+    overall_counts = exported["pairwise_preference_counts"]["overall_preference"]
+    assert sum(overall_counts.values()) == 2
+    batch = service.export_all_completed()
+    assert batch["completed_count"] == 1
+    assert batch["pending_count"] == 0
+
+
+def test_prepare_ab_study_imports_pdfs_and_creates_blinded_pairs(tmp_path):
+    import json
+
+    import pymupdf as fitz
+
+    from review_workbench.prepare_ab_study import prepare_ab_study
+
+    pdf = tmp_path / "paper.pdf"
+    with fitz.open() as doc:
+        doc.new_page().insert_text((50, 50), "Synthetic test paper")
+        doc.save(pdf)
+    hist = tmp_path / "historical.json"
+    hist.write_text(json.dumps(historical_payload()), encoding="utf-8")
+    ext = tmp_path / "extracted.json"
+    ext.write_text(json.dumps(empty_rich_payload()), encoding="utf-8")
+    manifest = tmp_path / "ab_study.toml"
+    manifest.write_text(
+        f"""
+pdf_dir = "pdfs"
+data_dir = "data"
+split = "dev"
+reviewer_ids = ["ada", "grace"]
+randomization_seed = "test-secret-seed"
+
+[[papers]]
+doi = "10.1002/adma.202305822"
+title = "Test Perovskite Paper"
+pdf = {json.dumps(pdf.name)}
+historical_json = {json.dumps(hist.name)}
+extracted_json = {json.dumps(ext.name)}
+""",
+        encoding="utf-8",
+    )
+    summary = prepare_ab_study(manifest)
+    assert summary["created_count"] == 1
+    assert (tmp_path / "pdfs" / "10.1002--adma.202305822.pdf").is_file()
+
+

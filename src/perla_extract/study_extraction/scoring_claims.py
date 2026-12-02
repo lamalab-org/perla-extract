@@ -56,11 +56,14 @@ def scientific_value_text(value: str) -> str:
     return text
 
 
-_MANTISSA = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+_MANTISSA = r"[+-]?(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)"
 _NUMBER = rf"{_MANTISSA}(?:[eE][+-]?\d+)?"
 _SCIENTIFIC_NUMBER = re.compile(
     rf"({_MANTISSA})\s*(?:×|\\times)\s*10\s*"
     r"(?:\^\{([+-]?\d+)\}|\^([+-]?\d+)|([+-]\s*\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))"
+)
+_BARE_POWER_OF_TEN = re.compile(
+    r"(?<![\w.])10\s*(?:\^\{([+-]?\d+)\}|\^([+-]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))"
 )
 _SUPERSCRIPT_DIGITS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 
@@ -77,7 +80,12 @@ def _quantity_text(raw: str) -> str:
         power = next(group for group in match.groups()[1:] if group is not None)
         return match[1] + "e" + power.translate(_SUPERSCRIPT_DIGITS).replace(" ", "")
 
+    def bare_exponent(match: re.Match) -> str:
+        power = next(group for group in match.groups() if group is not None)
+        return "1e" + power.translate(_SUPERSCRIPT_DIGITS).replace(" ", "")
+
     text = _SCIENTIFIC_NUMBER.sub(exponent, scientific_text(raw))
+    text = _BARE_POWER_OF_TEN.sub(bare_exponent, text)
     # A single variable with an optional textual subscript is notation, not a
     # qualifier: E = 1.0 V, t = 10 s, Q_pol = 10 mC/cm2. The complete RHS must
     # still pass the quantity grammar and parsed-number/unit consistency checks.
@@ -91,8 +99,9 @@ def _quantity_text(raw: str) -> str:
 def _finite_number(text: str) -> float | None:
     """Reject overflow and nonzero magnitudes that would underflow to zero."""
 
-    number = float(text)
-    nonzero_mantissa = any(c in "123456789" for c in text.lower().split("e")[0])
+    cleaned = text.replace(",", "")
+    number = float(cleaned)
+    nonzero_mantissa = any(c in "123456789" for c in cleaned.lower().split("e")[0])
     if not math.isfinite(number) or (number == 0 and nonzero_mantissa):
         return None
     return number
@@ -107,7 +116,14 @@ def is_plain_number(value: ReportedValue) -> bool:
     must never qualify as a parsed zero, regardless of the chosen unit.
     """
 
-    match = re.fullmatch(rf"({_NUMBER})\s*(.*)", _quantity_text(value.raw_value))
+    qtext = _quantity_text(value.raw_value)
+    match = re.fullmatch(rf"({_NUMBER})(?:\s+(.*)|-([A-Za-zµμ°℃%ΩΩÅ‰].*)|(.*))", qtext)
+    if match:
+        suffix = next(
+            (group for group in match.groups()[1:] if group is not None), ""
+        )
+    else:
+        suffix = ""
     number = _finite_number(match[1]) if match else None
     return bool(
         match
@@ -116,17 +132,17 @@ def is_plain_number(value: ReportedValue) -> bool:
         and math.isfinite(value.value_number)
         and math.isclose(number, value.value_number, rel_tol=1e-9, abs_tol=0.0)
         and (
-            scientific_text(match[2]) in {"", scientific_text(value.unit or "")}
+            scientific_text(suffix) in {"", scientific_text(value.unit or "")}
             or (
                 value.unit is not None
-                and equivalent_unit_spelling(match[2], value.unit)
+                and equivalent_unit_spelling(suffix, value.unit)
             )
         )
     )
 
 
 _COMPOUND_QUANTITY = re.compile(
-    rf"({_NUMBER})\s*(±|\+/-|–|—|\bto\b|-)\s*({_NUMBER})\s*(.*)"
+    rf"({_NUMBER})\s*([A-Za-zµμ°℃%ΩΩÅ‰][^±/+–—-]*?)?\s*(±|\+/-|–|—|\bto\b|-)\s*({_NUMBER})\s*(.*)"
 )
 
 
@@ -145,13 +161,23 @@ def compound_quantity(
     match = _COMPOUND_QUANTITY.fullmatch(_quantity_text(value.raw_value))
     if match is None:
         return None
-    first, second = _finite_number(match[1]), _finite_number(match[3])
+    first, second = _finite_number(match[1]), _finite_number(match[4])
     if first is None or second is None:
         return None
+    first_unit = (match[2] or "").strip()
     kind: Literal["range", "uncertainty"] = (
-        "uncertainty" if match[2] in {"±", "+/-"} else "range"
+        "uncertainty" if match[3] in {"±", "+/-"} else "range"
     )
-    suffix, unit = match[4], value.unit
+    suffix, unit = match[5].strip(), value.unit
+    if first_unit:
+        # Allow repeated unit on both halves (e.g. "20.5% ± 0.3%", "100 °C ± 5 °C")
+        # only when it matches the trailing suffix (or explicit unit field).
+        reference_unit = suffix or (unit or "")
+        if not reference_unit or (
+            scientific_text(first_unit) != scientific_text(reference_unit)
+            and not equivalent_unit_spelling(first_unit, reference_unit)
+        ):
+            return None
     if (
         suffix
         and unit is not None
@@ -266,7 +292,8 @@ def _normalize_fields(
     # the prediction and its content hash retain the original missing fields.
     match = (
         re.fullmatch(
-            rf"({_NUMBER})\s*([A-Za-zµμ°℃%ΩΩÅ].*)?", _quantity_text(value.raw_value)
+            rf"({_NUMBER})(?:\s+|-)?([A-Za-zµμ°℃%ΩΩÅ‰].*)?",
+            _quantity_text(value.raw_value),
         )
         if value.value_number is None or value.unit is None
         else None

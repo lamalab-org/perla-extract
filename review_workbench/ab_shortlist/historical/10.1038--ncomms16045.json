@@ -1,0 +1,1363 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 21.94,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.8,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.1,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 77.8
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 900.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 60.0,
+                "unit": "°C"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "thickness": {
+            "value": 5.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "pin",
+      "pce": {
+        "value": 17.03,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 21.33,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.09,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 73.3
+      },
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 900.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 150.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 20.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PCBM-60",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "BCP",
+          "thickness": {
+            "value": 5.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 18.32,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.11,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.1,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 75.3
+      },
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: TiCl4"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 900.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 150.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 20.0,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 18.27,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.46,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.092,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 74.9
+      },
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: TiCl4"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 890.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 60.0,
+                "unit": "°C"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 18.02,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.35,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.09,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 73.9
+      },
+      "active_area": {
+        "value": 1.0,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: TiCl4"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 900.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 60.0,
+                "unit": "°C"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 16.37,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 21.45,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.083,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 70.6
+      },
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: TiCl4"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 1070.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 60.0,
+                "unit": "°C"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 22.38,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 23.42,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.11,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 78.6
+      },
+      "performance_aggregation": "stabilized",
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: TiCl4"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 900.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 60.0,
+                "unit": "°C"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 9.96,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 15.69,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 0.979,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 65.0
+      },
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: TiCl4"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 1410.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 60.0,
+                "unit": "°C"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ],
+        "bandgap": {
+          "value": 1.57,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 15.73,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 20.53,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.091,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 70.4
+      },
+      "active_area": {
+        "value": 0.1,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: TiCl4"
+        },
+        {
+          "name": "FA0.85MA0.15PbBr0.45I2.55",
+          "thickness": {
+            "value": 620.0,
+            "unit": "nm"
+          },
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Doctor blading",
+              "atmosphere": "Air",
+              "temperature": {
+                "value": 60.0,
+                "unit": "°C"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 1.0
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PTAA",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 200.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -119,13 +119,36 @@ OUTPUT_DIRECTORY = click.Path(path_type=Path, file_okay=False, resolve_path=True
     help="Request a complete draft revision against the selected evidence.",
 )
 @click.option(
+    "--adaptive-refinement/--no-adaptive-refinement",
+    "adaptive_refinement",
+    default=default("adaptive_refinement"),
+    help="Skip global refinement when the draft passes validation, J-V physics, and coverage gates.",
+)
+@click.option(
+    "--adaptive-coverage-threshold",
+    type=click.FloatRange(min=0.0, max=1.0),
+    default=default("adaptive_coverage_threshold"),
+    help="Minimum target-claim coverage required for adaptive refinement to skip the global pass.",
+)
+@click.option(
     "--targeted-repair/--no-targeted-repair",
     "use_targeted_repair",
     default=default("use_targeted_repair"),
     help="Retry only audit-visible gaps using their parser text and table evidence.",
 )
 @click.option(
+    "--distill-backmatter/--no-distill-backmatter",
+    "distill_backmatter",
+    default=default("distill_backmatter"),
+    help="Drop scholarly back-matter sections (References, Acknowledgements, etc.) before model calls.",
+)
+@click.option(
     "--parser", type=click.Choice(available_parsers()), default=default("parser")
+)
+@click.option(
+    "--vlm-parser-model",
+    default=default("vlm_parser_model"),
+    help="Vision model used when --parser vlm is selected.",
 )
 @click.option(
     "--claim-mode",

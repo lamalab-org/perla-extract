@@ -54,6 +54,7 @@ from review_workbench.ground_truth_export import (  # noqa: E402
     build_ground_truth_export,
     ground_truth_zip,
 )
+from review_workbench.public_ab import PublicSessionManager  # noqa: E402
 from review_workbench.review_storage import (  # noqa: E402
     ReviewStateStorage,
     StaleRevisionError,
@@ -244,15 +245,17 @@ class ReviewApplication:
 
         if not isinstance(payload, dict):
             raise ValueError("comparison must be a JSON object")
+        is_public = bool(payload.get("public", False))
         required = (
             "comparison_id",
             "paper_id",
             "title",
             "historical",
             "extracted",
-            "reviewer_ids",
             "randomization_seed",
         )
+        if not is_public:
+            required = (*required, "reviewer_ids")
         missing = [key for key in required if key not in payload]
         if missing:
             raise ValueError(f"missing comparison fields: {', '.join(missing)}")
@@ -275,14 +278,23 @@ class ReviewApplication:
             split=cast(Literal["calibration", "dev", "test"], split),
             historical=payload["historical"],
             extracted=payload["extracted"],
-            reviewer_ids=[str(item) for item in payload["reviewer_ids"]],
+            reviewer_ids=[str(item) for item in (payload.get("reviewer_ids") or [])],
             randomization_seed=str(payload["randomization_seed"]),
             source_hashes=source_hashes,
+            doi=str(payload["doi"]) if payload.get("doi") else None,
+            license=str(payload["license"]) if payload.get("license") else None,
+            mode=(
+                "staged"
+                if str(payload.get("mode", "direct_ab")) == "staged"
+                else "direct_ab"
+            ),
+            public=is_public,
         )
         self.comparisons.storage.create(source)
         return {
             "comparison_id": source.comparison_id,
             "paper_id": source.paper_id,
+            "public": source.public,
             "assigned_reviewers": len(source.assignments),
             "candidate_hashes": sorted(
                 candidate.common_sha256 for candidate in source.candidates.values()
@@ -1020,9 +1032,14 @@ class ReviewApplication:
                 output.close()
 
 
-def make_handler(application: ReviewApplication, authenticator=None):
+def make_handler(
+    application: ReviewApplication,
+    authenticator=None,
+    public_sessions: PublicSessionManager | None = None,
+):
     """Build an HTTP handler while keeping authentication optional for local use."""
 
+    public_ab = public_sessions or PublicSessionManager()
     comparison_hosts = {
         host.strip().casefold()
         for host in os.environ.get("REVIEW_COMPARISON_HOSTS", "").split(",")
@@ -1030,6 +1047,11 @@ def make_handler(application: ReviewApplication, authenticator=None):
     }
 
     class Handler(BaseHTTPRequestHandler):
+        def client_ip(self) -> str | None:
+            forwarded = str(self.headers.get("X-Forwarded-For", "") or "").strip()
+            if forwarded:
+                return forwarded.split(",", 1)[0].strip()
+            return self.client_address[0] if self.client_address else None
         def send_json(
             self,
             payload: object,
@@ -1132,6 +1154,88 @@ def make_handler(application: ReviewApplication, authenticator=None):
         def do_GET(self):  # noqa: N802
             parsed, query = urlparse(self.path), parse_qs(urlparse(self.path).query)
             try:
+                if parsed.path == "/api/public/config":
+                    self.send_json(
+                        public_ab.public_config(
+                            total_papers=len(application.comparisons.public_paper_ids())
+                        )
+                    )
+                    return
+                parts = self.route_parts(parsed.path)
+                if parts[:2] == ["api", "public"]:
+                    participant = public_ab.authenticate(self.headers)
+                    if parts == ["api", "public", "comparisons"]:
+                        self.send_json(
+                            {
+                                "participant": participant,
+                                "comparisons": application.comparisons.list_public(
+                                    participant["participant_id"]
+                                ),
+                            }
+                        )
+                        return
+                    if len(parts) == 4 and parts[:3] == ["api", "public", "comparisons"]:
+                        self.send_json(
+                            application.comparisons.open_public(
+                                parts[3], participant["participant_id"]
+                            )
+                        )
+                        return
+                    if len(parts) == 4 and parts[2] in {
+                        "pdf-page",
+                        "pdf-text",
+                        "search",
+                    }:
+                        paper_id = parts[3]
+                        source = query.get("source", ["main"])[0]
+                        split = query.get("split", ["dev"])[0]
+                        if (split, paper_id) not in application.comparisons.public_paper_ids():
+                            raise PermissionError(
+                                "this PDF is not part of a published public comparison"
+                            )
+                        if parts[2] == "pdf-page":
+                            body, count = application.render_pdf_page(
+                                paper_id,
+                                source,
+                                int(query.get("page", ["1"])[0]),
+                                float(query.get("scale", ["1.5"])[0]),
+                                split,
+                            )
+                            self.send_bytes(
+                                body,
+                                "image/png",
+                                {
+                                    "X-PDF-Pages": str(count),
+                                    "Cache-Control": "public, max-age=3600, immutable",
+                                },
+                            )
+                            return
+                        if parts[2] == "pdf-text":
+                            self.send_json(
+                                application.pdf_page_text(
+                                    paper_id,
+                                    source,
+                                    int(query.get("page", ["1"])[0]),
+                                    split,
+                                ),
+                                headers={
+                                    "Cache-Control": "public, max-age=3600, immutable"
+                                },
+                            )
+                            return
+                        self.send_json(
+                            {
+                                "results": application.search_pdf(
+                                    paper_id,
+                                    source,
+                                    query.get("q", [""])[0],
+                                    split,
+                                )
+                            }
+                        )
+                        return
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
                 if parsed.path == "/api/auth/config":
                     self.send_json(
                         authenticator.public_config()
@@ -1200,6 +1304,10 @@ def make_handler(application: ReviewApplication, authenticator=None):
                 if parts[:2] == ["api", "comparison-reveal"] and len(parts) == 3:
                     self.current_user(require_admin=True)
                     self.send_json(application.comparisons.reveal(parts[2]))
+                    return
+                if parsed.path == "/api/comparison-export-all":
+                    self.current_user(require_admin=True)
+                    self.send_json(application.comparisons.export_all_completed())
                     return
                 if parts[:2] == ["api", "comparison-export"] and len(parts) == 3:
                     self.current_user(require_admin=True)
@@ -1388,6 +1496,41 @@ def make_handler(application: ReviewApplication, authenticator=None):
             parsed = urlparse(self.path)
             parts = self.route_parts(parsed.path)
             try:
+                if parsed.path == "/api/public/session":
+                    payload = self.read_json()
+                    if not isinstance(payload, dict):
+                        raise ValueError("session payload must be a JSON object")
+                    token, participant = public_ab.create_session(
+                        turnstile_token=str(payload.get("turnstile_token") or ""),
+                        background=payload.get("background"),
+                        remote_ip=self.client_ip(),
+                    )
+                    cookie_flags = "Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                    if os.environ.get("VERCEL_ENV"):
+                        cookie_flags += "; Secure"
+                    self.send_json(
+                        {"token": token, "participant": participant},
+                        HTTPStatus.CREATED,
+                        headers={"Set-Cookie": f"perla_public_ab={token}; {cookie_flags}"},
+                    )
+                    return
+                if (
+                    len(parts) == 5
+                    and parts[:3] == ["api", "public", "comparisons"]
+                    and parts[4] == "vote"
+                ):
+                    participant = public_ab.authenticate(self.headers)
+                    public_ab.check_vote_rate_limit(
+                        self.client_ip(), participant["participant_id"]
+                    )
+                    saved = application.comparisons.save_public(
+                        parts[3],
+                        participant["participant_id"],
+                        self.read_json(),
+                        participant_background=participant.get("background"),
+                    )
+                    self.send_json(saved, HTTPStatus.CREATED)
+                    return
                 if parsed.path == "/api/auth/login":
                     if authenticator is None or not hasattr(authenticator, "login"):
                         raise ValueError("password login is not enabled")

@@ -16,6 +16,7 @@ from .evidence import (
 )
 from .identifiers import entity_id_lists
 from .models import EvidenceBlock, StudyExtraction
+from .units import check_property_unit_dimension
 
 _DUPLICATE_IGNORED_FIELDS = {
     "device_families": {"family_id", "evidence"},
@@ -197,6 +198,16 @@ def validate_study_details(
                 raw_ok = raw_direct or raw_assembled or raw_shared_unit
                 if not raw_ok:
                     citation(location, "raw_value not found in cited evidence")
+                if (
+                    isinstance(value.get("name"), str)
+                    and isinstance(value.get("unit"), str)
+                    and check_property_unit_dimension(value["name"], value["unit"])
+                    == "incompatible"
+                ):
+                    issue(
+                        (*location, "unit"),
+                        "unit dimension incompatible with property",
+                    )
                 if evidence_ok and raw_ok:
                     source_verified_values += 1
                     source_assembled_values += int(

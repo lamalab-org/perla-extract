@@ -404,6 +404,19 @@ class BlobComparisonStorage:
             else None
         )
 
+    def list_preferences(self, comparison_id: str) -> list[PairwisePreferenceReview]:
+        prefix = f"{self.preference_prefix}{comparison_id}/"
+        items = [
+            item
+            for item in self.blob.list(prefix)
+            if str(item.get("pathname", "")).endswith(".json")
+        ]
+        items.sort(key=lambda item: str(item.get("pathname", "")))
+        return [
+            PairwisePreferenceReview.model_validate_json(self.blob.download(item))
+            for item in items
+        ]
+
     def save_preference(self, review: PairwisePreferenceReview) -> None:
         try:
             self._put_exclusive(
@@ -696,17 +709,22 @@ class handler(BaseHandler):  # type: ignore[misc, valid-type]
 
     def do_GET(self):  # noqa: N802
         parsed = urlparse(self.path)
-        if any(
-            parsed.path.startswith(prefix)
-            for prefix in (
-                "/api/pdf/",
-                "/api/pdf-page/",
-                "/api/pdf-text/",
-                "/api/search/",
-                "/api/figure-panel-image/",
-            )
-        ):
-            paper_id = unquote(parsed.path.split("/", 3)[-1].split("/", 1)[0])
+        pdf_prefixes = (
+            "/api/pdf/",
+            "/api/pdf-page/",
+            "/api/pdf-text/",
+            "/api/search/",
+            "/api/figure-panel-image/",
+            "/api/public/pdf-page/",
+            "/api/public/pdf-text/",
+            "/api/public/search/",
+        )
+        matched_prefix = next(
+            (prefix for prefix in pdf_prefixes if parsed.path.startswith(prefix)),
+            None,
+        )
+        if matched_prefix:
+            paper_id = unquote(parsed.path.removeprefix(matched_prefix).split("/", 1)[0])
             query = parse_qs(parsed.query)
             source = query.get("source", ["main"])[0]
             split = query.get("split", [None])[0]

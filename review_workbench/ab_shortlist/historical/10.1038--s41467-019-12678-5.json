@@ -1,0 +1,1058 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "CsPbBrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.92,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 11.1,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 13.4,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.12,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 73.8
+      },
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 350.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        },
+        "humidity": {
+          "value": 0.0,
+          "unit": "%"
+        },
+        "temperature": {
+          "value": 25.0,
+          "unit": "°C"
+        },
+        "PCE_T80": {
+          "value": 20.0,
+          "unit": "h"
+        },
+        "PCE_at_the_start_of_the_experiment": null,
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": null,
+        "potential_bias": "MPPT"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spray-pyrolys",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "CsPbBrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Dry air",
+              "temperature": {
+                "value": 152.5,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 7.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.5
+                  },
+                  {
+                    "name": "Formamide",
+                    "volume_fraction": 0.5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Au",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsBa0.4Pb0.6BrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Ba",
+            "common_name": "Barium(2+)",
+            "molecular_formula": "Ba2+",
+            "coefficient": "0.4"
+          },
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "0.6"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.812,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 8.4,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 10.1,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.27,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 66.1
+      },
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spray-pyrolys",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "CsBa0.4Pb0.6BrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Dry air",
+              "temperature": {
+                "value": 152.5,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 7.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.5
+                  },
+                  {
+                    "name": "Formamide",
+                    "volume_fraction": 0.5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Au",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsBa0.2Pb0.8BrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Ba",
+            "common_name": "Barium(2+)",
+            "molecular_formula": "Ba2+",
+            "coefficient": "0.2"
+          },
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "0.8"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.866,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 14.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 14.0,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.28,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 78.2
+      },
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spray-pyrolys",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "CsBa0.2Pb0.8BrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Dry air",
+              "temperature": {
+                "value": 152.5,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 7.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.5
+                  },
+                  {
+                    "name": "Formamide",
+                    "volume_fraction": 0.5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Au",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsBa0.1Pb0.9BrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Ba",
+            "common_name": "Barium(2+)",
+            "molecular_formula": "Ba2+",
+            "coefficient": "0.1"
+          },
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "0.9"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.893,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 13.3,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 13.9,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.27,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 75.3
+      },
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spray-pyrolys",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "CsBa0.1Pb0.9BrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Dry air",
+              "temperature": {
+                "value": 152.5,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 7.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.5
+                  },
+                  {
+                    "name": "Formamide",
+                    "volume_fraction": 0.5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Au",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsBa0.3Pb0.7BrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Ba",
+            "common_name": "Barium(2+)",
+            "molecular_formula": "Ba2+",
+            "coefficient": "0.3"
+          },
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "0.7"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.839,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 11.7,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 12.8,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.29,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 70.8
+      },
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spray-pyrolys",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "CsBa0.3Pb0.7BrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Dry air",
+              "temperature": {
+                "value": 152.5,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 7.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.5
+                  },
+                  {
+                    "name": "Formamide",
+                    "volume_fraction": 0.5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Au",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "CsBa0.2Pb0.8BrI2",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "1.0"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Ba",
+            "common_name": "Barium(2+)",
+            "molecular_formula": "Ba2+",
+            "coefficient": "0.2"
+          },
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "0.8"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "1.0"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.0"
+          }
+        ],
+        "bandgap": {
+          "value": 1.865,
+          "unit": "eV"
+        }
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 14.0,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 14.06,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.27,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 77.0
+      },
+      "active_area": {
+        "value": 0.16,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "stability": {
+        "time": {
+          "value": 450.0,
+          "unit": "h"
+        },
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        },
+        "humidity": {
+          "value": 0.0,
+          "unit": "%"
+        },
+        "temperature": {
+          "value": 25.0,
+          "unit": "°C"
+        },
+        "PCE_T80": {
+          "value": 450.0,
+          "unit": "h"
+        },
+        "PCE_at_the_start_of_the_experiment": null,
+        "PCE_after_1000_hours": null,
+        "PCE_at_the_end_of_experiment": null,
+        "potential_bias": "MPPT"
+      },
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "FTO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "TiO2-c",
+          "thickness": {
+            "value": 40.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spray-pyrolys",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "TiO2-mp",
+          "thickness": {
+            "value": 150.0,
+            "unit": "nm"
+          },
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "CsBa0.2Pb0.8BrI2",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "Dry air",
+              "temperature": {
+                "value": 152.5,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 7.5,
+                "unit": "min"
+              },
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.5
+                  },
+                  {
+                    "name": "Formamide",
+                    "volume_fraction": 0.5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Au",
+          "thickness": {
+            "value": 80.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,922 @@
+{
+  "cells": [
+    {
+      "perovskite_composition": {
+        "formula": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.05"
+          },
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ]
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 19.25,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.46,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.13,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 74.5
+      },
+      "active_area": {
+        "value": 0.0908,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "SnO2-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 120.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 25.0,
+                "unit": "min"
+              },
+              "antisolvent": "Toluene",
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 0.8
+                  },
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.2
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.05"
+          },
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ]
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 21.3,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.8,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.16,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 80.6
+      },
+      "active_area": {
+        "value": 0.0908,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "SnO2-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 120.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 45.0,
+                "unit": "min"
+              },
+              "antisolvent": "Toluene",
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 0.8
+                  },
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.2
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.05"
+          },
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ]
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 18.06,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 21.6,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.12,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 75.4
+      },
+      "active_area": {
+        "value": 0.0908,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "SnO2-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 120.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 35.0,
+                "unit": "min"
+              },
+              "antisolvent": "Toluene",
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 0.8
+                  },
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.2
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.05"
+          },
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ]
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 19.8,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.8,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.11,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 78.6
+      },
+      "active_area": {
+        "value": 0.0908,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "SnO2-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 120.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 45.0,
+                "unit": "min"
+              },
+              "antisolvent": "Toluene",
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 0.8
+                  },
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.2
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.05"
+          },
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ]
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 17.96,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 22.32,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.1,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 72.9
+      },
+      "active_area": {
+        "value": 0.0908,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "SnO2-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 120.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 15.0,
+                "unit": "min"
+              },
+              "antisolvent": "Toluene",
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 0.8
+                  },
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.2
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "perovskite_composition": {
+        "formula": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+        "sample_type": "Polycrystalline film",
+        "dimensionality": "3D",
+        "a_ions": [
+          {
+            "abbreviation": "Cs",
+            "common_name": "Cesium(1+)",
+            "molecular_formula": "Cs+",
+            "coefficient": "0.05"
+          },
+          {
+            "abbreviation": "FA",
+            "common_name": "aminomethylideneazanium",
+            "molecular_formula": "CH5N2+",
+            "coefficient": "0.85"
+          },
+          {
+            "abbreviation": "MA",
+            "common_name": "methylazanium",
+            "molecular_formula": "CH6N+",
+            "coefficient": "0.15"
+          }
+        ],
+        "b_ions": [
+          {
+            "abbreviation": "Pb",
+            "common_name": "lead(2+)",
+            "molecular_formula": "Pb2+",
+            "coefficient": "1.0"
+          }
+        ],
+        "x_ions": [
+          {
+            "abbreviation": "Br",
+            "common_name": "Bromide",
+            "molecular_formula": "Br-",
+            "coefficient": "0.45"
+          },
+          {
+            "abbreviation": "I",
+            "common_name": "Iodide",
+            "molecular_formula": "I-",
+            "coefficient": "2.55"
+          }
+        ]
+      },
+      "device_architecture": "nip",
+      "pce": {
+        "value": 11.75,
+        "unit": "%"
+      },
+      "jsc": {
+        "value": 19.8,
+        "unit": "mA cm^-2"
+      },
+      "voc": {
+        "value": 1.03,
+        "unit": "V"
+      },
+      "ff": {
+        "value": 57.7
+      },
+      "active_area": {
+        "value": 0.0908,
+        "unit": "cm^2"
+      },
+      "light_source": {
+        "type": "AM 1.5G",
+        "light_intensity": {
+          "value": 100.0,
+          "unit": "mW cm^-2"
+        }
+      },
+      "encapsulated": false,
+      "layers": [
+        {
+          "name": "SLG",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "ITO",
+          "functionality": "Substrate"
+        },
+        {
+          "name": "SnO2-np",
+          "functionality": "Electron-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ]
+        },
+        {
+          "name": "Cs0.05FA0.85MA0.15PbBr0.45I2.55",
+          "functionality": "Absorber",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": "N2",
+              "temperature": {
+                "value": 120.0,
+                "unit": "°C"
+              },
+              "duration": {
+                "value": 45.0,
+                "unit": "min"
+              },
+              "antisolvent": "Toluene",
+              "solution": {
+                "solvents": [
+                  {
+                    "name": "DMF",
+                    "volume_fraction": 0.8
+                  },
+                  {
+                    "name": "DMSO",
+                    "volume_fraction": 0.2
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Spiro-MeOTAD",
+          "functionality": "Hole-transport",
+          "deposition": [
+            {
+              "method": "Spin-coating",
+              "atmosphere": null
+            }
+          ],
+          "additional_treatment": "Additives: Li-TFSI; TBP"
+        },
+        {
+          "name": "Ag",
+          "thickness": {
+            "value": 100.0,
+            "unit": "nm"
+          },
+          "functionality": "Contact",
+          "deposition": [
+            {
+              "method": "Evaporation",
+              "atmosphere": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -12,6 +12,7 @@ from typing import Any
 
 from .claims import ClaimLedger
 from .client import ModelClient
+from .distillation import AdaptiveRefinementDecision, DistillationReport
 from .enrichment import EnrichmentAudit
 from .models import EvidenceBlock, StudyExtraction
 from .nomad import NOMADExport
@@ -31,6 +32,8 @@ class PreparedSource:
     claim_mode: str
     planned_readings: int
     assembly_input_tokens: int
+    working_blocks: list[EvidenceBlock] | None = None
+    distillation: DistillationReport | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class BuiltStudy:
     initial_extraction: StudyExtraction | None
     errors: list[str]
     assembly_blocked: bool
+    adaptive_refinement: AdaptiveRefinementDecision | None = None
 
 
 @dataclass(frozen=True)
