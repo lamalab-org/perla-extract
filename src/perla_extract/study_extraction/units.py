@@ -686,7 +686,10 @@ def check_property_unit_dimension(
     conservative with zero false positives on free-form names or ratios).
     """
 
-    from pint.errors import PintError
+    try:
+        from pint.errors import PintError
+    except ImportError:
+        return "unchecked"
 
     if not unit or not unit.strip():
         return "unchecked"

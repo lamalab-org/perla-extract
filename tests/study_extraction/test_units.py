@@ -236,16 +236,6 @@ def test_countables_qualified_percents_and_temperature_rates() -> None:
 
 
 def test_property_unit_dimension_validation() -> None:
-    from perla_extract.study_extraction.models import (
-        DeviceFamily,
-        EvidenceBlock,
-        IndividualDevice,
-        PaperMetadata,
-        PerformanceObservation,
-        StudyExtraction,
-    )
-    from perla_extract.study_extraction.validation import validate_study
-
     assert check_property_unit_dimension("Voc", "V") == "compatible"
     assert check_property_unit_dimension("Voc", "mV") == "compatible"
     assert check_property_unit_dimension("Voc", "mA/cm2") == "incompatible"
@@ -256,6 +246,28 @@ def test_property_unit_dimension_validation() -> None:
     assert check_property_unit_dimension("relative humidity", "% RH") == "compatible"
     assert check_property_unit_dimension("Voc loss", "mV") == "unchecked"
     assert check_property_unit_dimension("PCE retention", "%") == "unchecked"
+
+
+def test_property_unit_dimension_gracefully_skips_when_pint_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pint", None)
+    monkeypatch.setitem(sys.modules, "pint.errors", None)
+    assert check_property_unit_dimension("Voc", "mA/cm2") == "unchecked"
+
+
+def test_property_unit_dimension_validation_in_study() -> None:
+    from perla_extract.study_extraction.models import (
+        DeviceFamily,
+        EvidenceBlock,
+        IndividualDevice,
+        PaperMetadata,
+        PerformanceObservation,
+        StudyExtraction,
+    )
+    from perla_extract.study_extraction.validation import validate_study
 
     block = EvidenceBlock(
         block_id="main-p1-b1",

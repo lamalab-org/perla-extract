@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from perla_extract.study_extraction.configuration import ExtractionConfig
 from perla_extract.study_extraction.distillation import (
     audit_jv_consistency,
@@ -231,20 +233,60 @@ def test_adaptive_refinement_skips_clean_draft_and_triggers_on_risk() -> None:
     decision_cov = should_run_refinement(
         clean,
         validation={"issues": []},
-        coverage={"counts": {"target_claims": 20, "covered_target_claims": 15}},
+        coverage={"counts": {"covered": 15, "possible_match": 2, "unmatched": 3}},
         coverage_threshold=0.95,
     )
     assert decision_cov.run_refinement is True
+    assert decision_cov.claim_coverage_rate == pytest.approx(0.75)
     assert any("coverage" in r for r in decision_cov.reasons)
+
+    decision_failed_read = should_run_refinement(
+        clean,
+        validation={"issues": []},
+        coverage=None,
+        require_coverage=True,
+    )
+    assert decision_failed_read.run_refinement is True
 
     swapped = _jv_study(pce=26.5, voc=1.15, jsc=24.0, ff=80.0)
     decision_jv = should_run_refinement(
         swapped,
         validation={"issues": []},
-        coverage={"counts": {"target_claims": 20, "covered_target_claims": 20}},
+        coverage={"counts": {"covered": 20, "possible_match": 0, "unmatched": 0}},
     )
     assert decision_jv.run_refinement is True
     assert decision_jv.jv_issue_count == 1
+
+
+def test_distill_clears_backmatter_on_peer_section_and_keeps_typography() -> None:
+    blocks = [
+        _block("r1", "References", kind="heading", section_path=["References"]),
+        _block("r2", "1. Author et al. (2024).", section_path=["References"]),
+        _block(
+            "p1",
+            "Photovoltaic performance",
+            kind="heading",
+            section_path=["Photovoltaic performance"],
+        ),
+        _block(
+            "p2",
+            "PCE reached 25.4%.",
+            section_path=["Photovoltaic performance"],
+        ),
+        _block("a1", "Acknowledgements", kind="heading", section_path=["Acknowledgements"]),
+        _block("a2", "We thank funding agency X.", section_path=["Acknowledgements"]),
+        EvidenceBlock(
+            block_id="t1",
+            source="main",
+            page=2,
+            section_path=[],
+            kind="typography",
+            text="Cs0.05FA0.85MA0.10PbI3",
+            metadata={"native_typography": True},
+        ),
+    ]
+    kept, _ = distill_evidence_blocks(blocks)
+    assert [b.block_id for b in kept] == ["p1", "p2", "t1"]
 
 
 def test_workflow_dry_run_with_distill_backmatter_writes_audit(tmp_path: Path) -> None:

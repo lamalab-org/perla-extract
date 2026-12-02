@@ -196,6 +196,7 @@ def _assemble_and_refine(
                 draft_val,
                 draft_cov,
                 coverage_threshold=config.adaptive_coverage_threshold,
+                require_coverage=config.use_claim_ledger,
             )
             write_json_atomic(
                 config.output_dir / "adaptive_refinement.json",

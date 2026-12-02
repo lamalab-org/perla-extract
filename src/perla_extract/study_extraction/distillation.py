@@ -228,6 +228,22 @@ def distill_evidence_blocks(
                 dropped_sections[path_label or "backmatter"] += 1
             continue
 
+        # If the block carries an explicit non-empty section_path that is no longer
+        # nested under a back-matter section, clear inherited back-matter state.
+        if block.section_path and current_backmatter is not None:
+            active_backmatter_by_source[source] = None
+            current_backmatter = None
+
+        # Native typography blocks carry page-local formulas/subscripts and often
+        # have an empty section_path; never drop them due to trailing back-matter state.
+        if not block.section_path and (
+            block.kind.casefold() == "typography"
+            or bool(block.metadata.get("native_typography"))
+            or str(block.metadata.get("source_kind", "")).casefold() == "native_typography"
+        ):
+            kept.append(block)
+            continue
+
         # 2. Standalone heading blocks update per-source state (important for PyMuPDF).
         if _is_heading_block(block):
             first_line = block.text.strip()
@@ -436,10 +452,11 @@ def audit_jv_consistency(
             checked += 1
             implied = jsc * voc * ff * (100.0 / irradiance)
             diff = abs(pce - implied)
-            # For series-connected modules where Voc is total module voltage and Jsc is
-            # per-subcell current density, implied / pce ≈ N_subcells (integer >= 2).
+            # For series-connected modules where Voc is total module voltage (> 2.2 V,
+            # impossible for a single-junction cell) and Jsc is per-subcell current
+            # density, implied / pce ≈ N_subcells (integer >= 2).
             module_subcell_consistent = False
-            if is_module and pce > 0 and implied > pce * 1.5:
+            if is_module and voc > 2.2 and pce > 0 and implied > pce * 1.5:
                 ratio = implied / pce
                 nearest_n = round(ratio)
                 if 2 <= nearest_n <= 40 and abs(ratio - nearest_n) / nearest_n <= 0.08:
@@ -516,12 +533,16 @@ def should_run_refinement(
     *,
     coverage_threshold: float = 0.95,
     jv_abs_tol_pct: float = 1.5,
+    require_coverage: bool = False,
 ) -> AdaptiveRefinementDecision:
     """Decide locally whether the expensive global refinement call is justified.
 
     Skips global refinement only when the assembled draft has zero validation
     issues, zero J–V physics inconsistencies, at least one extracted device
     family, and target claim coverage at or above ``coverage_threshold``.
+    When ``require_coverage`` is true (claim reading was requested), a missing
+    coverage audit keeps global refinement enabled rather than treating it as
+    a passed gate.
     """
 
     raw_issues = validation.get("issues", [])
@@ -534,12 +555,15 @@ def should_run_refinement(
     if coverage is not None:
         counts = coverage.get("counts", {})
         if isinstance(counts, Mapping):
-            total = int(counts.get("target_claims", 0) or 0)
-            covered = int(counts.get("covered_target_claims", 0) or 0)
-            if total > 0:
-                coverage_rate = covered / total
+            if any(k in counts for k in ("covered", "possible_match", "unmatched")):
+                covered = int(counts.get("covered", 0) or 0)
+                possible = int(counts.get("possible_match", 0) or 0)
+                unmatched = int(counts.get("unmatched", 0) or 0)
+                total = covered + possible + unmatched
             else:
-                coverage_rate = 1.0
+                total = int(counts.get("target_claims", 0) or 0)
+                covered = int(counts.get("covered_target_claims", 0) or 0)
+            coverage_rate = (covered / total) if total > 0 else 1.0
 
     reasons: list[str] = []
     if family_count == 0:
@@ -548,7 +572,9 @@ def should_run_refinement(
         reasons.append(f"assembly draft has {validation_issue_count} validation issue(s)")
     if jv_issue_count > 0:
         reasons.append(f"assembly draft has {jv_issue_count} J-V consistency issue(s)")
-    if coverage_rate is not None and coverage_rate < coverage_threshold:
+    if require_coverage and coverage is None:
+        reasons.append("requested claim reading produced no coverage audit")
+    elif coverage_rate is not None and coverage_rate < coverage_threshold:
         reasons.append(
             f"target claim coverage {coverage_rate:.1%} is below threshold {coverage_threshold:.1%}"
         )

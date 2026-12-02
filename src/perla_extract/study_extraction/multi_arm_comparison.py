@@ -94,6 +94,7 @@ class ArmPaperMetrics(StrictModel):
     group_recall: dict[FactGroup, float | None] = Field(default_factory=dict)
     delta_core_macro_f1: float | None = None
     cost_usd: float | None = None
+    cost_tracking_complete: bool = False
     total_tokens: float | None = None
     prompt_tokens: float | None = None
     completion_tokens: float | None = None
@@ -249,6 +250,9 @@ def _summarize_paper_repeats(
         for r in reports
         if r.prediction_validation is not None
     ]
+    cost_complete = len(eff) == len(reports) and all(
+        e.cost_tracking_complete and e.cost_usd is not None for e in eff
+    )
     return ArmPaperMetrics(
         arm_id=arm_id,
         arm_label=arm_label,
@@ -265,6 +269,7 @@ def _summarize_paper_repeats(
         group_precision=group_precision,
         group_recall=group_recall,
         cost_usd=_mean([e.cost_usd for e in eff]) if eff else None,
+        cost_tracking_complete=cost_complete,
         total_tokens=_mean([float(e.total_tokens) for e in eff]) if eff else None,
         prompt_tokens=_mean([float(e.prompt_tokens) for e in eff]) if eff else None,
         completion_tokens=_mean([float(e.completion_tokens) for e in eff])
@@ -279,12 +284,40 @@ def _summarize_paper_repeats(
     )
 
 
+def _round_partition(total: int, parts: Sequence[float]) -> list[int]:
+    """Round non-negative ``parts`` to integers summing exactly to ``total``."""
+
+    if total <= 0 or not parts:
+        return [0 for _ in parts]
+    clamped = [max(0.0, float(p)) for p in parts]
+    raw_sum = sum(clamped)
+    if raw_sum <= 0:
+        out = [0 for _ in parts]
+        out[-1] = total
+        return out
+    scaled = [p * (total / raw_sum) for p in clamped]
+    floors = [math.floor(v) for v in scaled]
+    remainder = total - sum(floors)
+    order = sorted(
+        range(len(scaled)),
+        key=lambda idx: (scaled[idx] - floors[idx], -idx),
+        reverse=True,
+    )
+    for idx in order[: max(0, remainder)]:
+        floors[idx] += 1
+    return floors
+
+
 def _error_decomposition(
     arm_id: str,
     reports_by_paper: Mapping[str, Sequence[EvaluationReport]],
     shared_paper_ids: Sequence[str],
-) -> ErrorDecomposition:
-    """Decompose truth facts into disjoint sets, averaging repeats within each paper."""
+) -> tuple[ErrorDecomposition, float, float, float]:
+    """Decompose truth facts into disjoint sets, averaging repeats within each paper.
+
+    Returns ``(decomposition, pred_total, truth_total, strict_total)`` so pooled
+    precision/recall/F1 all use the same unrounded counts.
+    """
 
     truth_total = 0.0
     pred_total = 0.0
@@ -315,23 +348,29 @@ def _error_decomposition(
         return (2.0 * matched / denom) if denom > 0 else None
 
     truth_int = round(truth_total)
-    strict_int = round(strict_total)
-    attr_err_int = round(attr_only_err_total)
-    missing_int = max(0, truth_int - strict_int - attr_err_int)
+    missing_raw = max(0.0, truth_total - strict_total - attr_only_err_total)
+    strict_int, attr_err_int, missing_int = _round_partition(
+        truth_int, [strict_total, attr_only_err_total, missing_raw]
+    )
     pred_int = round(pred_total)
 
-    return ErrorDecomposition(
-        arm_id=arm_id,
-        paper_count=len(shared_paper_ids),
-        truth_facts=truth_int,
-        predicted_facts=pred_int,
-        strict_matched=strict_int,
-        attribution_only_errors=attr_err_int,
-        missing_or_value_errors=missing_int,
-        extra_predictions=max(0, pred_int - strict_int),
-        scoring_issue_count=round(issue_total),
-        strict_f1=_f1(strict_total),
-        recovery_f1=_f1(recovery_total),
+    return (
+        ErrorDecomposition(
+            arm_id=arm_id,
+            paper_count=len(shared_paper_ids),
+            truth_facts=truth_int,
+            predicted_facts=pred_int,
+            strict_matched=strict_int,
+            attribution_only_errors=attr_err_int,
+            missing_or_value_errors=missing_int,
+            extra_predictions=max(0, pred_int - strict_int),
+            scoring_issue_count=round(issue_total),
+            strict_f1=_f1(strict_total),
+            recovery_f1=_f1(recovery_total),
+        ),
+        pred_total,
+        truth_total,
+        strict_total,
     )
 
 
@@ -411,8 +450,6 @@ def _compare_paired_series(
     non_inferior: bool | None = None
     if margin is not None and ci_lo is not None:
         non_inferior = ci_lo >= -margin
-    elif margin is not None and len(pairs) == 1:
-        non_inferior = d_mean >= -margin
     return PairedMetricComparison(
         metric=metric,
         paper_count=len(pairs),
@@ -602,13 +639,10 @@ def compare_arms(
             else None
         )
 
-        error_decomp = _error_decomposition(
+        error_decomp, micro_pred, micro_truth, micro_matched = _error_decomposition(
             arm_id, arm_reports[arm_id], shared_paper_ids
         )
         groups = _group_summaries(arm_reports[arm_id], rows, shared_paper_ids)
-        micro_pred = error_decomp.predicted_facts
-        micro_truth = error_decomp.truth_facts
-        micro_matched = error_decomp.strict_matched
 
         paired_deltas: list[PairedMetricComparison] = []
         verdict: Literal["baseline", "pass", "fail", "inconclusive"] = (
@@ -638,8 +672,11 @@ def compare_arms(
                 ),
                 (
                     "cost_usd",
-                    [r.cost_usd for r in baseline_rows],
-                    [r.cost_usd for r in rows],
+                    [
+                        r.cost_usd if r.cost_tracking_complete else None
+                        for r in baseline_rows
+                    ],
+                    [r.cost_usd if r.cost_tracking_complete else None for r in rows],
                     None,
                 ),
                 (

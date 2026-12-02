@@ -25,6 +25,7 @@ from .configuration import ExtractionConfig, parse_settings, resolve_config, tom
 from .evaluation import (
     EvaluationReport,
     PredictionValidation,
+    _study_digest,
     evaluate_study,
 )
 from .logging import configure_logging, logger
@@ -142,7 +143,9 @@ def load_heldout_test_identities(
     source_hashes: set[str] = set()
     truth_dirs: dict[str, Path] = {}
     if not manifest_path.is_file():
-        return paper_ids, source_hashes, truth_dirs
+        raise FileNotFoundError(
+            f"Held-out test manifest not found: {manifest_path}"
+        )
     repo_root = manifest_path.resolve().parents[3]
     payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     for entry in payload.get("papers", []):
@@ -334,6 +337,75 @@ def _score_run(job: BenchmarkJob) -> EvaluationReport:
     return report
 
 
+def _verify_reusable_run(job: BenchmarkJob) -> None:
+    """Reject reusing a completed run whose method or source inputs changed."""
+
+    manifest_path = job.run_dir / "run_manifest.json"
+    if manifest_path.is_file():
+        verify_run_manifest(job.run_dir)
+    cfg_path = job.run_dir / "run_configuration.json"
+    if cfg_path.is_file():
+        saved_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        saved_settings = (
+            saved_cfg.get("scientific_settings") if isinstance(saved_cfg, dict) else None
+        )
+        expected = job.config.scientific_settings()
+        if isinstance(saved_settings, dict) and saved_settings != expected:
+            raise ValueError(
+                f"Existing completed run in {job.run_dir} has different scientific_settings "
+                "from the current sweep config; use a new output directory."
+            )
+        recorded_hashes = (
+            saved_cfg.get("source_sha256") if isinstance(saved_cfg, dict) else None
+        )
+        if isinstance(recorded_hashes, list) and recorded_hashes:
+            expected_hashes = [_sha256_file(job.paper.pdf)]
+            if job.paper.supplement is not None and job.paper.supplement.is_file():
+                expected_hashes.append(_sha256_file(job.paper.supplement))
+            if sorted(str(h) for h in recorded_hashes) != sorted(expected_hashes):
+                raise ValueError(
+                    f"Existing completed run in {job.run_dir} used different source PDF(s) "
+                    "than the current sweep config; use a new output directory."
+                )
+
+
+def _preserve_failed_run_dir(run_dir: Path) -> None:
+    """Move a partial/failed attempt directory aside so resume can retry cleanly."""
+
+    if not run_dir.exists() or not any(run_dir.iterdir()):
+        return
+    attempt = 1
+    while True:
+        backup = run_dir.parent / f"{run_dir.name}.failed-{attempt}"
+        if not backup.exists():
+            run_dir.rename(backup)
+            logger.info("Preserved incomplete attempt at {}", backup)
+            return
+        attempt += 1
+
+
+def _evaluation_is_current(job: BenchmarkJob) -> bool:
+    """Verify a cached evaluation matches the current reference and extraction."""
+
+    if not job.evaluation_path.is_file() or job.paper.reference is None:
+        return False
+    try:
+        rep = EvaluationReport.model_validate_json(
+            job.evaluation_path.read_text(encoding="utf-8")
+        )
+        truth, _ = load_reference(job.paper.reference)
+        if rep.truth_content_sha256 != _study_digest(truth):
+            return False
+        extraction_path = job.run_dir / "extraction.json"
+        if extraction_path.is_file():
+            pred_study = StudyExtraction.model_validate(read_json(extraction_path))
+            if rep.prediction_content_sha256 != _study_digest(pred_study):
+                return False
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _execute_job(
     job: BenchmarkJob, *, resume: bool, score: bool
 ) -> dict[str, object]:
@@ -341,11 +413,14 @@ def _execute_job(
     extracted = "skipped"
     scored = "skipped"
     try:
-        if not (resume and _extract_done(job.run_dir)):
+        if resume and _extract_done(job.run_dir):
+            _verify_reusable_run(job)
+        else:
+            _preserve_failed_run_dir(job.run_dir)
             run_extraction(job.config)
             extracted = "succeeded"
         if score and job.paper.reference is not None:
-            if not (resume and job.evaluation_path.is_file()):
+            if not (resume and _evaluation_is_current(job)):
                 _score_run(job)
                 scored = "succeeded"
         return {
@@ -381,9 +456,13 @@ def analyze_benchmark(
         arm_id: {} for arm_id in prepared.arm_labels
     }
     missing: list[str] = []
+    stale: list[str] = []
     for job in prepared.jobs:
         if not job.evaluation_path.is_file():
             missing.append(str(job.evaluation_path))
+            continue
+        if job.paper.reference is not None and not _evaluation_is_current(job):
+            stale.append(str(job.evaluation_path))
             continue
         rep = EvaluationReport.model_validate_json(
             job.evaluation_path.read_text(encoding="utf-8")
@@ -392,6 +471,11 @@ def analyze_benchmark(
     if missing:
         raise FileNotFoundError(
             f"{len(missing)} evaluation report(s) missing; run the benchmark first. Example: {missing[0]}"
+        )
+    if stale:
+        raise ValueError(
+            f"{len(stale)} cached evaluation report(s) are stale relative to the current "
+            f"reference or extraction; re-run scoring. Example: {stale[0]}"
         )
     comparison = compare_arms(
         arm_reports,

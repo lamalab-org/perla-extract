@@ -205,13 +205,15 @@ def _audit_corpus(
     return profile_rows, audit_rows, summary
 
 
-def run_distillation_study(out_dir: Path) -> list[dict[str, object]]:
+def run_distillation_study(
+    out_dir: Path, *, doc_cache: Path = DOC_CACHE
+) -> list[dict[str, object]]:
     """Measure lossless structural back-matter distillation on real parsed papers."""
 
     rows: list[dict[str, object]] = []
     seen_fingerprints: set[tuple[int, int]] = set()
-    if DOC_CACHE.exists():
-        for path in sorted(DOC_CACHE.glob("*.json")):
+    if doc_cache.exists():
+        for path in sorted(doc_cache.glob("*.json")):
             raw = json.loads(path.read_text(encoding="utf-8"))
             blocks_data = raw.get("blocks", [])
             if not isinstance(blocks_data, list) or not blocks_data:
@@ -254,7 +256,13 @@ def run_distillation_study(out_dir: Path) -> list[dict[str, object]]:
                     ),
                 }
             )
-    _write_csv(out_dir / "distillation_study.csv", rows)
+    csv_path = out_dir / "distillation_study.csv"
+    if rows:
+        _write_csv(csv_path, rows)
+    else:
+        if csv_path.exists():
+            csv_path.unlink()
+        print(f"No cached parsed documents found in {doc_cache}; skipped distillation_study.csv")
     return rows
 
 
@@ -266,42 +274,57 @@ def run_jv_audit_validation(
     clean_checked = clean_ok = clean_flagged = 0
     swap_tested = swap_caught = 0
     rows: list[dict[str, object]] = []
+    auditable_types = {"jv_scan", "certified_measurement", "not_reported"}
 
     for paper_id, study in corpus:
         clean_audit = audit_jv_consistency(study)
         clean_checked += clean_audit.checked_records
         clean_ok += clean_audit.consistent_records
         clean_flagged += len(clean_audit.issues)
+        clean_issue_ids = {issue.record_id for issue in clean_audit.issues}
 
         swapped = study.model_copy(deep=True)
-        injected = False
+        injected_obs_id: str | None = None
         for obs in swapped.performance_observations:
-            names = {property_name(m.name) for m in obs.metrics}
-            if {"pce", "voc", "jsc", "ff"} <= names:
-                for m in obs.metrics:
-                    if (
-                        property_name(m.name) == "pce"
-                        and m.value_number is not None
-                        and is_plain_number(m)
-                    ):
-                        m.value_number = round(m.value_number + 3.5, 2)
-                        m.raw_value = f"{m.value_number}%"
-                        m.unit = "%"
-                        injected = True
-                        break
-            if injected:
+            if (
+                obs.measurement_type not in auditable_types
+                or obs.observation_id in clean_issue_ids
+            ):
+                continue
+            metric_by_name = {
+                property_name(m.name): m
+                for m in obs.metrics
+                if m.value_number is not None and is_plain_number(m)
+            }
+            if {"pce", "voc", "jsc", "ff"} <= set(metric_by_name):
+                pce_metric = metric_by_name["pce"]
+                assert pce_metric.value_number is not None
+                unit_str = (pce_metric.unit or "").strip()
+                pce_pct = (
+                    pce_metric.value_number * 100.0
+                    if "%" not in unit_str and pce_metric.value_number <= 1.0
+                    else pce_metric.value_number
+                )
+                perturbed = round(pce_pct + 3.5, 2)
+                pce_metric.value_number = perturbed
+                pce_metric.raw_value = f"{perturbed}%"
+                pce_metric.unit = "%"
+                injected_obs_id = obs.observation_id
                 break
-        if injected:
+        if injected_obs_id is not None:
             swap_tested += 1
             swap_audit = audit_jv_consistency(swapped)
-            if swap_audit.issues:
+            detected = any(
+                issue.record_id == injected_obs_id for issue in swap_audit.issues
+            )
+            if detected:
                 swap_caught += 1
             rows.append(
                 {
                     "paper_id": paper_id,
                     "clean_checked": clean_audit.checked_records,
                     "clean_false_positives": len(clean_audit.issues),
-                    "injected_swap_detected": int(bool(swap_audit.issues)),
+                    "injected_swap_detected": int(detected),
                 }
             )
     _write_csv(out_dir / "jv_audit_validation.csv", rows)
@@ -321,7 +344,7 @@ app = cyclopts.App(
 
 
 @app.default
-def main(*, output: Path = DEFAULT_OUT) -> None:
+def main(*, output: Path = DEFAULT_OUT, doc_cache: Path = DOC_CACHE) -> None:
     output.mkdir(parents=True, exist_ok=True)
     test_15 = load_human_test_15()
     all_30 = load_v2_all_30()
@@ -334,7 +357,7 @@ def main(*, output: Path = DEFAULT_OUT) -> None:
     print("Human-test-15 audit:", json.dumps(sum_15, indent=2))
     print("All-30 v2 audit:", json.dumps(sum_30, indent=2))
 
-    distill_rows = run_distillation_study(output)
+    distill_rows = run_distillation_study(output, doc_cache=doc_cache)
     print(f"Distillation study completed on {len(distill_rows)} distinct parsed documents")
 
     jv_summary = run_jv_audit_validation(test_15, output)
