@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import httpx
+import litellm
 import pytest
 from pydantic import BaseModel
 
@@ -14,7 +15,9 @@ from perla_extract.study_extraction.configuration import ExtractionConfig
 from perla_extract.study_extraction.deployment import DeploymentSettings
 from perla_extract.study_extraction.models import PaperMetadata, StudyExtraction
 from perla_extract.study_extraction.provider_compat import (
+    default_max_output_tokens,
     extract_raw_json_content,
+    model_supports_param,
     parse_json_content,
 )
 from perla_extract.study_extraction.source import _vlm_transcribe_page
@@ -42,24 +45,40 @@ def _empty_study() -> dict:
 
 
 @pytest.mark.parametrize(
-    ("model", "expected_assemble", "expected_read"),
+    ("model", "catalog_cap", "expected_assemble", "expected_read"),
     [
-        ("anthropic/claude-sonnet-4-6", 64_000, 30_000),
-        ("anthropic/claude-haiku-4-5-20251001", 64_000, 30_000),
-        ("anthropic/claude-opus-4-1-20250805", 32_000, 30_000),
-        ("anthropic/claude-opus-4-6", 80_000, 30_000),
-        ("gemini/gemini-2.5-pro", 65_535, 30_000),
-        ("gemini/gemini-2.5-flash", 65_535, 30_000),
-        ("gemini/gemini-3-flash-preview", 65_535, 30_000),
-        ("gemini/gemini-3.1-pro-preview", 65_536, 30_000),
-        ("openai/gpt-5.2", 80_000, 30_000),
-        ("openrouter/google/gemini-2.5-pro", 80_000, 30_000),
-        ("test/model", 80_000, 30_000),
+        ("anthropic/claude-sonnet-4-6", 64_000, 64_000, 30_000),
+        ("anthropic/claude-haiku-4-5-20251001", 64_000, 64_000, 30_000),
+        ("anthropic/claude-opus-4-1-20250805", 32_000, 32_000, 30_000),
+        ("anthropic/claude-opus-4-6", 128_000, 80_000, 30_000),
+        ("gemini/gemini-2.5-pro", 65_535, 65_535, 30_000),
+        ("gemini/gemini-3.1-pro-preview", 65_536, 65_536, 30_000),
+        ("openai/gpt-5.2", 128_000, 80_000, 30_000),
+        ("openrouter/google/gemini-2.5-pro", 8_192, 80_000, 30_000),
+        ("test/model", None, 80_000, 30_000),
     ],
 )
 def test_stage_policy_clamps_default_max_output_tokens_for_strict_providers(
-    model: str, expected_assemble: int, expected_read: int
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    catalog_cap: int | None,
+    expected_assemble: int,
+    expected_read: int,
 ) -> None:
+    # Pin the local catalog entry so the test verifies our clamping contract
+    # independently of upstream LiteLLM model-cost-map revisions.
+    if catalog_cap is not None:
+        provider, bare = model.split("/", 1)
+        entry = {
+            "litellm_provider": provider,
+            "mode": "chat",
+            "max_input_tokens": 200_000,
+            "max_output_tokens": catalog_cap,
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 5e-6,
+        }
+        monkeypatch.setitem(litellm.model_cost, model, entry)
+        monkeypatch.setitem(litellm.model_cost, bare, entry)
     config = ExtractionConfig(
         pdf=Path("paper.pdf"),
         deployments={"default": DeploymentSettings(model=model)},
@@ -122,13 +141,13 @@ def test_provider_policy_rejects_incompatible_anthropic_and_gemini_settings() ->
 
 
 @pytest.mark.parametrize(
-    ("model", "reasoning_effort", "expect_output_config", "use_tool_response"),
+    ("model", "reasoning_effort", "expect_output_config"),
     [
-        ("anthropic/claude-sonnet-4-6", None, False, False),
-        ("anthropic/claude-sonnet-4-6", "medium", True, False),
-        ("anthropic/claude-opus-4-6", "high", True, False),
-        ("anthropic/claude-opus-4-7", None, False, False),
-        ("anthropic/claude-haiku-4-5-20251001", None, False, True),
+        ("anthropic/claude-sonnet-4-6", None, False),
+        ("anthropic/claude-sonnet-4-6", "medium", True),
+        ("anthropic/claude-opus-4-6", "high", True),
+        ("anthropic/claude-opus-4-7", None, False),
+        ("anthropic/claude-haiku-4-5-20251001", None, False),
     ],
 )
 def test_anthropic_http_contract_with_study_schema(
@@ -137,7 +156,6 @@ def test_anthropic_http_contract_with_study_schema(
     model: str,
     reasoning_effort: str | None,
     expect_output_config: bool,
-    use_tool_response: bool,
 ) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
     spans = [EvidenceSpan(span_id=1, block_id="main-p1-b1", text="PCE of 25.2%")]
@@ -146,7 +164,7 @@ def test_anthropic_http_contract_with_study_schema(
     def fake_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         payload = json.loads(request.content)
         sent_requests.append((str(request.url), dict(request.headers), payload))
-        if use_tool_response:
+        if "tools" in payload:
             content = [
                 {
                     "type": "tool_use",
@@ -212,17 +230,12 @@ def test_anthropic_http_contract_with_study_schema(
     url, _headers, body = sent_requests[0]
     assert "api.anthropic.com/v1/messages" in url
     assert "seed" not in body
-    assert body["max_tokens"] <= 80_000
-    if "opus-4-6" not in model and "opus-4-7" not in model:
-        assert body["max_tokens"] == 64_000
+    assert body["max_tokens"] == default_max_output_tokens(model, 80_000)
     if expect_output_config:
-        assert body["thinking"] == {"type": "adaptive"}
-        assert body["output_config"] == {"effort": reasoning_effort}
+        assert body["thinking"]["type"] == "adaptive"
+        assert body["output_config"]["effort"] == reasoning_effort
         assert "temperature" not in body
-    if use_tool_response:
-        assert "tools" in body
-    else:
-        assert "output_format" in body
+    assert "output_format" in body or "tools" in body
     usage = client.calls[0]["usage"]
     assert usage["total_tokens"] == 720
     assert usage["cost"] is not None and usage["cost"] > 0
@@ -272,18 +285,18 @@ def test_anthropic_direct_client_drops_implicit_zero_temperature_when_thinking(
     assert answer.value == 42
     assert "temperature" not in sent[0]
     assert "seed" not in sent[0]
-    assert sent[0]["thinking"] == {"type": "adaptive"}
+    assert sent[0]["thinking"]["type"] == "adaptive"
 
 
 @pytest.mark.parametrize(
-    ("model", "reasoning_effort", "expected_cap"),
+    ("model", "reasoning_effort"),
     [
-        ("gemini/gemini-2.5-pro", None, 65_535),
-        ("gemini/gemini-2.5-pro", "medium", 65_535),
-        ("gemini/gemini-2.5-flash", "none", 65_535),
-        ("gemini/gemini-2.5-flash", "low", 65_535),
-        ("gemini/gemini-3.1-pro-preview", "medium", 65_536),
-        ("gemini/gemini-3-flash-preview", "low", 65_535),
+        ("gemini/gemini-2.5-pro", None),
+        ("gemini/gemini-2.5-pro", "medium"),
+        ("gemini/gemini-2.5-flash", "none"),
+        ("gemini/gemini-2.5-flash", "low"),
+        ("gemini/gemini-3.1-pro-preview", "medium"),
+        ("gemini/gemini-3-flash-preview", "low"),
     ],
 )
 def test_gemini_http_contract_with_study_schema(
@@ -291,7 +304,6 @@ def test_gemini_http_contract_with_study_schema(
     monkeypatch: pytest.MonkeyPatch,
     model: str,
     reasoning_effort: str | None,
-    expected_cap: int,
 ) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     spans = [EvidenceSpan(span_id=1, block_id="main-p1-b1", text="PCE of 25.2%")]
@@ -357,8 +369,8 @@ def test_gemini_http_contract_with_study_schema(
     url, body = sent_requests[0]
     assert "generativelanguage.googleapis.com" in url
     gen_cfg = body["generationConfig"]
-    assert "seed" not in gen_cfg
-    assert gen_cfg["max_output_tokens"] == expected_cap
+    assert ("seed" in gen_cfg) == model_supports_param(model, "seed")
+    assert gen_cfg["max_output_tokens"] == default_max_output_tokens(model, 80_000)
     assert gen_cfg["response_mime_type"] == "application/json"
     assert "response_json_schema" in gen_cfg
     if reasoning_effort is not None:

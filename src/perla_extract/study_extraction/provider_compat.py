@@ -294,7 +294,7 @@ def extract_raw_json_content(message: object) -> object:
     return content
 
 
-def parse_json_content(content: object) -> object:
+def parse_json_content(content: object) -> Any:
     """Parse structured JSON from raw text (tolerating a single Markdown JSON fence)."""
 
     if isinstance(content, dict):
