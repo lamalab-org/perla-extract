@@ -28,7 +28,8 @@ file. Provider credentials are consumed by LiteLLM and are not written to
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--parser [docling|pymupdf]` | `docling` | Explicit parser backend |
+| `--parser [docling|pymupdf|vlm]` | `docling` | Explicit parser backend (`vlm` transcribes page images, tables, and figures via LiteLLM) |
+| `--vlm-parser-model TEXT` | `openai/gpt-5-mini` | Vision model used when `--parser vlm` is selected |
 | `--claim-mode [auto|single|windowed]` | `auto` | One-call or windowed source-claim collection |
 | `--single-call-max-input-tokens INTEGER` | `90000` | Claim-input estimate at which auto mode uses windows |
 | `--claim-window-input-tokens INTEGER` | `60000` | Request budget used to size claim-reading windows |

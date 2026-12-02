@@ -1,4 +1,4 @@
-"""Tests for paired multi-arm comparison, non-inferiority screening, and Nature Energy campaign."""
+"""Tests for paired multi-arm comparison and TOML-driven in-process benchmarking."""
 
 import json
 import py_compile
@@ -7,15 +7,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from experiments.nature_energy.campaign import (
-    analyze_campaign,
-    default_cost_reduction_ladder,
-    plan_campaign,
-    plan_teacher_extraction,
-    promote_teacher_runs,
-    run_campaign,
-)
-from perla_extract.study_extraction.configuration import load_settings
+from perla_extract.study_extraction import benchmark
+from perla_extract.study_extraction.artifacts import write_json_atomic
 from perla_extract.study_extraction.evaluation import (
     EvaluationConfig,
     EvaluationReport,
@@ -36,6 +29,7 @@ from perla_extract.study_extraction.multi_arm_comparison import (
     compare_arms,
     export_source_data,
 )
+from perla_extract.study_extraction.run_artifacts import write_run_manifest
 
 EVIDENCE = [EvidenceCitation(block_id="b1", quote="reported")]
 
@@ -114,33 +108,32 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
     wrong = _study(19.0)
 
     arm_reports: dict[str, dict[str, list[EvaluationReport]]] = {
-        "frontier": {},
-        "hybrid": {},
-        "weak": {},
+        "gpt54_2pass": {},
+        "hybrid_reader": {},
+        "weak_arm": {},
     }
     for idx in range(6):
         pid = f"paper-{idx}"
-        # Two repeats per paper verify within-paper averaging
-        arm_reports["frontier"][pid] = [
+        arm_reports["gpt54_2pass"][pid] = [
             evaluate_study(truth, truth, run_efficiency=_eff(1.50, 180_000)),
             evaluate_study(truth, truth, run_efficiency=_eff(1.50, 180_000)),
         ]
-        arm_reports["hybrid"][pid] = [
+        arm_reports["hybrid_reader"][pid] = [
             evaluate_study(truth, truth, run_efficiency=_eff(0.30, 85_000)),
             evaluate_study(truth, truth, run_efficiency=_eff(0.30, 85_000)),
         ]
-        arm_reports["weak"][pid] = [
+        arm_reports["weak_arm"][pid] = [
             evaluate_study(truth, wrong, run_efficiency=_eff(0.10, 60_000)),
             evaluate_study(truth, wrong, run_efficiency=_eff(0.10, 60_000)),
         ]
 
     result = compare_arms(
         arm_reports,
-        baseline_arm_id="frontier",
+        baseline_arm_id="gpt54_2pass",
         arm_labels={
-            "frontier": "Frontier Teacher",
-            "hybrid": "Hybrid Cheap Reader",
-            "weak": "Weak Baseline",
+            "gpt54_2pass": "GPT-5.4 (2-pass)",
+            "hybrid_reader": "Hybrid Reader",
+            "weak_arm": "Weak Arm",
         },
         margin_macro_f1=0.01,
         bootstrap_samples=500,
@@ -148,13 +141,13 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
         seed=7,
     )
     by_id = {arm.arm_id: arm for arm in result.arms}
-    assert by_id["frontier"].non_inferiority_verdict == "baseline"
-    assert by_id["hybrid"].non_inferiority_verdict == "pass"
-    assert by_id["hybrid"].pareto_optimal is True
-    assert by_id["frontier"].pareto_optimal is False
-    assert by_id["hybrid"].cost_reduction_pct == pytest.approx(80.0)
-    assert by_id["weak"].non_inferiority_verdict == "fail"
-    weak_err = by_id["weak"].error_decomposition
+    assert by_id["gpt54_2pass"].non_inferiority_verdict == "baseline"
+    assert by_id["hybrid_reader"].non_inferiority_verdict == "pass"
+    assert by_id["hybrid_reader"].pareto_optimal is True
+    assert by_id["gpt54_2pass"].pareto_optimal is False
+    assert by_id["hybrid_reader"].cost_reduction_pct == pytest.approx(80.0)
+    assert by_id["weak_arm"].non_inferiority_verdict == "fail"
+    weak_err = by_id["weak_arm"].error_decomposition
     assert weak_err.missing_or_value_errors == 6
     assert (
         weak_err.strict_matched
@@ -163,7 +156,6 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
         == weak_err.truth_facts
     )
 
-    # Verify compare_arms rejects incompatible truth or config across arms
     bad_config_rep = evaluate_study(
         truth, truth, config=EvaluationConfig(numeric_relative_tolerance=1e-3)
     )
@@ -188,7 +180,6 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
             permutation_samples=10,
         )
 
-    # Verify incomplete cost accounting withholds cost_reduction and Pareto claims
     incomplete_eff = _eff(0.05, 50_000).model_copy(
         update={"cost_tracking_complete": False}
     )
@@ -223,8 +214,8 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
         assert path.exists() and path.stat().st_size > 0
 
 
-def test_campaign_promote_teacher_blocks_leakage_and_passes_perla_evaluate(
-    tmp_path: Path,
+def test_toml_benchmark_promote_teacher_and_inprocess_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pdf_a = tmp_path / "dev_paper_a.pdf"
     pdf_a.write_bytes(b"%PDF-1.4 dev paper a")
@@ -233,13 +224,13 @@ def test_campaign_promote_teacher_blocks_leakage_and_passes_perla_evaluate(
     (teacher_runs / "dev-paper-a" / "extraction.json").write_text(
         _study(23.1).model_dump_json(), encoding="utf-8"
     )
-    cohort_file = tmp_path / "raw_dev_cohort.json"
-    cohort_file.write_text(
-        json.dumps([{"paper_id": "dev-paper-a", "pdf": str(pdf_a)}]),
+    cohort_toml = tmp_path / "raw_dev.toml"
+    cohort_toml.write_text(
+        f'[[papers]]\npaper_id = "dev-paper-a"\npdf = {json.dumps(pdf_a.name)}\n',
         encoding="utf-8",
     )
 
-    # First verify leakage guard rejects overlap with the 15-paper held-out human test manifest
+    # Leakage guard rejects overlap with the held-out human test manifest
     fake_manifest = tmp_path / "human_test_15.json"
     fake_manifest.write_text(
         json.dumps(
@@ -255,48 +246,30 @@ def test_campaign_promote_teacher_blocks_leakage_and_passes_perla_evaluate(
         ),
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="overlaps with the 15-paper held-out"):
-        plan_teacher_extraction(
-            cohort_file,
-            tmp_path / "teacher_blocked",
-            human_test_manifest=fake_manifest,
-        )
-    with pytest.raises(ValueError, match="overlaps with the 15-paper held-out"):
-        promote_teacher_runs(
+    with pytest.raises(ValueError, match="overlaps with the held-out human test set"):
+        benchmark.promote_teacher_runs(
             teacher_runs,
-            cohort_file,
-            tmp_path / "frontier_dev_blocked",
-            human_test_manifest=fake_manifest,
+            cohort_toml,
+            tmp_path / "blocked_dev",
+            heldout_manifest=fake_manifest,
             require_verified=False,
         )
 
-    # Now plan teacher and promote with a disjoint held-out test set
+    # Promote with a disjoint held-out set and verify perla-evaluate accepts it strictly
     empty_manifest = tmp_path / "empty_test.json"
     empty_manifest.write_text(json.dumps({"papers": []}), encoding="utf-8")
-    teacher_plan = plan_teacher_extraction(
-        cohort_file,
-        tmp_path / "teacher_ok",
-        human_test_manifest=empty_manifest,
-    )
-    assert teacher_plan["paper_count"] == 1
-    assert (tmp_path / "teacher_ok" / "extract_teacher.sh").exists()
-    # Verify generated TOML parses cleanly through load_settings
-    teacher_cfg = load_settings(Path(str(teacher_plan["jobs"][0]["config_path"])))
-    assert teacher_cfg["claim_recall_passes"] == 3
-
-    summary = promote_teacher_runs(
+    summary = benchmark.promote_teacher_runs(
         teacher_runs,
-        cohort_file,
-        tmp_path / "frontier_dev",
-        human_test_manifest=empty_manifest,
+        cohort_toml,
+        tmp_path / "teacher_dev",
+        heldout_manifest=empty_manifest,
         require_verified=False,
     )
     assert summary["paper_count"] == 1
-    dev_cohort = Path(str(summary["dev_cohort_path"]))
-    assert dev_cohort.exists()
+    papers_toml = Path(str(summary["papers_toml"]))
+    assert papers_toml.is_file()
 
-    # End-to-end check: promoted frontier_dev directory passes perla-evaluate CLI strictly
-    promoted_item_dir = tmp_path / "frontier_dev" / "dev-paper-a"
+    promoted_dir = tmp_path / "teacher_dev" / "dev-paper-a"
     pred_json = tmp_path / "pred.json"
     pred_json.write_text(_study(23.1).model_dump_json(), encoding="utf-8")
     cli_eval_out = tmp_path / "cli_eval.json"
@@ -304,7 +277,7 @@ def test_campaign_promote_teacher_blocks_leakage_and_passes_perla_evaluate(
         evaluate_cli_main,
         [
             "--truth",
-            str(promoted_item_dir),
+            str(promoted_dir),
             "--prediction",
             str(pred_json),
             "--output",
@@ -317,110 +290,98 @@ def test_campaign_promote_teacher_blocks_leakage_and_passes_perla_evaluate(
         cli_eval_out.read_text(encoding="utf-8")
     )
     assert cli_report.benchmark is not None
-    assert cli_report.benchmark.split == "frontier_dev"
+    assert cli_report.benchmark.split == "teacher_dev"
     assert cli_report.core_facts.micro.f1 == 1.0
 
-    # Plan a full dev campaign and validate every generated TOML arm config
-    arms = default_cost_reduction_ladder()
-    plan = plan_campaign(
-        dev_cohort,
-        tmp_path / "dev_campaign",
-        stage="frontier_dev",
-        arms=arms,
-        frontier_model="openai/gpt-5.4",
-        cheap_model="openai/gpt-5-mini",
-    )
-    assert len(plan["jobs"]) == len(arms)
-    for job in plan["jobs"]:
-        cfg = load_settings(Path(str(job["config_path"])))
-        assert "deployments" in cfg
-    assert (tmp_path / "dev_campaign" / "extract.sh").exists()
-    assert (tmp_path / "dev_campaign" / "score.sh").exists()
+    # Write ONE TOML multi-arm sweep with explicit model/stage configs (zero JSON plans!)
+    sweep_toml = tmp_path / "sweep.toml"
+    sweep_toml.write_text(
+        f"""
+output = "sweep_out"
+baseline = "gpt54_2pass"
+repeats = 1
+order_seed = 7
 
-    # Write evaluation.json for each planned job and run analyze_campaign
-    truth = _study(23.1)
-    for job in plan["jobs"]:
-        eval_path = Path(str(job["evaluation_path"]))
-        eval_path.parent.mkdir(parents=True, exist_ok=True)
-        cost = 1.4 if job["arm_id"] == "frontier_teacher" else 0.9
-        rep = evaluate_study(truth, truth, run_efficiency=_eff(cost, 120_000))
-        eval_path.write_text(rep.model_dump_json(), encoding="utf-8")
+[extraction]
+parser = "pymupdf"
 
-    exported = analyze_campaign(
-        tmp_path / "dev_campaign" / "campaign_plan.json",
-        tmp_path / "analyzed_out",
-        bootstrap_samples=100,
-        permutation_samples=200,
-    )
-    assert (exported["arm_summary"]).exists()
+[stages.default]
+model = "openai/gpt-5.4"
 
-    # Verify lama-aesthetics Matplotlib script compiles cleanly
-    py_compile.compile(
-        "experiments/nature_energy/plot_perla_figures.py", doraise=True
-    )
+[arms.gpt54_2pass]
+label = "GPT-5.4 (2-pass)"
+claim_recall_passes = 2
+distill_backmatter = false
 
+[arms.hybrid_reader]
+label = "GPT-5-mini Reader + GPT-5.4 Asm."
+claim_recall_passes = 1
+distill_backmatter = true
+adaptive_refinement = true
 
-def test_run_campaign_supports_parallel_limit_and_resume(tmp_path: Path) -> None:
-    import sys
+[arms.hybrid_reader.stages.read]
+model = "openai/gpt-5-mini"
 
-    run_a = tmp_path / "runs" / "a"
-    run_b = tmp_path / "runs" / "b"
-    eval_a = run_a / "evaluation.json"
-    eval_b = run_b / "evaluation.json"
-    make_done = (
-        "import json, pathlib, sys; "
-        "d = pathlib.Path(sys.argv[1]); d.mkdir(parents=True, exist_ok=True); "
-        "(d / 'extraction.json').write_text('{}'); "
-        "(d / 'report.json').write_text(json.dumps({'status': 'complete'}))"
-    )
-    make_score = (
-        "import pathlib, sys; "
-        "p = pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True, exist_ok=True); "
-        "p.write_text('{}')"
-    )
-    plan_path = tmp_path / "campaign_plan.json"
-    plan_path.write_text(
-        json.dumps(
-            {
-                "jobs": [
-                    {
-                        "paper_id": "p1",
-                        "arm_id": "arm1",
-                        "repeat": 1,
-                        "run_dir": str(run_a),
-                        "evaluation_path": str(eval_a),
-                        "extract": [sys.executable, "-c", make_done, str(run_a)],
-                        "score": [sys.executable, "-c", make_score, str(eval_a)],
-                    },
-                    {
-                        "paper_id": "p2",
-                        "arm_id": "arm1",
-                        "repeat": 1,
-                        "run_dir": str(run_b),
-                        "evaluation_path": str(eval_b),
-                        "extract": [sys.executable, "-c", make_done, str(run_b)],
-                        "score": [sys.executable, "-c", make_score, str(eval_b)],
-                    },
-                ]
-            }
-        ),
+{papers_toml.read_text(encoding="utf-8")}
+""",
         encoding="utf-8",
     )
 
-    # 1. Pilot with limit=1 executes only the first job
-    pilot = run_campaign(plan_path, phase="both", workers=1, resume=True, limit=1)
-    assert pilot["steps"]["extract"]["succeeded"] == 1
-    assert pilot["steps"]["score"]["succeeded"] == 1
-    assert (run_a / "extraction.json").exists() and not (
-        run_b / "extraction.json"
-    ).exists()
+    # 1. Check via Cyclopts CLI without invoking any model
+    called_configs: list[object] = []
 
-    # 2. Full resumed run skips p1 and runs only p2 in parallel
-    resumed = run_campaign(plan_path, phase="both", workers=2, resume=True)
-    assert resumed["steps"]["extract"]["skipped"] == 1
-    assert resumed["steps"]["extract"]["succeeded"] == 1
-    assert resumed["steps"]["extract"]["failed"] == 0
-    assert resumed["steps"]["score"]["skipped"] == 1
-    assert resumed["steps"]["score"]["succeeded"] == 1
-    assert (run_b / "evaluation.json").exists()
-    assert (tmp_path / "run_status_both.json").exists()
+    def fake_extract(config):
+        called_configs.append(config)
+        out = config.output_dir
+        out.mkdir(parents=True, exist_ok=True)
+        cost = 1.4 if "gpt54_2pass" in str(out) else 0.45
+        write_json_atomic(out / "extraction.json", _study(23.1).model_dump(mode="json"))
+        write_json_atomic(out / "document.json", {"blocks": []})
+        write_json_atomic(
+            out / "run_configuration.json",
+            {"scientific_settings": config.scientific_settings()},
+        )
+        report = {
+            "status": "complete",
+            "errors": [],
+            "elapsed_seconds": 12.0,
+            "usage": {
+                "live_calls": 3,
+                "cache_hits": 0,
+                "prompt_tokens": 80_000,
+                "completion_tokens": 10_000,
+                "total_tokens": 90_000,
+                "cost": cost,
+            },
+            "budget": {"provider_requests": 3, "cost_tracking_complete": True},
+        }
+        write_json_atomic(out / "report.json", report)
+        write_run_manifest(out)
+        return report
+
+    monkeypatch.setattr(benchmark, "run_extraction", fake_extract)
+
+    benchmark.app(
+        ["run", str(sweep_toml), "--check"],
+        result_action="return_value",
+        exit_on_error=False,
+    )
+    assert called_configs == []
+
+    # 2. Pilot with --limit 1 runs exactly 1 job
+    pilot = benchmark.run_benchmark(sweep_toml, workers=1, resume=True, limit=1)
+    assert pilot["status"] == "complete"
+    assert pilot["total_jobs"] == 1
+    assert len(called_configs) == 1
+
+    # 3. Full resumed run skips the completed pilot job, finishes the 2nd arm, and exports CSVs
+    full = benchmark.run_benchmark(
+        sweep_toml, workers=2, resume=True, bootstrap_samples=100
+    )
+    assert full["status"] == "complete"
+    assert len(called_configs) == 2
+    assert Path(str(full["analysis"]["arm_summary"])).is_file()
+
+    # Verify Cyclopts plotting & offline audit scripts compile cleanly
+    py_compile.compile("experiments/benchmark/plot.py", doraise=True)
+    py_compile.compile("experiments/benchmark/offline_audit.py", doraise=True)

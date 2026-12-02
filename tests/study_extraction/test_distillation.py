@@ -174,7 +174,7 @@ def test_distill_handles_pymupdf_blocks_without_section_paths() -> None:
     blocks = [
         _block("p1", "Introduction and Results showing 23.4% PCE."),
         _block("p2", "References"),
-        _block("p3", "[1] Smith, J. et al. Nature Energy 8, 100 (2023)."),
+        _block("p3", "[1] Smith, J. et al. J. Photovoltaics 8, 100 (2023)."),
         _block("p4", "Methods"),
         _block("p5", "Spin coating at 4000 rpm for 30 s."),
         _block("p6", "Competing interests"),

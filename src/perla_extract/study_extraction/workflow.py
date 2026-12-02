@@ -383,6 +383,7 @@ def _prepare_source(
             config.pdf,
             config.supplement,
             parser=config.parser,
+            vlm_model=config.vlm_parser_model,
             cache_dir=config.document_cache_dir,
             refresh_cache=config.refresh_document_cache,
             heartbeat_seconds=config.heartbeat_seconds,

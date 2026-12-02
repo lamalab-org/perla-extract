@@ -1,9 +1,9 @@
-"""Publication figures styled with ``lamalab-org/lama-aesthetics``.
+"""Publication figures styled with ``lamalab-org/lama-aesthetics`` (Cyclopts CLI).
 
 Uses ``lama_aesthetics.get_style("main")`` (CMU Sans Serif, Tufte-style open
 frames, inward ticks, frameless legends, and the native LamaLab color cycle),
 column-width constants (``ONE_COL_WIDTH`` / ``TWO_COL_WIDTH``), ``range_frame``,
-and ``ylabel_top`` across four multi-panel Nature Energy figures:
+and ``ylabel_top`` across four multi-panel benchmark figures:
 
 - **Fig. 1**: Side-by-side 4-group Precision & Recall polar radar charts.
 - **Fig. 2**: Per-paper violin + strip distributions of core-fact macro F1 and
@@ -11,18 +11,19 @@ and ``ylabel_top`` across four multi-panel Nature Energy figures:
 - **Fig. 3**: Cost–Quality Pareto frontier + lossless structural back-matter
   distillation reduction.
 - **Fig. 4**: Strict vs. value-recovery F1, error-mode decomposition, and
-  OCR/unit canonicalization audit.
+  unit/OCR canonicalization audit.
 
 Install plotting extras via ``pip install -e '.[analysis]'`` (or ``uv sync --extra analysis``).
 """
 
 from __future__ import annotations
 
-import argparse
 import csv
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+import cyclopts
 
 GROUP_ORDER: tuple[str, ...] = (
     "performance",
@@ -536,8 +537,6 @@ def plot_fig4_scorer_and_errors(
     ] or audit_rows
     labels_map = {
         "pint_canonical_unit_coverage": "Pint canonical\nunits",
-        "jv_physics_clean_rate": "J–V physics\nclean rate",
-        "jv_swap_detection_rate": "J–V swap\ndetection",
     }
     cx = np.arange(len(audit_filtered))
     bar_w = 0.34
@@ -548,7 +547,7 @@ def plot_fig4_scorer_and_errors(
         cx + bar_w / 2,
         after,
         bar_w,
-        label="With OCR & physics",
+        label="Upgraded",
         color=_arm_color(palette, 2),
     )
     for i, (a_val, row) in enumerate(zip(after, audit_filtered)):
@@ -582,10 +581,10 @@ def generate_all_figures(
     output_dir: Path,
     *,
     arms_dir: Path | None = None,
-    style: str = "main",
+    style: Literal["main", "presentation", "dark"] = "main",
     margin_f1: float = 0.015,
 ) -> list[Path]:
-    """Render all four Nature Energy figures using ``lama-aesthetics``."""
+    """Render all four publication figures using ``lama-aesthetics``."""
 
     try:
         import lama_aesthetics
@@ -605,8 +604,8 @@ def generate_all_figures(
     required = resolved_arms / "arm_summary.csv"
     if not required.exists():
         raise FileNotFoundError(
-            f"Missing {required}. Run `campaign.py analyze` on scored live extraction "
-            "runs before rendering multi-arm model comparison figures."
+            f"Missing {required}. Run `perla-benchmark run <study.toml>` on scored "
+            "extraction runs before rendering multi-arm comparison figures."
         )
     written: list[Path] = []
     written.extend(
@@ -654,44 +653,30 @@ def generate_all_figures(
     return written
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Render LamaLab-styled Nature Energy figures from live Source Data CSVs."
-    )
-    parser.add_argument(
-        "--data-dir",
-        type=Path,
-        default=Path("experiments/nature_energy/data"),
-        help="Directory holding distillation_study.csv and scorer_upgrade_audit.csv.",
-    )
-    parser.add_argument(
-        "--arms-dir",
-        type=Path,
-        default=None,
-        help="Directory written by `campaign.py analyze` (arm_summary.csv, group_radar_metrics.csv, etc.).",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=Path("experiments/nature_energy/figures"),
-    )
-    parser.add_argument(
-        "--style",
-        choices=("main", "presentation", "dark"),
-        default="main",
-        help="lama-aesthetics style sheet to apply.",
-    )
-    parser.add_argument("--margin-f1", type=float, default=0.015)
-    args = parser.parse_args()
+app = cyclopts.App(
+    name="plot-benchmark",
+    help="Render LamaLab-styled publication figures from real benchmark Source Data CSVs.",
+)
+
+
+@app.default
+def main(
+    *,
+    data_dir: Path = Path("experiments/benchmark/data"),
+    arms_dir: Path | None = None,
+    output_dir: Path = Path("experiments/benchmark/figures"),
+    style: Literal["main", "presentation", "dark"] = "main",
+    margin_f1: float = 0.015,
+) -> None:
     written = generate_all_figures(
-        args.data_dir,
-        args.output_dir,
-        arms_dir=args.arms_dir,
-        style=args.style,
-        margin_f1=args.margin_f1,
+        data_dir,
+        output_dir,
+        arms_dir=arms_dir,
+        style=style,
+        margin_f1=margin_f1,
     )
-    print(f"Wrote {len(written)} figure files to {args.output_dir}")
+    print(f"Wrote {len(written)} figure files to {output_dir}")
 
 
 if __name__ == "__main__":
-    main()
+    app()

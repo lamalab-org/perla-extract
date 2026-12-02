@@ -1,18 +1,13 @@
-"""Real, zero-API-cost empirical audits on the 15 deeply reviewed test papers & cached PDFs.
+"""Zero-API-cost offline empirical audits on the 15 deeply reviewed test papers & cached PDFs.
 
-Produces strictly empirical, reproducible Nature Energy Source Data CSVs in
-``experiments/nature_energy/data/`` (no synthetic model predictions or placeholder
-costs):
-1. ``human_test_15_corpus_profile.csv``: exact per-paper inventory & core-fact
-   counts across the 15 deeply expert-reviewed test studies.
-2. ``scorer_upgrade_audit.csv``: exact before-vs-after Pint canonical unit
-   coverage (OCR typography normalization) across the 15 deeply reviewed test
-   papers and all 30 ``v2`` studies.
-3. ``distillation_study.csv``: lossless structural back-matter distillation
-   measured on the distinct real parsed papers in ``.perla-cache/documents/``.
-4. ``jv_audit_validation.csv``: deterministic J–V physics consistency check across
-   the 15 deeply reviewed test studies (0% false positives on real J–V records +
-   detection rate on injected +3.5 pp PCE attribution swaps).
+Writes strictly empirical Source Data CSVs (no synthetic model outputs):
+1. ``human_test_15_corpus_profile.csv``: per-paper inventory & core-fact counts.
+2. ``scorer_upgrade_audit.csv``: before-vs-after Pint canonical unit coverage
+   across the 15 deeply reviewed test papers and all 30 ``v2`` studies.
+3. ``distillation_study.csv``: lossless structural back-matter distillation on
+   distinct cached parsed papers in ``.perla-cache/documents/``.
+4. ``jv_audit_validation.csv``: deterministic J–V physics consistency on clean
+   15-paper test truth vs. injected +3.5 pp PCE attribution swaps.
 """
 
 from __future__ import annotations
@@ -23,6 +18,8 @@ import math
 import re
 import time
 from pathlib import Path
+
+import cyclopts
 
 from perla_extract.study_extraction.distillation import (
     audit_jv_consistency,
@@ -44,11 +41,11 @@ from perla_extract.study_extraction.units import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HUMAN_TEST_15_MANIFEST = (
-    REPO_ROOT / "experiments/nature_energy/cohorts/human_reviewed_15_test.json"
+    REPO_ROOT / "experiments/benchmark/cohorts/human_reviewed_15_test.json"
 )
 V2_ROOT = REPO_ROOT / "data/study_extraction/ground_truth/v2/dev"
 DOC_CACHE = REPO_ROOT / ".perla-cache/documents"
-DEFAULT_OUT = REPO_ROOT / "experiments/nature_energy/data"
+DEFAULT_OUT = REPO_ROOT / "experiments/benchmark/data"
 
 
 def _write_csv(path: Path, rows: list[dict[str, object]]) -> Path:
@@ -99,7 +96,7 @@ def load_v2_all_30(v2_root: Path = V2_ROOT) -> list[tuple[str, StudyExtraction]]
 
 
 def _legacy_canonical_unit_ok(value: ReportedValue) -> bool:
-    """Pre-OCR-normalization Pint check for empirical before/after diff."""
+    """Pre-upgrade Pint unit parser check for empirical before/after diff."""
 
     from tokenize import TokenError
 
@@ -317,32 +314,32 @@ def run_jv_audit_validation(
     }
 
 
-def main() -> None:
-    out_dir = DEFAULT_OUT
-    out_dir.mkdir(parents=True, exist_ok=True)
+app = cyclopts.App(
+    name="offline-audit",
+    help="Run zero-API-cost offline empirical audits on the 15 human test papers and cached parses.",
+)
 
+
+@app.default
+def main(*, output: Path = DEFAULT_OUT) -> None:
+    output.mkdir(parents=True, exist_ok=True)
     test_15 = load_human_test_15()
     all_30 = load_v2_all_30()
     print(f"Loaded {len(test_15)} deeply expert-reviewed human test studies")
 
     prof_15, audit_15, sum_15 = _audit_corpus("human_test_15", test_15)
     _, audit_30, sum_30 = _audit_corpus("v2_all_30", all_30)
-    _write_csv(out_dir / "human_test_15_corpus_profile.csv", prof_15)
-    _write_csv(out_dir / "scorer_upgrade_audit.csv", [*audit_15, *audit_30])
+    _write_csv(output / "human_test_15_corpus_profile.csv", prof_15)
+    _write_csv(output / "scorer_upgrade_audit.csv", [*audit_15, *audit_30])
     print("Human-test-15 audit:", json.dumps(sum_15, indent=2))
     print("All-30 v2 audit:", json.dumps(sum_30, indent=2))
 
-    distill_rows = run_distillation_study(out_dir)
-    print(
-        f"Distillation study completed on {len(distill_rows)} distinct real parsed documents"
-    )
+    distill_rows = run_distillation_study(output)
+    print(f"Distillation study completed on {len(distill_rows)} distinct parsed documents")
 
-    jv_summary = run_jv_audit_validation(test_15, out_dir)
-    print(
-        "J-V consistency validation (human_test_15):",
-        json.dumps(jv_summary, indent=2),
-    )
+    jv_summary = run_jv_audit_validation(test_15, output)
+    print("J-V consistency validation (human_test_15):", json.dumps(jv_summary, indent=2))
 
 
 if __name__ == "__main__":
-    main()
+    app()

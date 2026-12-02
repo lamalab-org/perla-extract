@@ -1,0 +1,80 @@
+# Multi-arm benchmark configuration (no intermediate plan JSON or role classes).
+# Edit models, parsers, and flags directly per arm, then run:
+#   perla-benchmark run experiments/benchmark/example_sweep.toml --check
+#   perla-benchmark run experiments/benchmark/example_sweep.toml --limit 1 --workers 1
+#   perla-benchmark run experiments/benchmark/example_sweep.toml --workers 4 --resume
+
+output = "runs/dev_sweep"
+baseline = "gpt54_2pass"
+repeats = 1
+order_seed = 42
+
+[extraction]
+parser = "docling"
+claim_mode = "auto"
+use_targeted_repair = true
+use_enrichment = true
+max_model_calls = 16
+max_cost_usd = 5.0
+
+[stages.default]
+model = "openai/gpt-5.4"
+
+# --- Explicit named arms (declare exact stage deployments & levers directly) ---
+
+[arms.gpt54_2pass]
+label = "GPT-5.4 (2-pass + refine)"
+claim_recall_passes = 2
+distill_backmatter = false
+adaptive_refinement = false
+
+[arms.gpt54_distilled]
+label = "GPT-5.4 + Back-Matter Distill"
+claim_recall_passes = 2
+distill_backmatter = true
+adaptive_refinement = false
+
+[arms.gpt54_1pass_adaptive]
+label = "GPT-5.4 (1-pass + adaptive refine)"
+claim_recall_passes = 1
+distill_backmatter = true
+adaptive_refinement = true
+
+[arms.gpt5mini_reader_gpt54_asm]
+label = "GPT-5-mini Reader + GPT-5.4 Asm."
+claim_recall_passes = 1
+distill_backmatter = true
+adaptive_refinement = true
+
+[arms.gpt5mini_reader_gpt54_asm.stages.read]
+model = "openai/gpt-5-mini"
+
+[arms.gpt5mini_reader_gpt54_asm.stages.repair]
+model = "openai/gpt-5-mini"
+
+[arms.gpt5mini_reader_gpt54_asm.stages.enrich]
+model = "openai/gpt-5-mini"
+
+[arms.gpt54_vlm_parser]
+label = "GPT-5.4 + VLM Parser (1-pass + adaptive)"
+parser = "vlm"
+vlm_parser_model = "openai/gpt-5-mini"
+claim_recall_passes = 1
+distill_backmatter = true
+adaptive_refinement = true
+
+[arms.gpt5mini_e2e]
+label = "GPT-5-mini End-to-End"
+claim_recall_passes = 1
+distill_backmatter = true
+adaptive_refinement = true
+
+[arms.gpt5mini_e2e.stages.default]
+model = "openai/gpt-5-mini"
+
+# --- Papers (paste generated [[papers]] entries from promote-teacher or human test) ---
+# [[papers]]
+# paper_id = "10.1002--adfm.201500335"
+# pdf = "/path/to/paper.pdf"
+# supplement = "/path/to/si.pdf"
+# reference = "../../data/study_extraction/ground_truth/v2/dev/10.1002--adfm.201500335"

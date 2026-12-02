@@ -146,6 +146,11 @@ OUTPUT_DIRECTORY = click.Path(path_type=Path, file_okay=False, resolve_path=True
     "--parser", type=click.Choice(available_parsers()), default=default("parser")
 )
 @click.option(
+    "--vlm-parser-model",
+    default=default("vlm_parser_model"),
+    help="Vision model used when --parser vlm is selected.",
+)
+@click.option(
     "--claim-mode",
     type=click.Choice(("auto", "single", "windowed")),
     default=default("claim_mode"),
