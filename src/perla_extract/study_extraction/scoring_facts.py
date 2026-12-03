@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from .identity_text import identity_text
 from .models import (
     DeviceFamily,
     IndividualDevice,
@@ -70,6 +71,7 @@ from .scoring_vocabulary import (
     material_name,
     material_role,
     material_stage,
+    processing_name,
     property_name,
     scientific_concept,
     scoped_property_name,
@@ -105,9 +107,9 @@ def scientific_descriptor(record: object) -> str | None:
             return "sample:" + code
         if record.subjects and all(has_subject_identity(s) for s in record.subjects):
             return None
-        return scientific_text(record.label)
+        return identity_text(record.label) or None
     if isinstance(record, StabilityTest) and record.device_id is None:
-        return scientific_text(record.specimen_label)
+        return identity_text(record.specimen_label) or None
     return None
 
 
@@ -946,7 +948,7 @@ class _FactProjector:
         context = FactContext.of(
             path,
             family_id=self.reference("device_families", record.family_id),
-            variant=record.variant,
+            variant=identity_text(record.variant) or None,
         )
         for j, value in enumerate(record.reported_properties):
             name = treatment_condition_name(value.name)
@@ -958,7 +960,7 @@ class _FactProjector:
                 "processing",
                 f"{path}/reported_properties/{j}",
                 owner,
-                "treatment:" + name if name is not None else property_name(value.name),
+                "treatment:" + name if name is not None else processing_name(value.name),
                 value,
                 value_context,
             )

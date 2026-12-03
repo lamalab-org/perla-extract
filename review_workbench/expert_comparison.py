@@ -1589,23 +1589,93 @@ class ComparisonService:
             for m, v in strengths.items()
         }
 
-    def admin_summary(self) -> dict[str, Any]:
-        """Return live unblinded study state, leaderboard, matrix, and timing diagnostics.
+    @staticmethod
+    def _wilson_ci(
+        successes: float, total: float, z: float = 1.959963984540054
+    ) -> list[float] | None:
+        """Compute a 95% Wilson score interval for a binomial proportion."""
+
+        if total <= 0:
+            return None
+        p = max(0.0, min(1.0, successes / total))
+        z2 = z * z
+        denom = 1.0 + z2 / total
+        center = (p + z2 / (2.0 * total)) / denom
+        half = (z / denom) * math.sqrt((p * (1.0 - p) + z2 / (4.0 * total)) / total)
+        return [round(max(0.0, center - half), 4), round(min(1.0, center + half), 4)]
+
+    @staticmethod
+    def _exact_binomial_two_sided_p(k: int, n: int) -> float | None:
+        """Exact two-sided binomial p-value for H0: P(left) = 0.5 (no SciPy needed)."""
+
+        if n <= 0:
+            return None
+        tail = min(k, n - k)
+        if tail * 2 == n:
+            return 1.0
+        # For large n (>1000) fall back to normal approximation with continuity correction.
+        if n > 1000:
+            z = (abs(k - 0.5 * n) - 0.5) / math.sqrt(0.25 * n)
+            return round(min(1.0, math.erfc(max(0.0, z) / math.sqrt(2.0))), 4)
+        prob = sum(math.comb(n, i) for i in range(tail + 1)) * (0.5**n)
+        return round(min(1.0, 2.0 * prob), 4)
+
+    @classmethod
+    def _bradley_terry_bootstrap_ci(
+        cls,
+        models: list[str],
+        outcomes: list[tuple[str, str, float]],
+        *,
+        n_boot: int = 300,
+        seed: int = 42,
+    ) -> dict[str, list[float] | None]:
+        """Percentile 95% bootstrap CIs on Bradley-Terry ratings via seeded resampling."""
+
+        if len(models) < 2 or len(outcomes) < 2:
+            return {m: None for m in models}
+        rng = random.Random(seed)
+        n = len(outcomes)
+        samples: dict[str, list[float]] = {m: [] for m in models}
+        for _ in range(n_boot):
+            boot_wins: dict[tuple[str, str], float] = {}
+            for _ in range(n):
+                a, b, score_a = outcomes[rng.randrange(n)]
+                boot_wins[(a, b)] = boot_wins.get((a, b), 0.0) + score_a
+                boot_wins[(b, a)] = boot_wins.get((b, a), 0.0) + (1.0 - score_a)
+            bt = cls._bradley_terry_scores(models, boot_wins)
+            for m in models:
+                samples[m].append(bt.get(m, 1000.0))
+        lo_idx = max(0, int(0.025 * (n_boot - 1)))
+        hi_idx = min(n_boot - 1, int(0.975 * (n_boot - 1)))
+        result: dict[str, list[float] | None] = {}
+        for m in models:
+            vals = sorted(samples[m])
+            result[m] = [round(vals[lo_idx], 1), round(vals[hi_idx], 1)]
+        return result
+
+    def admin_summary(self, *, min_seconds: float | None = None) -> dict[str, Any]:
+        """Return live unblinded study state, leaderboard, matrix, CIs, and bias diagnostics.
 
         Intended strictly for authenticated administrators; never exposed to blinded
-        public or assigned reviewers.
+        public or assigned reviewers. Optional ``min_seconds`` excludes fast clicks from
+        leaderboard/matrix/position-bias estimates for sensitivity analysis.
         """
 
         all_ids = self.storage.list_ids()
         model_stats: dict[str, dict[str, int]] = {}
-        pair_matrix: dict[tuple[str, str], dict[str, int]] = {}
+        pair_matrix: dict[tuple[str, str], dict[str, Any]] = {}
         pair_wins_bt: dict[tuple[str, str], float] = {}
+        bt_outcomes: list[tuple[str, str, float]] = []
         dimension_counts: dict[str, dict[str, int]] = {}
         participants: set[str] = set()
         background_counts: dict[str, int] = {}
         all_timings: list[float] = []
         fast_votes = 0
+        excluded_fast_votes = 0
         total_votes = 0
+        included_votes = 0
+        displayed_a_picks = 0
+        displayed_b_picks = 0
         public_count = 0
         comparison_rows: list[dict[str, Any]] = []
 
@@ -1630,25 +1700,45 @@ class ComparisonService:
             prefs = self.storage.list_preferences(comparison_id)
             comp_wins = {label_a: 0, label_b: 0, "tie": 0, "both_inadequate": 0, "cannot_judge": 0}
             comp_timings: list[float] = []
+            comp_included = 0
             last_voted: datetime | None = None
 
             for pref in prefs:
                 total_votes += 1
-                participants.add(pref.reviewer_id)
-                bg = pref.participant_background or "unspecified"
-                background_counts[bg] = background_counts.get(bg, 0) + 1
-                dur = (
+                dur: float | None = (
                     float(pref.elapsed_seconds)
                     if pref.elapsed_seconds is not None
                     else float(pref.active_seconds)
+                    if pref.active_seconds is not None
+                    else None
                 )
-                if dur > 0:
+                if dur is not None and dur >= 0.0:
                     all_timings.append(dur)
-                    comp_timings.append(dur)
                     if dur < 15.0:
                         fast_votes += 1
+                if (
+                    min_seconds is not None
+                    and min_seconds > 0.0
+                    and (dur is None or dur < min_seconds)
+                ):
+                    excluded_fast_votes += 1
+                    continue
+
+                included_votes += 1
+                comp_included += 1
+                participants.add(pref.reviewer_id)
+                bg = pref.participant_background or "unspecified"
+                background_counts[bg] = background_counts.get(bg, 0) + 1
+                if dur is not None and dur >= 0.0:
+                    comp_timings.append(dur)
                 if last_voted is None or pref.submitted_at > last_voted:
                     last_voted = pref.submitted_at
+
+                raw_overall = pref.preferences.overall_preference
+                if raw_overall == "A":
+                    displayed_a_picks += 1
+                elif raw_overall == "B":
+                    displayed_b_picks += 1
 
                 for dim, raw_choice in pref.preferences.model_dump().items():
                     if raw_choice is None:
@@ -1691,6 +1781,7 @@ class ComparisonService:
                     pair_wins_bt[(label_a, label_b)] = (
                         pair_wins_bt.get((label_a, label_b), 0.0) + 1.0
                     )
+                    bt_outcomes.append((label_a, label_b, 1.0))
                     if label_a == p_key[0]:
                         mat["left_wins"] += 1
                     else:
@@ -1701,6 +1792,7 @@ class ComparisonService:
                     pair_wins_bt[(label_b, label_a)] = (
                         pair_wins_bt.get((label_b, label_a), 0.0) + 1.0
                     )
+                    bt_outcomes.append((label_a, label_b, 0.0))
                     if label_b == p_key[0]:
                         mat["left_wins"] += 1
                     else:
@@ -1714,6 +1806,7 @@ class ComparisonService:
                     pair_wins_bt[(label_b, label_a)] = (
                         pair_wins_bt.get((label_b, label_a), 0.0) + 0.5
                     )
+                    bt_outcomes.append((label_a, label_b, 0.5))
                     mat["ties"] += 1
                 elif overall == "both_inadequate":
                     model_stats[label_a]["both_inadequate"] += 1
@@ -1737,7 +1830,7 @@ class ComparisonService:
                     "model_b": label_b,
                     "origin_a": source.candidates["A"].origin,
                     "origin_b": source.candidates["B"].origin,
-                    "vote_count": len(prefs),
+                    "vote_count": comp_included,
                     "wins_a": comp_wins.get(label_a, 0),
                     "wins_b": comp_wins.get(label_b, 0),
                     "ties": comp_wins.get("tie", 0),
@@ -1752,11 +1845,13 @@ class ComparisonService:
 
         models = sorted(model_stats)
         bt_scores = self._bradley_terry_scores(models, pair_wins_bt)
+        bt_cis = self._bradley_terry_bootstrap_ci(models, bt_outcomes)
         leaderboard: list[dict[str, Any]] = []
         for m in models:
             st = model_stats[m]
             decided = st["wins"] + st["losses"]
             win_rate = round(st["wins"] / decided, 4) if decided > 0 else None
+            win_rate_ci = self._wilson_ci(st["wins"], decided)
             non_loss_denom = decided + st["ties"]
             score_rate = (
                 round((st["wins"] + 0.5 * st["ties"]) / non_loss_denom, 4)
@@ -1769,8 +1864,10 @@ class ComparisonService:
                     **st,
                     "decided": decided,
                     "win_rate": win_rate,
+                    "win_rate_ci": win_rate_ci,
                     "score_rate": score_rate,
                     "bradley_terry": bt_scores.get(m, 1000.0),
+                    "bradley_terry_ci": bt_cis.get(m),
                 }
             )
         leaderboard.sort(
@@ -1781,13 +1878,42 @@ class ComparisonService:
             )
         )
 
+        matrix_rows: list[dict[str, Any]] = []
+        for mat in pair_matrix.values():
+            decided_pair = mat["left_wins"] + mat["right_wins"]
+            mat["left_win_rate"] = (
+                round(mat["left_wins"] / decided_pair, 4) if decided_pair > 0 else None
+            )
+            mat["left_win_rate_ci"] = self._wilson_ci(mat["left_wins"], decided_pair)
+            matrix_rows.append(mat)
+        matrix_rows.sort(
+            key=lambda row: (-row["total_votes"], row["left_model"], row["right_model"])
+        )
+
+        pos_decided = displayed_a_picks + displayed_b_picks
+        position_bias = {
+            "a_picks": displayed_a_picks,
+            "b_picks": displayed_b_picks,
+            "decided": pos_decided,
+            "a_rate": round(displayed_a_picks / pos_decided, 4)
+            if pos_decided > 0
+            else None,
+            "a_rate_ci": self._wilson_ci(displayed_a_picks, pos_decided),
+            "binomial_p": self._exact_binomial_two_sided_p(
+                displayed_a_picks, pos_decided
+            ),
+        }
+
         return {
             "generated_at": _now().isoformat(),
             "totals": {
                 "total_comparisons": len(all_ids),
                 "public_comparisons": public_count,
                 "voted_comparisons": sum(1 for r in comparison_rows if r["vote_count"] > 0),
-                "total_votes": total_votes,
+                "total_votes": included_votes,
+                "raw_total_votes": total_votes,
+                "excluded_fast_votes": excluded_fast_votes,
+                "min_seconds_filter": min_seconds,
                 "unique_participants": len(participants),
                 "median_elapsed_seconds": round(median(all_timings), 1)
                 if all_timings
@@ -1797,12 +1923,10 @@ class ComparisonService:
                 else None,
                 "fast_votes_under_15s": fast_votes,
             },
+            "position_bias": position_bias,
             "background_counts": background_counts,
             "leaderboard": leaderboard,
-            "pairwise_matrix": sorted(
-                pair_matrix.values(),
-                key=lambda row: (-row["total_votes"], row["left_model"], row["right_model"]),
-            ),
+            "pairwise_matrix": matrix_rows,
             "dimension_counts": dimension_counts,
             "comparisons": sorted(
                 comparison_rows,

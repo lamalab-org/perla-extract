@@ -1,4 +1,26 @@
-# Run with open models and trace decisions
+# Models, providers, and tracing
+
+PERLA routes all model calls through LiteLLM, supporting OpenAI, Anthropic, Google Gemini,
+OpenRouter, and OpenAI-compatible servers (such as Blablador or vLLM). Different extraction
+stages can use different deployments.
+
+## Anthropic and Gemini
+
+| Provider | Model prefix | Credential env var | Notes |
+| --- | --- | --- | --- |
+| OpenAI | `openai/<model>` | `OPENAI_API_KEY` | Native JSON schema, `reasoning_effort`, optional `service_tier = "flex"` |
+| Anthropic | `anthropic/<model>` | `ANTHROPIC_API_KEY` | `provider_compat.py` automatically handles Claude output-token caps, extended thinking / temperature rules, and tool-based or native structured outputs |
+| Google Gemini | `gemini/<model>` or `vertex_ai/<model>` | `GEMINI_API_KEY` | Automatically applies Gemini thinking budgets, output caps, and schema compatibility |
+| OpenRouter | `openrouter/<org>/<model>` | `OPENROUTER_API_KEY` | Sets `provider.require_parameters = true` and records served upstream provider |
+
+Example CLI calls:
+
+```bash
+perla-extract --pdf paper.pdf --model anthropic/claude-sonnet-4-6 --output-dir runs/claude
+perla-extract --pdf paper.pdf --model gemini/gemini-2.5-pro --output-dir runs/gemini
+```
+
+## Open and local models
 
 The extraction stages can use different LiteLLM deployments. Begin by testing a local
 reader against a fixed assembly model, then test assembly and revision separately.

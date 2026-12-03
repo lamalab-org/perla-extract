@@ -1485,7 +1485,13 @@ def make_handler(
                 if parts[:3] == ["api", "comparisons", "admin"]:
                     self.require_comparison_admin()
                     if parts == ["api", "comparisons", "admin", "summary"]:
-                        self.send_json(application.comparisons.admin_summary())
+                        raw_min = query.get("min_seconds", [None])[0]
+                        min_sec = float(raw_min) if raw_min not in (None, "") else None
+                        if min_sec is not None and min_sec < 0:
+                            raise ValueError("min_seconds must be >= 0")
+                        self.send_json(
+                            application.comparisons.admin_summary(min_seconds=min_sec)
+                        )
                         return
                     if len(parts) == 5 and parts[3] == "detail":
                         self.send_json(application.admin_comparison_detail(parts[4]))

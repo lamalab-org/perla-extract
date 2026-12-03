@@ -78,11 +78,12 @@ layer. See the [mixed-provider example](../workflows/open-models.md#configure-a-
 | `--timeout-seconds FLOAT` | `600` | Timeout for one live request |
 | `--heartbeat-seconds FLOAT` | `20` | Progress-log interval; `0` disables heartbeats |
 
-The model prefix selects a LiteLLM backend. For example, `openai/...` uses
-`OPENAI_API_KEY`, `openrouter/...` uses `OPENROUTER_API_KEY`, and `anthropic/...` uses
-`ANTHROPIC_API_KEY`. The default calls OpenAI directly without provider-specific client
-logic. All requests set seed `0`;
-reproducibility still depends on the selected provider and model version.
+The model prefix selects a LiteLLM backend: `openai/...` uses `OPENAI_API_KEY`,
+`anthropic/...` uses `ANTHROPIC_API_KEY`, `gemini/...` uses `GEMINI_API_KEY`, and
+`openrouter/...` uses `OPENROUTER_API_KEY`. Provider-specific output-token caps,
+thinking/temperature rules, and structured-output handling are normalized by
+`provider_compat.py`. All requests set seed `0` where supported; reproducibility still
+depends on the provider and model version.
 
 OpenRouter requests include `provider.require_parameters = true` so routing requires
 support for the requested schema and generation controls. A model without a compatible
@@ -122,8 +123,9 @@ This reapplies current deterministic evidence checks without contacting a model.
 Each run gets a fresh `revalidation-0001` (or next numbered) directory containing
 `validation.json`, `grounded_values.json`, and a derived report. The original sealed
 report and paid-work accounting remain unchanged.
-Requests contain parser-produced text and tables only. No option enables rendered-page
-or vision-model input in this workflow.
+With `--parser docling` or `--parser pymupdf`, extraction requests send parser-produced
+text and tables only; `--parser vlm` explicitly opts into page-image transcription via
+`--vlm-parser-model`.
 
 ## Evaluation
 
@@ -186,11 +188,26 @@ See [open models and tracing](../workflows/open-models.md) for a complete exampl
 Langfuse shows run and call summaries by default. Set `[tracing] capture_content = true`
 in the TOML to also upload full prompts, model responses and the final extraction.
 
-## Run an experiment
+## Multi-arm benchmarks (`perla-benchmark`)
 
 ```bash
-perla-experiment experiment.toml --check
-perla-experiment experiment.toml
+perla-benchmark run study.toml --check
+perla-benchmark run study.toml --workers 4
+perla-benchmark analyze study.toml
+perla-benchmark promote-teacher teacher_runs/ cohort.toml output_refs/
+```
+
+`perla-benchmark` runs multi-arm TOML studies in-process with parallel workers, safe
+resuming, reference `source_sha256` & duplicate-PDF verification, and paired statistical
+Source Data exports (`arm_summary.csv`, `paired_contrasts.csv`, `group_scores.csv`,
+`per_paper_scores.csv`). Live runs against `split = "test"` require `--allow-test-split`.
+See [Multi-arm benchmarks & ablations](../workflows/extraction-ablations.md).
+
+## Run a 2-arm experiment (`perla-experiment`)
+
+```bash
+perla-experiment my-experiment.toml --check
+perla-experiment my-experiment.toml
 ```
 
 The single TOML defines shared `[extraction]` settings, `[control]` and `[treatment]`

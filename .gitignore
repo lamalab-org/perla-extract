@@ -184,6 +184,7 @@ celerybeat.pid
 # Environments
 .env
 .env.local
+.env.vercel
 .venv
 .venv-scoring/
 env/

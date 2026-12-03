@@ -367,18 +367,33 @@ def _parse_pymupdf(path: Path, source: str) -> list[EvidenceBlock]:
     return _evidence_blocks_from_layout(_pymupdf_layout_items(path), source)
 
 
-def _docling_bbox(item: object) -> list[float] | None:
-    """Translate optional Docling provenance into the common rectangle representation.
+def _docling_bbox(item: object, document: object = None) -> list[float] | None:
+    """Return PDF points from the top-left corner, or ``None`` when unavailable.
 
-    Attribute access rather than concrete Docling classes keeps this narrow adapter
-    compatible across releases. Returning ``None`` is explicit: the caller can provide
-    deterministic ordering geometry without inventing source coordinates.
+    Docling provenance may use a bottom-left origin. Converting vertical coordinates
+    with that page's height preserves the rectangle's actual location instead of
+    mirroring it. Missing coordinates stay ``None`` rather than acquiring synthetic
+    placeholder rectangles.
     """
 
     provenance = getattr(item, "prov", None) or []
     if not provenance:
         return None
-    bbox = getattr(provenance[0], "bbox", None)
+    prov = provenance[0]
+    bbox = getattr(prov, "bbox", None)
+    if bbox is None:
+        return None
+    pages = getattr(document, "pages", None)
+    page_no = getattr(prov, "page_no", None)
+    page = pages.get(page_no) if isinstance(pages, dict) and page_no is not None else None
+    page_size = getattr(page, "size", None)
+    page_height = getattr(page_size, "height", None)
+    if (
+        page_height is not None
+        and hasattr(bbox, "to_top_left_origin")
+        and callable(bbox.to_top_left_origin)
+    ):
+        bbox = bbox.to_top_left_origin(page_height=page_height)
     values = [getattr(bbox, name, None) for name in ("l", "t", "r", "b")]
     return (
         [float(value) for value in values if value is not None]
@@ -614,12 +629,7 @@ def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
                 )
         if not text:
             continue
-        bbox = _docling_bbox(item) or [
-            0.0,
-            float(len(layout_items)),
-            0.0,
-            float(len(layout_items) + 1),
-        ]
+        bbox = _docling_bbox(item, document)
         layout_items.append(
             {
                 "page": max(1, page),
