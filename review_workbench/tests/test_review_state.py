@@ -108,3 +108,13 @@ const missing = review.relationshipChoices('family_id','individual_devices',trut
 assert.equal(missing.choices.at(-1).value, 'archived'); // Never silently clears an invalid link.
 assert.equal(truth.device_families.length, 2);
 """)
+
+
+def test_records_are_listed_by_type_and_keep_their_order_within_a_type():
+    run_javascript("""
+const entry = (kind, key) => ({kind, key});
+const linked = [entry('family','f1'), entry('device','d1'), entry('observation','o1'), entry('family','f2'), entry('device','d2'), entry('observation','o2')];
+const sorted = review.sortByType(linked, ['family', 'device', 'observation']);
+assert.deepEqual(sorted.map(item => item.key), ['f1','f2','d1','d2','o1','o2']);
+assert.equal(linked[1].key, 'd1'); // The input is left alone.
+""")

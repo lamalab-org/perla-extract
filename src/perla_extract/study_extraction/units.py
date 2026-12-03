@@ -105,6 +105,7 @@ mmHg = torr
 psi = 6894.757293168361 * pascal
 sun = 1000 * watt / meter ** 2
 sccm = 1e-6 * meter ** 3 / minute
+dpi = 1 / (0.0254 * meter)
 
 # Dimensionless ratios
 percent = 1e-2 = %

@@ -128,6 +128,30 @@ def _same_pdf_page(left: fitz.Page, right: fitz.Page) -> bool:
     )
 
 
+def blocks_running_on(page_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The blocks of a page whose text may continue on the next page.
+
+    That is the page's last block (parsers merge text across the page break into it) and,
+    when a caption or download notice follows it, the last paragraph that ends without
+    closing its sentence. Typography copies repeat the page's text and are left out.
+    """
+
+    blocks = [block for block in page_blocks if block.get("kind") != "typography"]
+    if not blocks:
+        return []
+    *earlier, last = blocks
+    unfinished = [
+        block
+        for block in earlier
+        if block.get("kind") == "text"
+        and len(str(block.get("text", ""))) >= 60
+        and not re.search(
+            r"[.!?:][\"'”’)\]]*\s*(\[[\d,\s–-]+\])?$", str(block["text"]).rstrip()
+        )
+    ]
+    return [*unfinished[-1:], last]
+
+
 class ReviewApplication:
     """Keep HTTP concerns outside the review-state and scientific-validation logic.
 
@@ -553,6 +577,11 @@ class ReviewApplication:
             self.pdf_path(paper_id, "supplement", split).write_bytes(supplement_bytes)
         return self._with_sources(bundle)
 
+    def check_grounding(
+        self, split: str, paper_id: str, payload: object
+    ) -> dict[str, Any]:
+        return self.store.check_grounding(split, paper_id, payload)
+
     def mutate(
         self, split: str, paper_id: str, payload: object, reviewer_id: str
     ) -> dict[str, Any]:
@@ -765,9 +794,18 @@ class ReviewApplication:
         return self._with_sources(bundle)
 
     def evidence_blocks(
-        self, split: str, paper_id: str, query: str = ""
+        self,
+        split: str,
+        paper_id: str,
+        query: str = "",
+        source: str | None = None,
+        page: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Return a bounded source-block search for evidence selection in the UI."""
+        """Search source blocks for evidence selection, optionally on one viewed page.
+
+        ``source`` and ``page`` are those of the PDF view, not of the parsed document.
+        A page's blocks are preceded by those that may run on from the page before it.
+        """
 
         payload = self.store.load_document(split, paper_id)
         if payload is None:
@@ -780,6 +818,16 @@ class ReviewApplication:
             )
             for block in blocks
         ]
+        if source is not None and page is not None:
+            previous, current = (
+                [
+                    block
+                    for block in blocks
+                    if block.get("source") == source and block.get("page") == number
+                ]
+                for number in (page - 1, page)
+            )
+            blocks = [*blocks_running_on(previous), *current]
         query = query.strip().lower()
         if query:
             blocks = [
@@ -788,7 +836,7 @@ class ReviewApplication:
                 if query in str(block.get("text", "")).lower()
                 or query in str(block.get("block_id", "")).lower()
             ]
-        return blocks[:100]
+        return blocks
 
     def evidence_block(
         self, split: str, paper_id: str, block_id: str
@@ -1348,10 +1396,15 @@ def make_handler(
                     )
                     return
                 if parts[:2] == ["api", "evidence"] and len(parts) == 4:
+                    page = query.get("page", [None])[0]
                     self.send_json(
                         {
                             "blocks": application.evidence_blocks(
-                                parts[2], parts[3], query.get("q", [""])[0]
+                                parts[2],
+                                parts[3],
+                                query.get("q", [""])[0],
+                                query.get("source", [None])[0],
+                                int(page) if page else None,
                             )
                         }
                     )
@@ -1457,6 +1510,13 @@ def make_handler(
                     "app.js",
                     "review-state.js",
                     "record-editor.js",
+                    "jv-table.js",
+                    "process-templates.js",
+                    "process-solution.js",
+                    "process-step-card.js",
+                    "stability-form.js",
+                    "workflow-mode.js",
+                    "material-suggestions.js",
                     "record-details.js",
                     "reference-coverage.js",
                     "api-client.js",
@@ -1669,6 +1729,13 @@ def make_handler(
                             parts[2], user["id"], self.read_json()
                         ),
                         HTTPStatus.CREATED,
+                    )
+                    return
+                if len(parts) == 4 and parts[:2] == ["api", "grounding-checks"]:
+                    self.send_json(
+                        application.check_grounding(
+                            parts[2], parts[3], self.read_json()
+                        )
                     )
                     return
                 if len(parts) == 4 and parts[:2] == ["api", "mutations"]:

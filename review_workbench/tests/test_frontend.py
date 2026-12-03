@@ -99,10 +99,11 @@ def test_ui_allows_record_review_before_the_census():
     assert "submit-audit" in html
     assert "hasAudit()" in javascript
     assert "renderReviewQueue();" in javascript
-    assert "Review extracted records at any time" in javascript
+    modes = (APP / "workflow-mode.js").read_text(encoding="utf-8")
+    assert "Review extracted records at any time" in modes
     assert "model-assisted record review" not in javascript
     assert "renderQualityArtifacts()" in javascript
-    assert "Continue to record review" in javascript
+    assert "Continue to record review" in modes
     assert "Mark inventory reviewed" not in html
     assert "Blind inventory" not in javascript
 
@@ -532,3 +533,26 @@ def test_reviewers_can_round_trip_a_device_or_paper_excel_review():
     assert "comments_only_from_older_workbook" in source
     assert "its value edits were not applied" in source
     assert "one validated revision" in source
+
+
+def test_record_editor_sits_over_the_review_column_and_guards_unsaved_work():
+    html = (APP / "index.html").read_text(encoding="utf-8")
+    grid = html[html.index('<div class="workspace-grid">') : html.index("</main>")]
+    assert '<dialog id="record-dialog">' in grid
+    source = (APP / "app.js").read_text(encoding="utf-8")
+    selection = source[source.index("async function selectPaper") :]
+    assert selection.index("leaveRecordEditor()") < selection.index("api.paper(")
+    assert '$("close-record").addEventListener("click", leaveRecordEditor)' in source
+
+
+def test_evidence_search_covers_the_shown_page_unless_all_blocks_are_requested():
+    html = (APP / "index.html").read_text(encoding="utf-8")
+    source = (APP / "app.js").read_text(encoding="utf-8")
+
+    for prefix in ("", "jv-"):
+        assert f'id="{prefix}evidence-all" type="checkbox" />' in html
+    scope = source.split("const evidenceScope")[1].split(";\n", 1)[0]
+    assert "evidence-all" in scope and "&page=${state.page}" in scope
+    # Turning the page updates a list that is already shown.
+    render = source.split("async function renderPdf")[1].split("\nasync function ", 1)[0]
+    assert "refreshEvidenceLists();" in render
