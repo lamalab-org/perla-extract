@@ -187,7 +187,7 @@
 
 .ab-pdf-pane {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--line);
@@ -243,8 +243,10 @@
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
 }
+#pdf-stage.ab-pdf-stage,
 .ab-pdf-stage {
   position: relative;
+  min-height: 0;
   overflow: auto;
   padding: 12px;
   background: #eaeeec;
@@ -809,4 +811,282 @@
   background: var(--brand-soft);
   color: var(--brand);
   border: 1px solid #b7d9cc;
+}
+
+/* ---------- Aligned 5-Section Table Comparison Viewer ---------- */
+
+.ab-col-headers {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-bottom: 8px;
+  background: var(--wash);
+}
+.ab-col-headers .candidate-col-head {
+  position: static;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 2px 6px #17201d0a;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ab-col-headers .candidate-col-head.chosen {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px #176b5224;
+}
+.ab-col-headers .candidate-col-head.chosen .candidate-badge {
+  background: var(--brand);
+}
+
+.ab-sections {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 6px;
+}
+.ab-section {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  overflow: hidden;
+}
+.ab-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #f4f7f5;
+}
+.ab-section-head h3 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.ab-section-count {
+  font-size: 0.71rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ab-section-empty {
+  margin: 0;
+  padding: 9px 12px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.ab-aligned-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid #e9efec;
+}
+.ab-aligned-row:last-child {
+  border-bottom: 0;
+}
+.ab-aligned-cell {
+  min-width: 0;
+  padding: 9px 12px;
+  font-size: 0.81rem;
+  line-height: 1.48;
+  color: var(--ink);
+}
+.ab-aligned-cell:first-child {
+  border-right: 1px solid var(--line);
+}
+.ab-aligned-cell.chosen {
+  background: #f5fbf8;
+}
+.ab-aligned-cell.missing-block {
+  color: #9ba8a3;
+  font-style: italic;
+  font-size: 0.77rem;
+  background: #fafcfb;
+}
+
+.ab-aligned-cell .block {
+  display: grid;
+  gap: 5px;
+}
+.ab-aligned-cell .block-heading {
+  margin: 0;
+  font-size: 0.83rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.ab-aligned-cell .block-text {
+  margin: 0;
+}
+.ab-aligned-cell .block-label {
+  font-weight: 700;
+  color: var(--ink);
+}
+.ab-aligned-cell .block-table {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: white;
+}
+.ab-aligned-cell .block-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+.ab-aligned-cell .block-table th,
+.ab-aligned-cell .block-table td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid #eef2f0;
+  border-right: 1px solid #eef2f0;
+  vertical-align: top;
+}
+.ab-aligned-cell .block-table th:last-child,
+.ab-aligned-cell .block-table td:last-child {
+  border-right: 0;
+}
+.ab-aligned-cell .block-table tr:last-child th,
+.ab-aligned-cell .block-table tr:last-child td {
+  border-bottom: 0;
+}
+.ab-aligned-cell .block-table thead th {
+  background: #f6f9f7;
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.ab-aligned-cell .block-table tbody th {
+  font-weight: 650;
+  color: var(--ink);
+  background: #fbfdfc;
+}
+.ab-aligned-cell .block-details {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: #fbfdfc;
+  font-size: 0.77rem;
+}
+.ab-aligned-cell .block-details summary {
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 600;
+}
+.ab-aligned-cell .block-details[open] summary {
+  margin-bottom: 6px;
+}
+.ab-aligned-cell .block-details .block + .block {
+  margin-top: 6px;
+}
+
+/* Clickable citations (active on model-vs-model comparisons) */
+.cited {
+  border-bottom: 1px dotted #176b5270;
+  cursor: pointer;
+  border-radius: 2px;
+  transition: background-color 0.12s ease;
+}
+.cited:hover,
+.cited:focus-visible,
+.cited.active-cite {
+  background: #d8efe6;
+  border-bottom-color: var(--brand);
+  outline: none;
+}
+.quotes {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 99px;
+  border: 1px solid #cde0d8;
+  background: #f2f8f5;
+  color: var(--brand);
+  font-size: 0.67rem;
+  font-weight: 700;
+  line-height: 1.45;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.quotes:hover {
+  background: #dff0e8;
+}
+.quote-list {
+  margin: 4px 0 2px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.quote-list .reference {
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #f8fbf9;
+  color: var(--ink);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.quote-list .reference:hover {
+  border-color: var(--brand);
+  background: #eef7f3;
+}
+
+/* Citation quote banner pinned at bottom of PDF pane */
+.citation-banner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-top: 1px solid #b7d9cc;
+  background: #eef7f3;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+.citation-banner-body {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.citation-banner-body strong {
+  color: var(--brand);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.citation-banner-body q {
+  color: var(--ink);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+.citation-banner button {
+  flex: none;
+  padding: 2px 7px;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 780px) {
+  .ab-col-headers,
+  .ab-aligned-row {
+    grid-template-columns: 1fr;
+  }
+  .ab-aligned-cell:first-child {
+    border-right: 0;
+    border-bottom: 1px dashed var(--line);
+  }
 }

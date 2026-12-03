@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import csv
 import email.policy
 import hashlib
+import hmac
+import io
 import json
 import mimetypes
 import os
@@ -34,7 +37,10 @@ from perla_extract.study_extraction.artifacts import (  # noqa: E402
     write_json_exclusive,
 )
 from perla_extract.study_extraction.enrichment import EnrichmentAudit  # noqa: E402
-from perla_extract.study_extraction.models import StudyExtraction  # noqa: E402
+from perla_extract.study_extraction.models import (  # noqa: E402
+    EvidenceBlock,
+    StudyExtraction,
+)
 from review_workbench.adjudication import (  # noqa: E402
     AdjudicationQueue,
     ConfirmRecordsRequest,
@@ -94,6 +100,8 @@ def review_app_asset(
         return "index.html"
     if request_path in {"/compare", "/comparison.html"}:
         return "comparison.html"
+    if request_path in {"/compare-admin", "/compare-admin.html"}:
+        return "compare-admin.html"
     if request_path != "/":
         return request_path.lstrip("/")
     hostname = urlparse(f"//{request_host}").hostname or ""
@@ -264,19 +272,147 @@ class ReviewApplication:
                 matrix=fitz.Matrix(2, 2), clip=clip, alpha=False
             ).tobytes("png")
 
+    def comparison_evidence_blocks(
+        self, split: str, paper_id: str
+    ) -> list[EvidenceBlock]:
+        """Load view-aligned ``EvidenceBlock``s for a comparison's clickable citations."""
+
+        try:
+            raw_blocks = self.evidence_blocks(split, paper_id)
+        except Exception:
+            return []
+        parsed: list[EvidenceBlock] = []
+        for item in raw_blocks:
+            if not isinstance(item, dict):
+                continue
+            try:
+                parsed.append(EvidenceBlock.model_validate(item))
+            except ValidationError:
+                continue
+        return parsed
+
+    def open_pairwise_comparison(
+        self, comparison_id: str, reviewer_id: str
+    ) -> dict[str, Any]:
+        source = self.comparisons.storage.load_source(comparison_id)
+        blocks = self.comparison_evidence_blocks(source.split, source.paper_id)
+        return self.comparisons.open_pairwise(
+            comparison_id, reviewer_id, blocks=blocks
+        )
+
+    def open_public_comparison(
+        self, comparison_id: str, participant_id: str
+    ) -> dict[str, Any]:
+        source = self.comparisons.storage.load_source(comparison_id)
+        blocks = self.comparison_evidence_blocks(source.split, source.paper_id)
+        return self.comparisons.open_public(
+            comparison_id, participant_id, blocks=blocks
+        )
+
+    def admin_comparison_detail(self, comparison_id: str) -> dict[str, Any]:
+        source = self.comparisons.storage.load_source(comparison_id)
+        blocks = self.comparison_evidence_blocks(source.split, source.paper_id)
+        return self.comparisons.admin_detail(comparison_id, blocks=blocks)
+
+    def comparison_admin_csv(self) -> bytes:
+        """Export every unblinded preference vote with timing and interaction telemetry."""
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "comparison_id",
+                "paper_id",
+                "doi",
+                "title",
+                "public",
+                "model_a",
+                "model_b",
+                "origin_a",
+                "origin_b",
+                "reviewer_id",
+                "participant_background",
+                "overall_winner",
+                "factual_correctness_winner",
+                "coverage_completeness_winner",
+                "chemical_detail_winner",
+                "opened_at",
+                "submitted_at",
+                "elapsed_seconds",
+                "active_seconds",
+                "pdf_page_views",
+                "citation_clicks",
+                "section_toggles",
+                "confidence",
+                "rationale",
+            ]
+        )
+        for comp_id in self.comparisons.storage.list_ids():
+            detail = self.comparisons.admin_detail(comp_id)
+            cand_a = detail["candidates"]["A"]
+            cand_b = detail["candidates"]["B"]
+            for vote in detail["votes"]:
+                res = vote["resolved_preferences"]
+                writer.writerow(
+                    [
+                        detail["comparison_id"],
+                        detail["paper_id"],
+                        detail.get("doi") or "",
+                        detail["title"],
+                        str(detail["public"]).lower(),
+                        cand_a["model_label"],
+                        cand_b["model_label"],
+                        cand_a["origin"],
+                        cand_b["origin"],
+                        vote["reviewer_id"],
+                        vote.get("participant_background") or "",
+                        res.get("overall_preference") or "",
+                        res.get("factual_correctness") or "",
+                        res.get("coverage_completeness") or "",
+                        res.get("chemical_detail") or "",
+                        vote.get("opened_at") or "",
+                        vote.get("submitted_at") or "",
+                        vote.get("elapsed_seconds")
+                        if vote.get("elapsed_seconds") is not None
+                        else "",
+                        vote.get("active_seconds")
+                        if vote.get("active_seconds") is not None
+                        else "",
+                        vote.get("pdf_page_views")
+                        if vote.get("pdf_page_views") is not None
+                        else "",
+                        vote.get("citation_clicks")
+                        if vote.get("citation_clicks") is not None
+                        else "",
+                        vote.get("section_toggles")
+                        if vote.get("section_toggles") is not None
+                        else "",
+                        vote.get("confidence")
+                        if vote.get("confidence") is not None
+                        else "",
+                        vote.get("rationale") or "",
+                    ]
+                )
+        return buf.getvalue().encode("utf-8")
+
     def create_comparison(self, payload: object) -> dict[str, Any]:
-        """Freeze a blinded experiment from one legacy and one rich extraction."""
+        """Freeze a blinded experiment from historical/LLM or model-vs-model payloads."""
 
         if not isinstance(payload, dict):
             raise ValueError("comparison must be a JSON object")
         is_public = bool(payload.get("public", False))
-        required = (
-            "comparison_id",
-            "paper_id",
-            "title",
-            "historical",
-            "extracted",
-            "randomization_seed",
+        has_pair = "left_payload" in payload and "right_payload" in payload
+        required: tuple[str, ...] = (
+            ("comparison_id", "paper_id", "title", "randomization_seed")
+            if has_pair
+            else (
+                "comparison_id",
+                "paper_id",
+                "title",
+                "historical",
+                "extracted",
+                "randomization_seed",
+            )
         )
         if not is_public:
             required = (*required, "reviewer_ids")
@@ -295,13 +431,45 @@ class ReviewApplication:
             raise ValueError(
                 "the comparison paper must have a main PDF in the review app"
             )
+        left_origin = str(payload.get("left_origin", "historical_database"))
+        right_origin = str(payload.get("right_origin", "new_extractor"))
+        if left_origin not in {"historical_database", "new_extractor"}:
+            raise ValueError("left_origin must be historical_database or new_extractor")
+        if right_origin not in {"historical_database", "new_extractor"}:
+            raise ValueError(
+                "right_origin must be historical_database or new_extractor"
+            )
         source = build_comparison_source(
             comparison_id=str(payload["comparison_id"]),
             paper_id=paper_id,
             title=str(payload["title"]),
             split=cast(Literal["calibration", "dev", "test"], split),
-            historical=payload["historical"],
-            extracted=payload["extracted"],
+            historical=payload.get("historical"),
+            extracted=payload.get("extracted"),
+            historical_label=(
+                str(payload["historical_label"])
+                if payload.get("historical_label")
+                else None
+            ),
+            extracted_label=(
+                str(payload["extracted_label"])
+                if payload.get("extracted_label")
+                else None
+            ),
+            left_payload=payload.get("left_payload"),
+            left_origin=cast(
+                Literal["historical_database", "new_extractor"], left_origin
+            ),
+            left_label=(
+                str(payload["left_label"]) if payload.get("left_label") else None
+            ),
+            right_payload=payload.get("right_payload"),
+            right_origin=cast(
+                Literal["historical_database", "new_extractor"], right_origin
+            ),
+            right_label=(
+                str(payload["right_label"]) if payload.get("right_label") else None
+            ),
             reviewer_ids=[str(item) for item in (payload.get("reviewer_ids") or [])],
             randomization_seed=str(payload["randomization_seed"]),
             source_hashes=source_hashes,
@@ -1084,10 +1252,14 @@ def make_handler(
     application: ReviewApplication,
     authenticator=None,
     public_sessions: PublicSessionManager | None = None,
+    admin_token: str | None = None,
 ):
     """Build an HTTP handler while keeping authentication optional for local use."""
 
     public_ab = public_sessions or PublicSessionManager()
+    configured_admin_token = (
+        admin_token if admin_token is not None else os.environ.get("AB_ADMIN_TOKEN", "")
+    ).strip()
     comparison_hosts = {
         host.strip().casefold()
         for host in os.environ.get("REVIEW_COMPARISON_HOSTS", "").split(",")
@@ -1195,6 +1367,32 @@ def make_handler(
                 raise PermissionError("reference finalization access is required")
             return self._review_user
 
+        def require_comparison_admin(self) -> dict[str, Any]:
+            """Authorize admin access to live A/B study state via token or staff admin."""
+
+            if configured_admin_token:
+                provided = str(self.headers.get("X-Admin-Token", "") or "").strip()
+                if not provided:
+                    auth_hdr = str(self.headers.get("Authorization", "") or "").strip()
+                    if auth_hdr.lower().startswith("bearer "):
+                        provided = auth_hdr[7:].strip()
+                if provided and hmac.compare_digest(provided, configured_admin_token):
+                    return {
+                        "id": "ab-admin-token",
+                        "name": "A/B Admin",
+                        "email": "",
+                        "role": "admin",
+                    }
+            if authenticator is not None:
+                return self.current_user(require_admin=True)
+            if public_ab.enabled:
+                error = PermissionError(
+                    "Administrator token or staff admin login is required."
+                )
+                error.status = HTTPStatus.FORBIDDEN  # type: ignore[attr-defined]
+                raise error
+            return self.current_user(require_admin=True)
+
         @staticmethod
         def route_parts(path: str) -> list[str]:
             return [unquote(part) for part in path.strip("/").split("/")]
@@ -1224,7 +1422,7 @@ def make_handler(
                         return
                     if len(parts) == 4 and parts[:3] == ["api", "public", "comparisons"]:
                         self.send_json(
-                            application.comparisons.open_public(
+                            application.open_public_comparison(
                                 parts[3], participant["participant_id"]
                             )
                         )
@@ -1279,6 +1477,37 @@ def make_handler(
                                     query.get("q", [""])[0],
                                     split,
                                 )
+                            }
+                        )
+                        return
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                if parts[:3] == ["api", "comparisons", "admin"]:
+                    self.require_comparison_admin()
+                    if parts == ["api", "comparisons", "admin", "summary"]:
+                        self.send_json(application.comparisons.admin_summary())
+                        return
+                    if len(parts) == 5 and parts[3] == "detail":
+                        self.send_json(application.admin_comparison_detail(parts[4]))
+                        return
+                    if parts == ["api", "comparisons", "admin", "export.csv"]:
+                        self.send_bytes(
+                            application.comparison_admin_csv(),
+                            "text/csv; charset=utf-8",
+                            {
+                                "Content-Disposition": (
+                                    'attachment; filename="perla-ab-votes.csv"'
+                                )
+                            },
+                        )
+                        return
+                    if parts == ["api", "comparisons", "admin", "export.json"]:
+                        self.send_json(
+                            {
+                                "summary": application.comparisons.admin_summary(),
+                                "completed_export": (
+                                    application.comparisons.export_all_completed()
+                                ),
                             }
                         )
                         return
@@ -1346,7 +1575,7 @@ def make_handler(
                 if parts[:2] == ["api", "pairwise-comparisons"] and len(parts) == 3:
                     user = self.current_user()
                     self.send_json(
-                        application.comparisons.open_pairwise(parts[2], user["id"])
+                        application.open_pairwise_comparison(parts[2], user["id"])
                     )
                     return
                 if parts[:2] == ["api", "comparison-reveal"] and len(parts) == 3:
@@ -1527,6 +1756,10 @@ def make_handler(
                     "comparison.html",
                     "comparison.js",
                     "comparison.css",
+                    "simple-view.js",
+                    "compare-admin.html",
+                    "compare-admin.js",
+                    "compare-admin.css",
                     "figure-census-proposals.json",
                 }:
                     self.send_error(HTTPStatus.NOT_FOUND)

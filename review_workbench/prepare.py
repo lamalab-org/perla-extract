@@ -51,6 +51,7 @@ def prepare(output: Path) -> Path:
 
     for relative_file in (
         "review_workbench/__init__.py",
+        "review_workbench/ab_overview.py",
         "review_workbench/auth.py",
         "review_workbench/adjudication.py",
         "review_workbench/completed_review.py",
@@ -62,7 +63,9 @@ def prepare(output: Path) -> Path:
         "review_workbench/review_storage.py",
         "review_workbench/server.py",
         "review_workbench/spreadsheet_review.py",
+        "review_workbench/study_overview.py",
         "review_workbench/study_review.py",
+        "review_workbench/study_text.py",
         "src/perla_extract/__init__.py",
         "src/perla_extract/pydantic_model_reduced.py",
         "src/perla_extract/study_extraction/__init__.py",

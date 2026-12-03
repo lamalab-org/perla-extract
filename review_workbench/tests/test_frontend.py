@@ -86,8 +86,8 @@ def test_comparison_authentication_stays_on_its_own_hostname():
     assert "finally" in javascript
     assert "function clearComparison()" in javascript
     assert "state.current = null" in javascript
-    assert '$("cards-a").replaceChildren()' in javascript
-    assert '$("cards-b").replaceChildren()' in javascript
+    assert '$("aligned-sections").replaceChildren()' in javascript
+    assert '$("json-a").textContent = ""' in javascript
     assert '$("comparison-workspace").hidden = true' in javascript
 
 
