@@ -13,8 +13,8 @@
       <span class="eyebrow">PERLA · Open Community Study</span>
       <h1 id="public-title">Perovskite Extraction A/B Study</h1>
       <p class="public-lead">
-        Help benchmark automated literature extraction against human-curated records from the Perovskite Database.
-        Inspect an open-access paper alongside two anonymized extractions (<strong>A</strong> and <strong>B</strong>) and vote for the one you would rather use.
+        Help benchmark automated literature extraction against human-curated records and alternative extraction models.
+        Inspect an open-access paper alongside two anonymized extractions (<strong>A</strong> and <strong>B</strong>) organized in aligned tables and vote for the one you would rather use.
       </p>
       <div class="public-highlights">
         <span>~2 min per paper</span>
@@ -67,6 +67,7 @@
       </div>
       <div class="header-actions">
         <span id="batch-progress" class="progress-pill">0 / 0 voted</span>
+        <a id="admin-nav-link" class="button-link" href="/compare-admin" hidden>Admin results</a>
         <a id="review-nav-link" class="button-link" href="/review">Ground-truth review</a>
         <button id="open-import" type="button" hidden>Add paper</button>
         <button id="download-all" type="button" hidden>Export results</button>
@@ -79,14 +80,14 @@
       <aside id="comparison-list-panel" class="comparison-list-panel">
         <div class="sidebar-head">
           <h2 id="sidebar-heading">Assigned papers</h2>
-          <p class="muted">Compare Extraction A and Extraction B against the paper. Sources are randomized and hidden.</p>
+          <p class="muted">Compare Extraction A and Extraction B against the paper. Sources and models are randomized and hidden.</p>
         </div>
         <div id="comparison-list" class="paper-list"></div>
       </aside>
 
       <section id="comparison-empty" class="empty-state">
         <h2>Choose a paper to compare</h2>
-        <p>Inspect the paper on the left and two anonymized extractions side-by-side on the right, then vote for the one you would rather see in the Perovskite Database.</p>
+        <p>Inspect the paper on the left and two anonymized extractions side-by-side in aligned tables on the right, then vote for the one you would rather use.</p>
       </section>
 
       <section id="comparison-workspace" class="ab-workspace" hidden>
@@ -100,7 +101,7 @@
             </div>
           </div>
           <div class="ab-view-controls">
-            <label class="toggle-chip"><input id="toggle-details" type="checkbox" /> Expand processing</label>
+            <label class="toggle-chip"><input id="toggle-details" type="checkbox" /> Expand details</label>
             <label class="toggle-chip"><input id="toggle-json" type="checkbox" /> Normalized JSON</label>
             <button id="download-analysis" type="button" hidden>Export paper</button>
             <span id="save-state" class="save-state" role="status"></span>
@@ -130,27 +131,36 @@
               <p id="pdf-status" class="pdf-message">Loading source…</p>
               <img id="pdf-page" alt="Rendered source page" />
             </div>
+            <div id="citation-banner" class="citation-banner" hidden>
+              <div class="citation-banner-body">
+                <strong id="citation-banner-place"></strong>
+                <q id="citation-banner-quote"></q>
+              </div>
+              <button id="citation-banner-close" type="button" aria-label="Close quote">×</button>
+            </div>
           </section>
 
           <section class="ab-compare-pane">
-            <div class="ab-columns-scroll">
-              <div class="ab-columns">
-                <section class="candidate-col" data-candidate="A">
-                  <div class="candidate-col-head">
-                    <span class="candidate-badge">Extraction A</span>
-                    <div id="summary-a" class="candidate-summary"></div>
-                  </div>
-                  <div id="cards-a" class="cell-cards"></div>
-                  <pre id="json-a" class="normalized-json" hidden></pre>
-                </section>
+            <div id="ab-columns-scroll" class="ab-columns-scroll">
+              <div class="ab-col-headers">
+                <div class="candidate-col-head" data-candidate="A">
+                  <span class="candidate-badge">Extraction A</span>
+                  <div id="summary-a" class="candidate-summary"></div>
+                </div>
+                <div class="candidate-col-head" data-candidate="B">
+                  <span class="candidate-badge">Extraction B</span>
+                  <div id="summary-b" class="candidate-summary"></div>
+                </div>
+              </div>
 
+              <div id="aligned-sections" class="ab-sections"></div>
+
+              <div id="json-columns" class="ab-columns" hidden>
+                <section class="candidate-col" data-candidate="A">
+                  <pre id="json-a" class="normalized-json"></pre>
+                </section>
                 <section class="candidate-col" data-candidate="B">
-                  <div class="candidate-col-head">
-                    <span class="candidate-badge">Extraction B</span>
-                    <div id="summary-b" class="candidate-summary"></div>
-                  </div>
-                  <div id="cards-b" class="cell-cards"></div>
-                  <pre id="json-b" class="normalized-json" hidden></pre>
+                  <pre id="json-b" class="normalized-json"></pre>
                 </section>
               </div>
             </div>
@@ -216,7 +226,7 @@
           <div><span class="eyebrow">Administrator</span><h2>Add paper to A/B study</h2></div>
           <button id="close-import" type="button">×</button>
         </div>
-        <p class="callout">Both extractions are projected into the same anonymized schema and randomly assigned to A or B. Origins stay hidden until the batch is complete.</p>
+        <p class="callout">Both extractions are projected into the same anonymized format and randomly assigned to A or B. Origins stay hidden until you inspect results on the admin dashboard.</p>
         <label>Comparison ID<input name="comparison_id" placeholder="e.g. ab-adma-202305822" required /></label>
         <label>Existing paper ID (must have PDF loaded)<input name="paper_id" placeholder="e.g. 10.1002--adma.202305822" required /></label>
         <label>DOI (optional)<input name="doi" placeholder="e.g. 10.1002/adma.202305822" /></label>

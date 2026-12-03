@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PERLA · A/B Study Admin Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/comparison.css" />
+  <link rel="stylesheet" href="/compare-admin.css" />
+</head>
+<body>
+  <section id="admin-gate" class="auth-gate" hidden>
+    <div class="auth-card admin-gate-card">
+      <span class="eyebrow">PERLA · Administrator Access</span>
+      <h1>A/B Study Live Dashboard</h1>
+      <p class="public-lead">
+        Enter the study administrator token (<code>AB_ADMIN_TOKEN</code>) or sign in with a staff administrator account to inspect unblinded results, model rankings, timings, and individual matchups.
+      </p>
+      <form id="admin-token-form" class="internal-sign-in">
+        <label>
+          Admin token
+          <input id="admin-token-input" type="password" autocomplete="off" placeholder="Enter AB_ADMIN_TOKEN" required />
+        </label>
+        <button type="submit" class="primary">Unlock dashboard</button>
+      </form>
+      <p id="admin-gate-status" role="alert"></p>
+      <div class="admin-gate-links">
+        <a href="/compare">← Back to blinded /compare</a>
+      </div>
+    </div>
+  </section>
+
+  <div id="admin-app" hidden>
+    <header class="ab-header admin-header">
+      <div class="ab-brand">
+        <div>
+          <span class="eyebrow">PERLA · Administrator Live Monitor</span>
+          <h1>A/B Study Results &amp; State</h1>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="last-updated" class="muted admin-timestamp"></span>
+        <button id="refresh-btn" type="button">↻ Refresh</button>
+        <button id="export-csv-btn" type="button">Export CSV</button>
+        <button id="export-json-btn" type="button">Export JSON</button>
+        <a class="button-link" href="/compare">Open /compare</a>
+        <button id="lock-btn" type="button" hidden>Lock</button>
+      </div>
+    </header>
+
+    <main class="admin-main">
+      <section id="kpi-grid" class="admin-kpi-grid" aria-label="Study summary metrics"></section>
+
+      <section id="bg-strip" class="admin-panel admin-bg-strip" hidden>
+        <span class="admin-strip-label">Participant backgrounds:</span>
+        <div id="bg-pills" class="admin-pills"></div>
+      </section>
+
+      <div class="admin-two-col">
+        <section class="admin-panel">
+          <div class="admin-panel-head">
+            <h2>Model &amp; Source Leaderboard</h2>
+            <span class="muted">Bradley-Terry rating (centered at 1000) &amp; win rate</span>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table" id="leaderboard-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Model / Source</th>
+                  <th>BT Rating</th>
+                  <th>Win Rate</th>
+                  <th>W / L / T</th>
+                  <th>Poor / Unclear</th>
+                  <th>Votes</th>
+                </tr>
+              </thead>
+              <tbody id="leaderboard-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="admin-panel">
+          <div class="admin-panel-head">
+            <h2>Head-to-Head Pairwise Matrix</h2>
+            <span class="muted">Direct matchup breakdown</span>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table" id="matrix-table">
+              <thead>
+                <tr>
+                  <th>Matchup</th>
+                  <th>Votes</th>
+                  <th>Left Wins</th>
+                  <th>Ties</th>
+                  <th>Right Wins</th>
+                  <th>Split</th>
+                </tr>
+              </thead>
+              <tbody id="matrix-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <section class="admin-panel">
+        <div class="admin-panel-head">
+          <h2>All Comparisons &amp; Live State</h2>
+          <span id="comp-filter-note" class="muted">Click any matchup to inspect unblinded extractions and individual vote timings</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table admin-comp-table" id="comparisons-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Paper</th>
+                <th>Unblinded Matchup (A vs B)</th>
+                <th>Scope</th>
+                <th>Votes</th>
+                <th>A / Tie / B</th>
+                <th>Median Time</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="comparisons-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="inspector-panel" class="admin-panel inspector-panel" hidden>
+        <div class="admin-panel-head">
+          <div>
+            <span class="eyebrow">Unblinded Matchup Inspector</span>
+            <h2 id="inspector-title"></h2>
+            <div id="inspector-meta" class="muted"></div>
+          </div>
+          <button id="close-inspector" type="button">Close inspector ×</button>
+        </div>
+
+        <div class="inspector-votes-wrap">
+          <h3>Recorded Votes &amp; Telemetry</h3>
+          <div class="admin-table-wrap">
+            <table class="admin-table" id="votes-table">
+              <thead>
+                <tr>
+                  <th>Participant</th>
+                  <th>Background</th>
+                  <th>Overall Winner</th>
+                  <th>Sub-criteria</th>
+                  <th>Elapsed / Active</th>
+                  <th>PDF / Cites / Toggles</th>
+                  <th>Rationale</th>
+                  <th>Submitted</th>
+                </tr>
+              </thead>
+              <tbody id="votes-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="inspector-overview-wrap">
+          <h3>Unblinded Side-by-Side Extraction Tables</h3>
+          <div class="ab-col-headers inspector-col-headers">
+            <div class="candidate-col-head">
+              <span id="inspector-badge-a" class="candidate-badge">Extraction A</span>
+              <span id="inspector-origin-a" class="muted"></span>
+            </div>
+            <div class="candidate-col-head">
+              <span id="inspector-badge-b" class="candidate-badge">Extraction B</span>
+              <span id="inspector-origin-b" class="muted"></span>
+            </div>
+          </div>
+          <div id="inspector-sections" class="ab-sections"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/compare-admin.js" type="module"></script>
+</body>
+</html>
