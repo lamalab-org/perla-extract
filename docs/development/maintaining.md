@@ -179,8 +179,11 @@ Node is required in CI so those tests cannot disappear behind a skip.
 
 Run the full checks in [CONTRIBUTING.md](https://github.com/lamalab-org/perla-extract/blob/main/CONTRIBUTING.md)
 before submitting. Repeat the actual browser journey for UI changes: module tests
-do not establish visual usability. These exercises are an onboarding contract to
-try with new maintainers, not evidence that a human onboarding study has happened.
+do not establish visual usability.
 
-The [maintainer audit](maintainability-audit.md) records the exercised paths, saved-data
-parity checks and remaining areas of complexity.
+Key additional modules beyond the core extraction loop:
+- `provider_compat.py` — Anthropic & Gemini LiteLLM parameter/cap compatibility.
+- `distillation.py` & `units.py` — back-matter distillation and closed PV unit registry.
+- `identity_text.py` — outcome-free device/family/cohort identity projection for scoring.
+- `benchmark.py` & `multi_arm_comparison.py` — `perla-benchmark` multi-arm runner, source-hash/test-split guards, and paired statistics.
+- `review_workbench/{public_ab,ab_overview,study_overview,study_text,prepare_ab_study}.py` — public loginless `/compare`, aligned 5-section tables, and `/compare-admin`.

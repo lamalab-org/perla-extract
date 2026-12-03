@@ -12,4 +12,4 @@ to NOMAD, and create `reduced.json` only when historical compatibility is reques
 their inclusion or non-research exclusion, record counts, content hashes, and the hash
 of the hosted review state from which they were exported. It must not be interpreted as
 rich-schema adjudication; rich ground truth belongs under
-`data/study_extraction/ground_truth/v1/` and passes the newer evidence-backed gates.
+`data/study_extraction/ground_truth/v2/` and passes the newer evidence-backed gates.

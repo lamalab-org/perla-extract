@@ -116,6 +116,7 @@ class PreparedBenchmark:
     arm_labels: dict[str, str]
     papers: list[ResolvedPaper]
     jobs: list[BenchmarkJob]
+    split: str | None = None
 
 
 def _resolve_path(directory: Path, value: str) -> Path:
@@ -213,6 +214,7 @@ def prepare_benchmark(path: Path) -> PreparedBenchmark:
 
     resolved_papers: list[ResolvedPaper] = []
     seen_ids: set[str] = set()
+    seen_sources: set[str] = set()
     splits: set[str] = set()
     for entry in settings.papers:
         pdf = _resolve_path(path.parent, entry.pdf)
@@ -225,6 +227,12 @@ def prepare_benchmark(path: Path) -> PreparedBenchmark:
         )
         if supplement is not None and not supplement.is_file():
             raise FileNotFoundError(f"Missing supplement PDF: {supplement}")
+        hashes = [_sha256_file(src) for src in (pdf, supplement) if src is not None]
+        if seen_sources.intersection(hashes):
+            raise ValueError(
+                f"{entry.paper_id or pdf.stem}: source PDF/SI reused by another paper in {path.name}"
+            )
+        seen_sources.update(hashes)
         reference = (
             _resolve_path(path.parent, entry.reference)
             if entry.reference is not None
@@ -236,6 +244,13 @@ def prepare_benchmark(path: Path) -> PreparedBenchmark:
             if benchmark is not None:
                 paper_id = paper_id or benchmark.paper_id
                 splits.add(benchmark.split)
+                if benchmark.source_sha256 and sorted(hashes) != sorted(
+                    benchmark.source_sha256
+                ):
+                    raise ValueError(
+                        f"{paper_id}: PDF/SI bytes do not match reference sources in {reference}. "
+                        "Provide the exact main PDF (and SI if recorded) matching this reference."
+                    )
         if paper_id is None:
             paper_id = pdf.stem
         if paper_id in seen_ids:
@@ -247,6 +262,7 @@ def prepare_benchmark(path: Path) -> PreparedBenchmark:
         raise ValueError(
             f"Do not mix reference splits in one benchmark TOML: {sorted(splits)}"
         )
+    resolved_split = next(iter(splits), None)
 
     rng = random.Random(settings.order_seed)
     doc_cache = output / "cache" / "documents"
@@ -284,6 +300,7 @@ def prepare_benchmark(path: Path) -> PreparedBenchmark:
         arm_labels=arm_labels,
         papers=resolved_papers,
         jobs=jobs,
+        split=resolved_split,
     )
 
 
@@ -497,6 +514,7 @@ def run_benchmark(
     limit: int | None = None,
     check: bool = False,
     analyze: bool = True,
+    allow_test_split: bool = False,
     env_file: Path | None = None,
     margin_macro_f1: float = 0.01,
     margin_group_pr: float = 0.02,
@@ -511,6 +529,11 @@ def run_benchmark(
     discovered = Path(".env.local")
     _load_env(env_file if env_file else discovered if discovered.is_file() else None)
     prepared = prepare_benchmark(study_path)
+    if prepared.split == "test" and not check and not allow_test_split:
+        raise ValueError(
+            "Refusing to execute live benchmark against held-out split='test' without "
+            "--allow-test-split (reserve held-out test papers for final frozen evaluations)."
+        )
     jobs = prepared.jobs[:limit] if limit is not None else prepared.jobs
     if check:
         return {
@@ -705,6 +728,7 @@ def run(
     limit: int | None = None,
     check: bool = False,
     analyze: bool = True,
+    allow_test_split: bool = False,
     env_file: Path | None = None,
     margin_macro_f1: float = 0.01,
     margin_group_pr: float = 0.02,
@@ -719,6 +743,7 @@ def run(
         limit=limit,
         check=check,
         analyze=analyze,
+        allow_test_split=allow_test_split,
         env_file=env_file,
         margin_macro_f1=margin_macro_f1,
         margin_group_pr=margin_group_pr,

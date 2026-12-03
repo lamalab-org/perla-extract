@@ -407,13 +407,41 @@ def test_public_telemetry_and_admin_dashboard_end_to_end(tmp_path: Path):
     assert status == 200
     summary = json.loads(body)
     assert summary["totals"]["total_votes"] == 2
+    assert summary["totals"]["raw_total_votes"] == 2
+    assert summary["totals"]["excluded_fast_votes"] == 0
     assert summary["totals"]["unique_participants"] == 1
     assert summary["totals"]["fast_votes_under_15s"] == 1
     assert summary["totals"]["median_elapsed_seconds"] == 25.0
     assert summary["background_counts"] == {"pv_researcher": 2}
+    assert summary["position_bias"]["decided"] == 2
+    assert summary["position_bias"]["a_picks"] == 1
+    assert summary["position_bias"]["b_picks"] == 1
+    assert summary["position_bias"]["a_rate"] == 0.5
+    assert summary["position_bias"]["binomial_p"] == 1.0
     models = {row["model"] for row in summary["leaderboard"]}
     assert models == {"historical_database", "new_extractor", "model-alpha", "model-beta"}
+    assert all(
+        row["bradley_terry_ci"] is not None and len(row["bradley_terry_ci"]) == 2
+        for row in summary["leaderboard"]
+    )
+    assert all(
+        row["win_rate_ci"] is not None and len(row["win_rate_ci"]) == 2
+        for row in summary["leaderboard"]
+    )
     assert len(summary["pairwise_matrix"]) == 2
+
+    # Filtering out fast clicks (<15s) excludes the 8s vote cleanly
+    status, body, _ = _call_handler(
+        handler_cls,
+        "GET",
+        "/api/comparisons/admin/summary?min_seconds=15",
+        headers=admin_headers,
+    )
+    assert status == 200
+    filtered = json.loads(body)
+    assert filtered["totals"]["raw_total_votes"] == 2
+    assert filtered["totals"]["total_votes"] == 1
+    assert filtered["totals"]["excluded_fast_votes"] == 1
 
     # Admin detail returns unblinded overview + full telemetry
     status, body, _ = _call_handler(
