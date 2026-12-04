@@ -78,14 +78,23 @@ function makeModelTag(label, origin = "") {
   return span;
 }
 
-function renderKpis(totals) {
+function renderKpis(totals, positionBias) {
   const grid = $("kpi-grid");
   grid.replaceChildren();
+  const posDecided = positionBias?.decided || 0;
+  const posText = posDecided > 0 ? `${(positionBias.a_rate * 100).toFixed(0)}% A` : "—";
+  const posSub = posDecided > 0
+    ? `${positionBias.a_picks} A vs ${positionBias.b_picks} B · p=${positionBias.binomial_p}`
+    : "Order bias check";
+  const posWarn = posDecided >= 10 && positionBias.binomial_p != null && positionBias.binomial_p < 0.05;
+  const voteSub = totals.excluded_fast_votes > 0
+    ? `${totals.unique_participants} participant${totals.unique_participants === 1 ? "" : "s"} (${totals.excluded_fast_votes} fast excluded)`
+    : `${totals.unique_participants} unique participant${totals.unique_participants === 1 ? "" : "s"}`;
   const cards = [
     {
       label: "Total Votes",
       value: String(totals.total_votes),
-      sub: `${totals.unique_participants} unique participant${totals.unique_participants === 1 ? "" : "s"}`,
+      sub: voteSub,
     },
     {
       label: "Matchup Coverage",
@@ -102,10 +111,16 @@ function renderKpis(totals) {
     {
       label: "Fast Clicks (<15s)",
       value: String(totals.fast_votes_under_15s),
-      sub: totals.total_votes
-        ? `${((totals.fast_votes_under_15s / totals.total_votes) * 100).toFixed(0)}% of votes`
+      sub: totals.raw_total_votes
+        ? `${((totals.fast_votes_under_15s / totals.raw_total_votes) * 100).toFixed(0)}% of raw votes`
         : "Quality check",
       warn: totals.fast_votes_under_15s > 0,
+    },
+    {
+      label: "Position Bias (A vs B)",
+      value: posText,
+      sub: posSub,
+      warn: posWarn,
     },
   ];
   for (const item of cards) {
@@ -164,6 +179,13 @@ function renderLeaderboard(rows) {
     const btStrong = document.createElement("strong");
     btStrong.textContent = row.bradley_terry != null ? Number(row.bradley_terry).toFixed(1) : "—";
     btTd.append(btStrong);
+    if (Array.isArray(row.bradley_terry_ci) && row.bradley_terry_ci.length === 2) {
+      const ci = document.createElement("div");
+      ci.className = "muted";
+      ci.style.fontSize = "0.7rem";
+      ci.textContent = `[${row.bradley_terry_ci[0].toFixed(0)}, ${row.bradley_terry_ci[1].toFixed(0)}]`;
+      btTd.append(ci);
+    }
 
     const rateTd = document.createElement("td");
     const wrap = document.createElement("div");
@@ -178,6 +200,13 @@ function renderLeaderboard(rows) {
     pct.textContent = fmtPct(row.win_rate);
     wrap.append(bar, pct);
     rateTd.append(wrap);
+    if (Array.isArray(row.win_rate_ci) && row.win_rate_ci.length === 2) {
+      const ci = document.createElement("div");
+      ci.className = "muted";
+      ci.style.fontSize = "0.7rem";
+      ci.textContent = `95% CI ${(row.win_rate_ci[0] * 100).toFixed(0)}–${(row.win_rate_ci[1] * 100).toFixed(0)}%`;
+      rateTd.append(ci);
+    }
 
     const wltTd = document.createElement("td");
     wltTd.textContent = `${row.wins} / ${row.losses} / ${row.ties}`;
@@ -463,11 +492,15 @@ async function inspectComparison(comparisonId) {
 
 async function loadSummary() {
   try {
-    const data = await apiFetch("/api/comparisons/admin/summary");
+    const excludeFast = Boolean($("filter-fast")?.checked);
+    const url = excludeFast
+      ? "/api/comparisons/admin/summary?min_seconds=15"
+      : "/api/comparisons/admin/summary";
+    const data = await apiFetch(url);
     state.summary = data;
     showDashboard();
     $("last-updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
-    renderKpis(data.totals);
+    renderKpis(data.totals, data.position_bias);
     renderBackgrounds(data.background_counts);
     renderLeaderboard(data.leaderboard);
     renderMatrix(data.pairwise_matrix);
@@ -506,6 +539,7 @@ $("admin-token-form").onsubmit = async (event) => {
 };
 
 $("refresh-btn").onclick = () => loadSummary();
+$("filter-fast").onchange = () => loadSummary();
 $("export-csv-btn").onclick = () => downloadExport("/api/comparisons/admin/export.csv", "perla-ab-votes.csv");
 $("export-json-btn").onclick = () => downloadExport("/api/comparisons/admin/export.json", "perla-ab-results.json");
 $("close-inspector").onclick = () => {

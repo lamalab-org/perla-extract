@@ -385,6 +385,24 @@ and export still validate the schema, links, values, and citations. A successful
 does not prove scientific completeness; that remains the expert's judgment.
 It cannot establish whether an SI file was omitted from the imported source material.
 
+### Public A/B study mode
+
+Set `PUBLIC_AB_MODE=1` to open `/compare` for anonymous, loginless community voting on
+open-access papers while keeping `/review`, `/api/papers`, and `/api/comparisons/admin/*`
+strictly isolated:
+
+| Variable | Purpose |
+| --- | --- |
+| `PUBLIC_AB_MODE=1` | Enable loginless `/compare` with HMAC-signed `pub-*` sessions |
+| `PUBLIC_AB_SESSION_SECRET` | Random 32+ byte secret for signing anonymous participant sessions |
+| `AB_ADMIN_TOKEN` | Secret token unlocking `/compare-admin` and `/api/comparisons/admin/*` |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Optional Cloudflare Turnstile bot verification on `POST /api/public/session` |
+| `PUBLIC_AB_TITLE` | Optional heading for the public welcome card |
+
+In `PUBLIC_AB_MODE=1`, `/api/comparisons/admin/*` fails closed (`HTTP 403`) unless the
+caller authenticates as a staff admin or sends `AB_ADMIN_TOKEN` via `X-Admin-Token` or
+`Authorization: Bearer`. See [Blinded A/B study & live admin dashboard](../workflows/expert-comparison.md).
+
 ### Dedicated comparison hostname
 
 The blinded extractor study can use a separate hostname without a second backend.

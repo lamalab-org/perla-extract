@@ -226,7 +226,3 @@ contains inclusion probabilities, credit/change strata and both score contracts.
 Inventory removals remain in the complete replay ledger; a current-score sample
 cannot select a fact no longer in its inventory. Historical JSON is read only by
 the audit comparison helper, not supported as a second runtime scorer.
-
-The [saved-extraction validation report](context-calibration-results.md) records
-what changed in the 117-output replay, the automatic controls and the remaining
-context limitations.

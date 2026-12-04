@@ -252,6 +252,7 @@ def _preprocess_typography(unit: str) -> str:
         .replace("•", " * ")
         .replace("−", "-")
         .replace("–", "-")
+        .replace("\u2012", "-")
     )
     for pattern, replacement in _QUALIFIED_PERCENT_PATTERNS:
         if re.fullmatch(pattern, value, flags=re.IGNORECASE):
@@ -447,7 +448,14 @@ def convert_reported_value(value: ReportedValue, target_unit: str) -> float | No
             )
         quantity = _unit_registry().Quantity(value.value_number, source)
         return float(quantity.to(target).magnitude)
-    except (PintError, TokenError, AssertionError, TypeError, ValueError):
+    except (
+        PintError,
+        TokenError,
+        AssertionError,
+        TypeError,
+        ValueError,
+        ZeroDivisionError,
+    ):
         return None
 
 
@@ -486,6 +494,7 @@ def canonical_quantity(number: float, unit: str) -> tuple[float, str] | None:
         TypeError,
         ValueError,
         OverflowError,
+        ZeroDivisionError,
     ):
         return None
 
@@ -525,6 +534,7 @@ def equivalent_unit_spelling(left: str, right: str) -> bool:
         TypeError,
         ValueError,
         OverflowError,
+        ZeroDivisionError,
     ):
         return False
 
@@ -548,7 +558,6 @@ def is_concentration_unit(unit: str | None) -> bool:
             "wtpercent",
             "vol",
             "volpercent",
-            "v",
             "mol",
             "molpercent",
             "at",
@@ -560,7 +569,14 @@ def is_concentration_unit(unit: str | None) -> bool:
             quantity.is_compatible_with(target)
             for target in ("mole / liter", "gram / liter")
         )
-    except (PintError, TokenError, AssertionError, TypeError, ValueError):
+    except (
+        PintError,
+        TokenError,
+        AssertionError,
+        TypeError,
+        ValueError,
+        ZeroDivisionError,
+    ):
         return False
 
 

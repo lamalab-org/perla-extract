@@ -29,7 +29,7 @@ from review_workbench.study_review import StudyReviewStore  # noqa: E402
 @click.option(
     "--output-root",
     type=click.Path(path_type=Path, file_okay=False),
-    default=Path("data/study_extraction/ground_truth/v1"),
+    default=Path("data/study_extraction/ground_truth/v2"),
     show_default=True,
 )
 @click.option("--split", type=click.Choice(["calibration", "dev", "test"]), required=True)

@@ -57,6 +57,7 @@ from .scoring_fields import FACT_GROUPS, FACT_SUBFIELDS, FactSubfield
 from .scoring_identity import (
     MeasurementUse,
     device_measurements,
+    family_label_features,
     family_pair_evidence,
     measurement_subject,
     measurement_use_similarity,
@@ -801,6 +802,7 @@ def _record_pairs(
         dict[str, frozenset[MeasurementUse]], dict[str, frozenset[MeasurementUse]]
     ]
     | None = None,
+    family_labels: tuple[dict[str, set[str]], dict[str, set[str]]] | None = None,
 ) -> list[tuple[int, int, float, bool]]:
     """Prefer established parent and protocol context over coincidentally equal numbers.
 
@@ -835,7 +837,23 @@ def _record_pairs(
                 and left_code != right_code
             ):
                 return 0
-        content = _record_similarity(left, right, relative, absolute)
+        pair_family_labels = (
+            (
+                family_labels[0].get(left.family_id, set()),
+                family_labels[1].get(right.family_id, set()),
+            )
+            if family_labels is not None
+            and isinstance(left, DeviceFamily)
+            and isinstance(right, DeviceFamily)
+            else None
+        )
+        content = (
+            _record_similarity(
+                left, right, relative, absolute, family_labels=pair_family_labels
+            )
+            if pair_family_labels is not None
+            else _record_similarity(left, right, relative, absolute)
+        )
         if (
             kind == "device_families"
             and left_code is not None
@@ -1450,6 +1468,10 @@ def evaluate_study(
     total_truth_values = 0
     total_prediction_values = 0
     measurement_uses = (device_measurements(truth), device_measurements(prediction))
+    family_labels = (
+        family_label_features(truth.device_families),
+        family_label_features(prediction.device_families),
+    )
 
     for kind in RECORD_KINDS:
         truth_records = list(getattr(truth, kind))
@@ -1458,11 +1480,17 @@ def evaluate_study(
             kind,
             truth_records,
             prediction_records,
-            identity_pairs,
+            [
+                (parent, left, right)
+                for parent, left, right in identity_pairs
+                if f"{parent}:{left}" not in ambiguous_truth
+                and f"{parent}:{right}" not in ambiguous_prediction
+            ],
             config.minimum_record_similarity,
             config.numeric_relative_tolerance,
             config.numeric_absolute_tolerance,
             measurement_uses=measurement_uses,
+            family_labels=family_labels,
         )
         total_truth_values += sum(
             len(_reported_values(record)) for record in truth_records
@@ -1504,7 +1532,14 @@ def evaluate_study(
                     predicted_id=_record_id(kind, predicted_record),
                     similarity=similarity,
                     ambiguous=ambiguous,
-                    family_features=family_pair_evidence(truth_record, predicted_record)
+                    family_features=family_pair_evidence(
+                        truth_record,
+                        predicted_record,
+                        label_features=(
+                            family_labels[0].get(truth_record.family_id, set()),
+                            family_labels[1].get(predicted_record.family_id, set()),
+                        ),
+                    )
                     if kind == "device_families"
                     else None,
                     identity_evidence={

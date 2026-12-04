@@ -6,20 +6,21 @@ and it lets the software reject unsupported source links without asking another 
 
 ## Parser-independent blocks
 
-Both parser backends produce ordered `EvidenceBlock` records with:
+All three parser backends (`docling`, `pymupdf`, and `vlm`) produce ordered
+`EvidenceBlock` records with:
 
 - a content-derived `block_id`;
 - `source` (`main` or `supplement`) and one-based `page`;
 - parser-derived section context and block kind;
 - the source text; and
-- an optional page bounding box and parser metadata.
+- an optional top-left PDF page bounding box and parser metadata.
 
-Docling is the default because it provides document structure, layout-aware tables,
-and semantic content labels. PyMuPDF is an explicit lightweight alternative that reads
-native PDF text and tables and uses typography to infer headings. It also adds a
-typography-preserving rendering when raised or lowered glyphs can clarify chemical
-subscripts or superscripts. Both map into the same block contract, so downstream
-extraction is independent of parser-specific objects.
+Docling is the default because it provides document structure, accurate layout-aware
+tables, and semantic content labels (converting Docling's bottom-left coordinates into
+standard top-left PDF points). PyMuPDF is an explicit lightweight alternative for native
+text/tables, and `vlm` transcribes page images directly via LiteLLM for scanned or
+visually complex pages. All backends map into the same `EvidenceBlock` contract so
+downstream extraction is parser-independent.
 
 The document cache retains every parsed block. Before model calls, a scientific evidence
 view withholds only content Docling explicitly labels as references or document

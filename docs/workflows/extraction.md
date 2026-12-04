@@ -49,6 +49,15 @@ export(study, interpretations)
 | Check final source support | validation, conservative finalization | Source checks produce findings and, in narrow cases, remove optional unsupported values | Provides technical integrity, not proof of scientific accuracy |
 | Interpret for a database | enrichment | Existing reported facts become composition and processing interpretations | Useful for export; needs a separate assessment from reported-fact extraction |
 
+### Cost and quality levers
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--parser [docling\|pymupdf\|vlm]` | `docling` | `docling` uses accurate TableFormer tables + top-left PDF bboxes; `pymupdf` is lightweight native text; `vlm` transcribes page images via `--vlm-parser-model` |
+| `--distill-backmatter` | off | Strips non-scientific back-matter (*References*, *Acknowledgements*, *Author contributions*, *Competing interests*) before model calls while preserving *Methods* and *Extended Data* |
+| `--adaptive-refinement` | off | Skips the global refinement call when the assembled draft passes validation, claim-coverage (`--adaptive-coverage-threshold`, default `0.95`), and J–V consistency checks |
+| `--claim-recall-passes INTEGER` | `2` | Number of independent full claim readings (`1` cuts reading cost in half for ablations) |
+
 A **source statement** is one assertion with source evidence. An **atomic value** is
 one semantic quantity, such as one concentration or one efficiency, including its
 reported range or uncertainty. A **claim ledger** is the collection of these notes
