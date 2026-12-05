@@ -63,7 +63,7 @@ class ErrorDecomposition(StrictModel):
 
 
 class GroupSummary(StrictModel):
-    """Micro and macro P/R/F1 for one scientific fact group across an arm."""
+    """Micro and macro P/R/F1 (with paired paper-level 95% CIs) for one scientific fact group."""
 
     group: FactGroup
     predicted: int = Field(ge=0)
@@ -73,8 +73,14 @@ class GroupSummary(StrictModel):
     micro_recall: float | None = None
     micro_f1: float | None = None
     macro_precision: float | None = None
+    macro_precision_ci95_lower: float | None = None
+    macro_precision_ci95_upper: float | None = None
     macro_recall: float | None = None
+    macro_recall_ci95_lower: float | None = None
+    macro_recall_ci95_upper: float | None = None
     macro_f1: float | None = None
+    macro_f1_ci95_lower: float | None = None
+    macro_f1_ci95_upper: float | None = None
 
 
 class ArmPaperMetrics(StrictModel):
@@ -84,6 +90,9 @@ class ArmPaperMetrics(StrictModel):
     arm_label: str
     paper_id: str
     repeat_count: int = Field(ge=1)
+    truth_fact_count: float = 0.0
+    predicted_fact_count: float = 0.0
+    extra_predictions: float = 0.0
     core_macro_f1: float | None = None
     core_micro_f1: float | None = None
     core_micro_precision: float | None = None
@@ -124,6 +133,8 @@ class ArmComparisonSummary(StrictModel):
     mean_total_tokens: float | None = None
     mean_elapsed_seconds: float | None = None
     mean_live_calls: float | None = None
+    mean_verified_rate: float | None = None
+    extra_prediction_rate: float | None = None
     cost_reduction_pct: float | None = None
     token_reduction_pct: float | None = None
     f1_retention_pct: float | None = None
@@ -253,11 +264,20 @@ def _summarize_paper_repeats(
     cost_complete = len(eff) == len(reports) and all(
         e.cost_tracking_complete and e.cost_usd is not None for e in eff
     )
+    truth_facts_avg = sum(r.core_facts.micro.truth for r in reports) / len(reports)
+    pred_facts_avg = sum(r.core_facts.micro.predicted for r in reports) / len(reports)
+    extra_preds_avg = sum(
+        max(0, r.core_facts.micro.predicted - r.core_facts.micro.matched)
+        for r in reports
+    ) / len(reports)
     return ArmPaperMetrics(
         arm_id=arm_id,
         arm_label=arm_label,
         paper_id=paper_id,
         repeat_count=len(reports),
+        truth_fact_count=truth_facts_avg,
+        predicted_fact_count=pred_facts_avg,
+        extra_predictions=extra_preds_avg,
         core_macro_f1=_mean([_view_macro_f1(r.core_facts) for r in reports]),
         core_micro_f1=_mean([r.core_facts.micro.f1 for r in reports]),
         core_micro_precision=_mean([r.core_facts.micro.precision for r in reports]),
@@ -378,11 +398,14 @@ def _group_summaries(
     reports_by_paper: Mapping[str, Sequence[EvaluationReport]],
     paper_rows: Sequence[ArmPaperMetrics],
     shared_paper_ids: Sequence[str],
+    *,
+    bootstrap_samples: int = 0,
+    seed: int = 42,
 ) -> dict[FactGroup, GroupSummary]:
-    """Pool micro counts across all repeats (weighted equally per paper)."""
+    """Pool micro counts across all repeats (weighted equally per paper) + macro 95% CIs."""
 
     result: dict[FactGroup, GroupSummary] = {}
-    for group in FACT_GROUPS:
+    for g_idx, group in enumerate(FACT_GROUPS):
         predicted_f = 0.0
         truth_f = 0.0
         matched_f = 0.0
@@ -401,6 +424,30 @@ def _group_summaries(
             if (predicted_f + truth_f) > 0
             else None
         )
+        p_vals = [
+            v
+            for v in (r.group_precision[group] for r in paper_rows)
+            if v is not None and math.isfinite(v)
+        ]
+        r_vals = [
+            v
+            for v in (r.group_recall[group] for r in paper_rows)
+            if v is not None and math.isfinite(v)
+        ]
+        f1_vals = [
+            v
+            for v in (r.group_f1[group] for r in paper_rows)
+            if v is not None and math.isfinite(v)
+        ]
+        p_lo, p_hi = _bootstrap_ci95(
+            p_vals, n_samples=bootstrap_samples, seed=seed + g_idx * 17 + 1
+        )
+        r_lo, r_hi = _bootstrap_ci95(
+            r_vals, n_samples=bootstrap_samples, seed=seed + g_idx * 17 + 2
+        )
+        f1_lo, f1_hi = _bootstrap_ci95(
+            f1_vals, n_samples=bootstrap_samples, seed=seed + g_idx * 17 + 3
+        )
         result[group] = GroupSummary(
             group=group,
             predicted=round(predicted_f),
@@ -409,9 +456,15 @@ def _group_summaries(
             micro_precision=micro_p,
             micro_recall=micro_r,
             micro_f1=micro_f1,
-            macro_precision=_mean([r.group_precision[group] for r in paper_rows]),
-            macro_recall=_mean([r.group_recall[group] for r in paper_rows]),
-            macro_f1=_mean([r.group_f1[group] for r in paper_rows]),
+            macro_precision=_mean(p_vals),
+            macro_precision_ci95_lower=p_lo,
+            macro_precision_ci95_upper=p_hi,
+            macro_recall=_mean(r_vals),
+            macro_recall_ci95_lower=r_lo,
+            macro_recall_ci95_upper=r_hi,
+            macro_f1=_mean(f1_vals),
+            macro_f1_ci95_lower=f1_lo,
+            macro_f1_ci95_upper=f1_hi,
         )
     return result
 
@@ -642,7 +695,19 @@ def compare_arms(
         error_decomp, micro_pred, micro_truth, micro_matched = _error_decomposition(
             arm_id, arm_reports[arm_id], shared_paper_ids
         )
-        groups = _group_summaries(arm_reports[arm_id], rows, shared_paper_ids)
+        groups = _group_summaries(
+            arm_reports[arm_id],
+            rows,
+            shared_paper_ids,
+            bootstrap_samples=bootstrap_samples,
+            seed=seed + arm_index * 313,
+        )
+        mean_verified_rate = _mean([r.verified_rate for r in rows])
+        extra_prediction_rate = (
+            error_decomp.extra_predictions / error_decomp.predicted_facts
+            if error_decomp.predicted_facts > 0
+            else None
+        )
 
         paired_deltas: list[PairedMetricComparison] = []
         verdict: Literal["baseline", "pass", "fail", "inconclusive"] = (
@@ -786,6 +851,8 @@ def compare_arms(
                 mean_total_tokens=mean_tokens,
                 mean_elapsed_seconds=mean_elapsed,
                 mean_live_calls=mean_calls,
+                mean_verified_rate=mean_verified_rate,
+                extra_prediction_rate=extra_prediction_rate,
                 cost_reduction_pct=cost_reduction_pct,
                 token_reduction_pct=token_reduction_pct,
                 f1_retention_pct=f1_retention_pct,
@@ -890,6 +957,8 @@ def export_source_data(
                 "mean_total_tokens": arm.mean_total_tokens,
                 "mean_elapsed_seconds": arm.mean_elapsed_seconds,
                 "mean_live_calls": arm.mean_live_calls,
+                "mean_verified_rate": arm.mean_verified_rate,
+                "extra_prediction_rate": arm.extra_prediction_rate,
                 "cost_reduction_pct": arm.cost_reduction_pct,
                 "token_reduction_pct": arm.token_reduction_pct,
                 "f1_retention_pct": arm.f1_retention_pct,
@@ -919,8 +988,14 @@ def export_source_data(
                     "micro_recall": g.micro_recall,
                     "micro_f1": g.micro_f1,
                     "macro_precision": g.macro_precision,
+                    "macro_precision_ci95_lower": g.macro_precision_ci95_lower,
+                    "macro_precision_ci95_upper": g.macro_precision_ci95_upper,
                     "macro_recall": g.macro_recall,
+                    "macro_recall_ci95_lower": g.macro_recall_ci95_lower,
+                    "macro_recall_ci95_upper": g.macro_recall_ci95_upper,
                     "macro_f1": g.macro_f1,
+                    "macro_f1_ci95_lower": g.macro_f1_ci95_lower,
+                    "macro_f1_ci95_upper": g.macro_f1_ci95_upper,
                 }
             )
     written["group_radar_metrics"] = _write_csv(
@@ -935,6 +1010,9 @@ def export_source_data(
             "arm_label": row.arm_label,
             "paper_id": row.paper_id,
             "repeat_count": row.repeat_count,
+            "truth_fact_count": row.truth_fact_count,
+            "predicted_fact_count": row.predicted_fact_count,
+            "extra_predictions": row.extra_predictions,
             "core_macro_f1": row.core_macro_f1,
             "delta_core_macro_f1": row.delta_core_macro_f1,
             "core_micro_f1": row.core_micro_f1,
