@@ -1,41 +1,45 @@
 # Multi-Arm Benchmark & Publication Plotting Suite
 
-Runs paired multi-arm extraction comparisons directly from one editable TOML file (via `perla-benchmark`, powered by `cyclopts`) and renders publication figures styled with [`lamalab-org/lama-aesthetics`](https://github.com/lamalab-org/lama-aesthetics).
+Runs controlled one-factor-at-a-time (OFAT) pipeline ablations and cross-family model/routing sweeps directly from editable TOML files via `perla-benchmark`, and renders Resource publication figures styled to Tufte & Jean-Luc Doumont principles with [`lamalab-org/lama-aesthetics`](https://github.com/lamalab-org/lama-aesthetics).
 
-## Protocol
+## Experimental templates
 
-- **Scope (no figure extraction)**: All benchmark baselines and arms evaluate **text + table extraction** (`parser = "docling"` with `TableFormerMode.ACCURATE`). Extracting data from figures/plots is explicitly a non-goal for now.
-- **Model-agnostic arms (OpenAI, Anthropic, Gemini, OpenRouter)**: Model IDs live only in your sweep TOML (never hardcoded in Python), so you can plug in your strongest available models and compare empirically:
-  - OpenAI (`OPENAI_API_KEY`): e.g. `openai/gpt-5.6`, `openai/gpt-5-mini`
-  - Anthropic (`ANTHROPIC_API_KEY`): e.g. `anthropic/claude-opus-4-6`, `anthropic/claude-sonnet-4-6`, `anthropic/claude-haiku-4-5-20251001` (omit `temperature` when setting `reasoning_effort`; stage output defaults automatically clamp to 64k on Sonnet/Haiku)
-  - Gemini (`GEMINI_API_KEY` for `gemini/*`, or GCP ADC for `vertex_ai/*`): e.g. `gemini/gemini-3.1-pro-preview`, `gemini/gemini-3-flash-preview`, `gemini/gemini-2.5-pro`, `gemini/gemini-2.5-flash` (stage output defaults automatically clamp to 65,535/65,536; `gemini-2.5-pro` does not allow `reasoning_effort = "none"`)
+- [build_cohort.py](build_cohort.py): Builds a leakage-guarded, publisher-stratified `[[papers]]` teacher TOML from a local PDF corpus (automatically excludes `human_reviewed_15_test.json` and `v2/dev` by `paper_id` and PDF SHA-256).
+- [ofat_ablation.toml](ofat_ablation.toml): Controlled **one-factor-at-a-time** ablation holding the frontier model fixed (`full_frontier` vs `no_si` via `include_supplement = false`, `no_docling`, `no_adaptive_refinement`, `no_distill_backmatter`, `no_targeted_repair`, `no_enrichment`, `three_pass`).
+- [model_routing_sweep.toml](model_routing_sweep.toml): Cross-family frontier (`openai/gpt-5.4`, `anthropic/claude-sonnet-4-6`, `gemini/gemini-3.1-pro-preview`), hybrid stage routing (cheap reader + frontier assembler), and low-cost end-to-end arms on a fixed pipeline.
+- [cohorts/human_reviewed_15_test.json](cohorts/human_reviewed_15_test.json): Frozen 15-paper held-out human test set (guarded by `--allow-test-split`).
 
-1. **Held-out human test set (15 papers)**: [cohorts/human_reviewed_15_test.json](cohorts/human_reviewed_15_test.json) freezes the 15 click-by-click expert-reviewed `v2` papers. Never tune on these.
-2. **Teacher-extracted dev set (`teacher_dev`)**: Run your strongest extraction arm on a strictly disjoint unlabelled PDF roster, then promote verified runs with `perla-benchmark promote-teacher` (blocks any overlap with the 15 test papers by `paper_id` or PDF SHA-256 and emits ready-to-use `papers.toml`).
-3. **Multi-arm sweep on `teacher_dev`**: Declare explicit named arms under `[arms.<name>]` in one TOML file (see [example_sweep.toml](example_sweep.toml)) — no role classes, no intermediate JSON plans, no generated shell scripts. `perla-benchmark run` executes extraction and scoring in-process and exports paired bootstrap 95% CIs, sign-flip permutation $p$-values, non-inferiority verdicts, Pareto status, and Source Data CSVs.
-4. **One confirmation on the 15 human test papers**: Freeze the selected arm(s) in a test TOML pointing to the 15 held-out references and run once.
-
-## Commands
+## Workflow
 
 ```bash
-# 1. Validate a sweep TOML without making any API call
-perla-benchmark run experiments/benchmark/example_sweep.toml --check
+# 1. Build a leakage-guarded stratified cohort of new paired main+SI PDFs
+python experiments/benchmark/build_cohort.py \
+  ~/perla-data/perla/PaperPdfDls/"Paper PDFs" \
+  runs/teacher_cohort.toml \
+  --metadata-csv ~/perla-data/perla/open_alex_papers_downloaded_updated.csv \
+  --count 30
 
-# 2. Preflight 1 paper, then finish the full sweep in parallel with safe resuming
-perla-benchmark run experiments/benchmark/example_sweep.toml --limit 1 --workers 1
-perla-benchmark run experiments/benchmark/example_sweep.toml --workers 4 --resume
+# 2. Validate without API calls, then run the frontier teacher
+perla-benchmark run runs/teacher_cohort.toml --check
+perla-benchmark run runs/teacher_cohort.toml --workers 4
 
-# 3. Promote verified teacher runs into format-4 references (leakage-guarded)
-perla-benchmark promote-teacher runs/teacher/runs/repeat-1/teacher_3pass \
-  cohorts/unlabelled_dev.toml data/study_extraction/teacher_dev
+# 3. Promote verified teacher runs into format-4 references (emits papers.toml)
+perla-benchmark promote-teacher \
+  runs/teacher_cohort/runs/repeat-1/teacher_frontier \
+  runs/teacher_cohort.toml \
+  runs/teacher_refs
 
-# 4. Zero-API-cost offline audits on the 15 human test papers & cached parses
-PYTHONPATH=src python experiments/benchmark/offline_audit.py
+# 4. Paste runs/teacher_refs/papers.toml into ofat_ablation.toml or model_routing_sweep.toml
+perla-benchmark run experiments/benchmark/ofat_ablation.toml --check
+perla-benchmark run experiments/benchmark/ofat_ablation.toml --workers 4
 
-# 5. Render lama-aesthetics figures from real scored runs (`pip install -e '.[analysis]'`)
+# 5. Render Tufte / Doumont figures (PDF, PNG, SVG) from benchmark + optional /compare-admin export
 python experiments/benchmark/plot.py \
-  --data-dir experiments/benchmark/data \
-  --arms-dir runs/human_test_15/analysis \
-  --style main \
-  --output-dir experiments/benchmark/figures
+  --arms-dir runs/ofat_ablation/analysis \
+  --ab-overview runs/ab_overview.json \
+  --output-dir runs/figures
 ```
+
+## Exported Source Data tables (`analysis/`)
+
+`perla-benchmark run` / `analyze` exports: `arm_summary.csv`, `group_radar_metrics.csv` (with 95% bootstrap CIs), `per_paper_scores.csv`, `paired_deltas.csv`, `error_decomposition.csv`, `physical_parity.csv` (`PCE`, `Voc`, `Jsc`, `FF`, `Bandgap`, `T80` in canonical units including honest off-diagonal value errors), `paper_complexity.csv`, `stage_efficiency.csv`, and `distillation_summary.csv`.
