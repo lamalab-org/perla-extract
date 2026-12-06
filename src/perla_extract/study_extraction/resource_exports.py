@@ -78,7 +78,20 @@ def _observable_key(name: str | None, field: str | None = None) -> str | None:
         low = re.sub(r"[_\-]+", " ", candidate.casefold())
         if any(
             skip in low
-            for skip in ("difference", "deficit", "loss", "drop", "ratio", "change", "delta", "hysteresis")
+            for skip in (
+                "difference",
+                "deficit",
+                "loss",
+                "drop",
+                "ratio",
+                "change",
+                "delta",
+                "hysteresis",
+                "deviation",
+                "discrepancy",
+                "mismatch",
+                "relative",
+            )
         ):
             continue
         if re.search(r"(?<![a-z0-9])pce(?![a-z0-9])", low) or "power conversion efficiency" in low:

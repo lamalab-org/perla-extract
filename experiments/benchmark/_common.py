@@ -69,6 +69,10 @@ _NON_DIRECT_METRIC_PHRASES = (
     "hysteresis",
     "gain",
     "improvement",
+    "deviation",
+    "discrepancy",
+    "mismatch",
+    "relative",
 )
 
 # Tabulated AM1.5G Shockley-Queisser radiative open-circuit voltage limit (Ruhle 2016, Sol. Energy)
@@ -147,7 +151,7 @@ def match_canonical_metric(raw_name: str) -> str | None:
     if key in METRIC_ALIASES:
         return METRIC_ALIASES[key]
     low = re.sub(r"[_\-]+", " ", raw_name.casefold())
-    if any(skip in low for skip in _NON_DIRECT_METRIC_PHRASES):
+    if any(re.search(rf"\b{re.escape(skip)}\b", low) for skip in _NON_DIRECT_METRIC_PHRASES):
         return None
     if (
         re.search(r"(?<![a-z0-9])pce(?![a-z0-9])", low)
@@ -157,7 +161,13 @@ def match_canonical_metric(raw_name: str) -> str | None:
         return "PCE"
     if re.search(r"(?<![a-z0-9])voc(?![a-z0-9])", low) or "open circuit voltage" in low:
         return "Voc"
-    if re.search(r"(?<![a-z0-9])jsc(?![a-z0-9])", low) or "short circuit current" in low:
+    if (
+        re.search(r"(?<![a-z0-9])jsc(?![a-z0-9])", low)
+        or "short circuit current" in low
+        or "integrated current" in low
+        or "integrated photocurrent" in low
+        or "jeqe" in key
+    ):
         return "Jsc"
     if re.search(r"(?<![a-z0-9])ff(?![a-z0-9])", low) or "fill factor" in low:
         return "FF"
@@ -179,6 +189,8 @@ def normalize_pv_metric(
     u_norm = norm_key(u)
 
     if canonical == "Voc":
+        if "%" in u or "percent" in u_norm:
+            return None
         if "mv" in u_norm:
             return val / 1000.0
         if "v" in u_norm:
@@ -201,6 +213,8 @@ def normalize_pv_metric(
         return val
 
     if canonical == "Jsc":
+        if "%" in u or "percent" in u_norm:
+            return None
         if "ma" in u_norm:
             return val
         # A/cm2, A cm-2, A·cm^-2 without milli prefix
@@ -221,11 +235,16 @@ def extract_pv_metrics(items: list[dict[str, Any]]) -> dict[str, float]:
         cname = match_canonical_metric(str(rv.get("name", "")))
         if cname is None:
             continue
-        raw_v = (
-            rv.get("value_number")
-            if rv.get("value_number") is not None
-            else rv.get("raw_value")
-        )
+        if rv.get("value_number") is not None:
+            raw_v = rv.get("value_number")
+        else:
+            raw_v = rv.get("raw_value")
+            # Skip multi-value summary ranges (e.g. "24.9 to 25.3 mA cm-2") rather than
+            # silently truncating to the lower bound.
+            if isinstance(raw_v, str) and re.search(
+                r"\d\s*(?:to|~|–|—|-)\s*\d", raw_v, re.IGNORECASE
+            ):
+                continue
         unit = rv.get("unit") if isinstance(rv.get("unit"), str) else None
         norm_v = normalize_pv_metric(cname, to_float(raw_v), unit)
         if norm_v is not None and cname not in out:

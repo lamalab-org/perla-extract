@@ -791,6 +791,33 @@ def test_common_pv_normalization_and_unit_edge_cases() -> None:
     assert common.match_canonical_metric("Fill Factor (forward)") == "FF"
     assert common.match_canonical_metric("concentration_factor") is None
     assert common.match_canonical_metric("ideality_factor") is None
+    # Integrated EQE current density must match Jsc ('rate' in 'integrated' must not block it),
+    # while relative deviation/discrepancy/mismatch (%) must NEVER be treated as Jsc or Voc.
+    assert common.match_canonical_metric("integrated current density") == "Jsc"
+    assert common.match_canonical_metric("relative deviation from corresponding JSC") is None
+    assert common.normalize_pv_metric("Jsc", 0.8, "%") is None
+    assert common.normalize_pv_metric("Voc", 2.5, "%") is None
+    # Multi-value range strings with value_number=None must be skipped rather than truncated
+    assert common.extract_pv_metrics(
+            [
+                {"name": "JEQE SC", "raw_value": "24.9 to 25.3 mA cm-2", "value_number": None, "unit": "mA cm-2"},
+                {"name": "integrated current density", "raw_value": "24.81", "value_number": 24.81, "unit": "mA cm-2"},
+            ]
+        ) == {"Jsc": pytest.approx(24.81)}
+
+    # Split plot.py modules must import cleanly without matplotlib installed
+    plot_mod = _load_script_module("experiments/benchmark/plot.py", "perla_plot_import_test")
+    for fn_name in (
+        "plot_fig2_physical_fidelity",
+        "plot_fig3_expert_ab",
+        "plot_fig4_cost_quality_and_ofat",
+        "plot_ed_fig1_per_paper_and_complexity",
+        "plot_ed_fig2_errors_and_grounding",
+        "plot_ed_fig2_teacher_and_repeatability",
+        "plot_ed_fig3_stage_efficiency",
+        "plot_ed_fig6_ab_telemetry_and_bias",
+    ):
+        assert callable(getattr(plot_mod, fn_name))
 
     # Dead/low-efficiency cells (bare PCE <= 1.0) must NOT be rescaled x100 to 50-80%!
     assert common.normalize_pv_metric("PCE", 0.8, "") == pytest.approx(0.8)
@@ -904,7 +931,7 @@ def test_plot_ed_fig2_repeatability_anova_renders(tmp_path: Path) -> None:
     lama_stub = types.SimpleNamespace(TWO_COL_WIDTH=7.2)
     written = plot_mod.plot_ed_fig2_teacher_and_repeatability(
         tmp_path / "figs",
-        repeatability_dir=rep_dir,
+        repeatability_scores_csv=rep_dir / "per_repeat_scores.csv",
         plt=plt,
         np=np,
         lama=lama_stub,
