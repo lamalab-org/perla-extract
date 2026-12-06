@@ -573,3 +573,130 @@ def test_build_cohort_excludes_heldout_and_emits_valid_toml(tmp_path: Path) -> N
     pids = [p.paper_id for p in prepared.papers]
     assert pids == ["10.1002--adfm.202599999"]
     assert prepared.papers[0].supplement is not None
+
+
+def test_audit_human_extractions_computes_iaa_and_gold_gap(tmp_path: Path) -> None:
+    mod = _load_script_module(
+        "experiments/benchmark/audit_human_extractions.py", "audit_human_test"
+    )
+    humans_dir = tmp_path / "humans"
+    for ann, cells in (
+        ("Alice", [{"pce": {"value": 22.0, "unit": "%"}, "voc": {"value": 1.15, "unit": "V"}, "jsc": {"value": 24.5, "unit": "mA cm^-2"}, "ff": {"value": 78.0}}]),
+        ("Bob", [{"pce": {"value": 22.1, "unit": "%"}, "voc": {"value": 1.14, "unit": "V"}, "jsc": {"value": 24.4, "unit": "mA cm^-2"}, "ff": {"value": 78.5}}]),
+    ):
+        d = humans_dir / ann
+        d.mkdir(parents=True)
+        (d / "10.1000--p1.json").write_text(json.dumps({"doi": "10.1000/p1", "cells": cells}), encoding="utf-8")
+
+    v2_dir = tmp_path / "v2" / "10.1000--p1"
+    v2_dir.mkdir(parents=True)
+    v2_payload = {
+        "device_families": [{"family_id": "f1", "polarity": "p-i-n", "absorbers": []}],
+        "individual_devices": [{"device_id": "d1", "family_id": "f1"}, {"device_id": "d2", "family_id": "f1"}],
+        "performance_observations": [
+            {"observation_id": "o1", "device_id": "d1", "measurement_type": "jv_scan", "scan_direction": "reverse", "metrics": [{"name": "PCE", "value_number": 22.0, "unit": "%"}, {"name": "Voc", "value_number": 1.15, "unit": "V"}, {"name": "Jsc", "value_number": 24.5, "unit": "mA cm^-2"}, {"name": "FF", "value_number": 78.0, "unit": "%"}]},
+            {"observation_id": "o2", "device_id": "d2", "measurement_type": "jv_scan", "scan_direction": "reverse", "metrics": [{"name": "PCE", "value_number": 19.5, "unit": "%"}, {"name": "Voc", "value_number": 1.08, "unit": "V"}]},
+        ],
+        "population_statistics": [],
+        "stability_tests": [],
+    }
+    (v2_dir / "ground_truth.json").write_text(json.dumps(v2_payload), encoding="utf-8")
+
+    summary = mod.run_human_audit(humans_dir, tmp_path / "v2", tmp_path / "out", render_figure=False)
+    assert summary["n_annotators"] == 2
+    assert summary["iaa_median_f1"] == 1.0
+    assert summary["overlap_v2_papers"] == 1
+    assert summary["human_individual_vs_v2"]["mean_precision"] == 1.0
+    assert summary["human_individual_vs_v2"]["mean_recall"] < 0.75
+    assert (tmp_path / "out" / "human_human_iaa_matrix.csv").is_file()
+    assert (tmp_path / "out" / "human_vs_v2_gold.csv").is_file()
+
+
+def test_plot_pv_insights_extracts_all_four_relational_tables(tmp_path: Path) -> None:
+    mod = _load_script_module(
+        "experiments/benchmark/plot_pv_insights.py", "pv_insights_test"
+    )
+    study_dir = tmp_path / "studies" / "10.1000--demo"
+    study_dir.mkdir(parents=True)
+    study = {
+        "device_families": [
+            {"family_id": "f_ctrl", "label": "Control PTAA", "polarity": "p-i-n"},
+            {"family_id": "f_sam", "label": "Me-4PACz SAM buried interface", "polarity": "p-i-n"},
+        ],
+        "individual_devices": [
+            {"device_id": "d_ctrl", "family_id": "f_ctrl", "label": "Control device", "champion_status": "no"},
+            {"device_id": "d_sam", "family_id": "f_sam", "label": "SAM champion", "champion_status": "yes"},
+        ],
+        "performance_observations": [
+            {"observation_id": "o1", "device_id": "d_ctrl", "measurement_type": "jv_scan", "scan_direction": "reverse", "metrics": [{"name": "PCE", "value_number": 22.0, "unit": "%"}, {"name": "Voc", "value_number": 1.12, "unit": "V"}]},
+            {"observation_id": "o2", "device_id": "d_sam", "measurement_type": "jv_scan", "scan_direction": "reverse", "metrics": [{"name": "PCE", "value_number": 24.5, "unit": "%"}, {"name": "Voc", "value_number": 1.18, "unit": "V"}, {"name": "Jsc", "value_number": 25.6, "unit": "mA cm^-2"}]},
+            {"observation_id": "o3", "device_id": "d_sam", "measurement_type": "jv_scan", "scan_direction": "forward", "metrics": [{"name": "PCE", "value_number": 24.0, "unit": "%"}]},
+            {"observation_id": "o4", "device_id": "d_sam", "measurement_type": "stabilized_power_output", "scan_direction": "not_applicable", "metrics": [{"name": "PCE", "value_number": 24.1, "unit": "%"}]},
+            {"observation_id": "o5", "device_id": "d_sam", "measurement_type": "eqe_integrated_current", "scan_direction": "not_applicable", "metrics": [{"name": "Jsc", "value_number": 25.0, "unit": "mA cm^-2"}]},
+        ],
+        "population_statistics": [
+            {"population_id": "pop1", "family_id": "f_sam", "statistic_type": "mean", "sample_size": 24, "metrics": [{"name": "PCE", "value_number": 23.7, "unit": "%"}]},
+        ],
+        "stability_tests": [
+            {"test_id": "st1", "family_id": "f_sam", "device_id": "d_sam", "link_status": "explicit_device_link", "checkpoints": [{"checkpoint_id": "c1", "time": {"name": "time", "value_number": 1000, "unit": "h"}, "outcomes": [{"name": "T80", "value_number": 1000, "unit": "h"}]}]},
+        ],
+    }
+    (study_dir / "extraction.json").write_text(json.dumps(study), encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    datasets = mod.extract_pv_insights(tmp_path / "studies", out_dir)
+    assert len(datasets["paired_intervention_gains"]) == 1
+    assert datasets["paired_intervention_gains"][0]["delta_pce"] == 2.5
+    assert len(datasets["measurement_integrity_gaps"]) == 3  # rev-fwd, jv-spo, jsc-eqe
+    assert len(datasets["champion_vs_batch"]) == 1
+    assert datasets["champion_vs_batch"][0]["champion_gap_pp"] == 0.8
+    assert len(datasets["stability_attribution"]) == 1
+    assert datasets["stability_attribution"][0]["duration_hours"] == 1000.0
+
+    pytest.importorskip("matplotlib")
+    written = mod.plot_fig5_pv_insights(datasets, out_dir)
+    assert len(written) == 3
+    for p in written:
+        assert p.is_file() and p.stat().st_size > 0
+
+
+def test_plot_ed_fig6_and_fig1_overview_render(tmp_path: Path) -> None:
+    import types
+
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    plot_mod = _load_script_module("experiments/benchmark/plot.py", "plot_ed6_test")
+    fig1_mod = _load_script_module("experiments/benchmark/plot_fig1_and_ed1.py", "fig1_test")
+
+    ab_json = tmp_path / "ab.json"
+    ab_json.write_text(
+        json.dumps(
+            {
+                "totals": {"completed_votes": 40, "fast_clicks_under_15s": 2},
+                "leaderboard": [
+                    {"model_id": "gpt-5.4", "display_name": "GPT-5.4", "bt_rating": 1120.0},
+                    {"model_id": "human", "display_name": "Human", "bt_rating": 880.0},
+                ],
+                "position_bias": {
+                    "a_win_rate": 0.525,
+                    "a_win_rate_ci95_lower": 0.37,
+                    "a_win_rate_ci95_upper": 0.67,
+                    "binomial_p_value": 0.87,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    lama_stub = types.SimpleNamespace(TWO_COL_WIDTH=7.2)
+    ed6_files = plot_mod.plot_ed_fig6_ab_telemetry_and_bias(
+        ab_json, tmp_path / "figs", plt=plt, np=np, lama=lama_stub
+    )
+    assert len(ed6_files) == 3
+    f1_files = fig1_mod.render_fig1_living_resource(tmp_path / "figs")
+    ed1_files = fig1_mod.render_ed_fig1_method_and_schema(tmp_path / "figs")
+    assert len(f1_files) == 3 and len(ed1_files) == 3
+    for p in (*ed6_files, *f1_files, *ed1_files):
+        assert p.is_file() and p.stat().st_size > 0

@@ -215,6 +215,7 @@ def plot_fig2_physical_fidelity(
     lama: Any,
     focus_arm: str | None = None,
     human_scratch_arm: str | None = None,
+    human_iaa_band: tuple[float, float, float] | None = None,
 ) -> list[Path]:
     """Fig. 2: Physical observable parity small multiples + horizontal domain P/R strip."""
 
@@ -463,6 +464,10 @@ def plot_fig2_physical_fidelity(
         ax_m.set_ylim(len(GROUP_ORDER) - 0.42, -0.58)
         ax_m.set_xlim(x_lo, 1.11)
         ax_m.set_xticks(ticks)
+        if human_iaa_band is not None:
+            iaa_q25, iaa_med, iaa_q75 = human_iaa_band
+            ax_m.axvspan(iaa_q25, iaa_q75, color=HAIRLINE, alpha=0.35, zorder=1)
+            ax_m.axvline(iaa_med, color=MUTED, linestyle="--", lw=0.85, zorder=2)
         ax_m.set_title(title_txt, loc="left", fontsize=8.5, color=INK, pad=6)
         ax_m.set_xlabel(f"{title_txt} (95% bootstrap CI)", fontsize=7.6, color=SUBINK)
         ax_m.grid(axis="x", color=HAIRLINE, linewidth=0.5, alpha=0.6)
@@ -476,6 +481,10 @@ def plot_fig2_physical_fidelity(
     if scratch_arm is not None:
         dom_handles.append(
             Line2D([], [], marker="D", linestyle="-", lw=1.5, markersize=4.6, color=AMBER, label=arm_labels[scratch_arm])
+        )
+    if human_iaa_band is not None:
+        dom_handles.append(
+            Line2D([], [], linestyle="--", lw=1.0, color=MUTED, label=f"Human-Human IAA (med {human_iaa_band[1]:.2f})")
         )
     if other_arms:
         dom_handles.append(
@@ -674,21 +683,28 @@ def plot_fig4_cost_quality_and_ofat(
     arm_summary_csv: Path,
     out_dir: Path,
     *,
+    ofat_arm_summary_csv: Path | None = None,
     plt: Any,
     np: Any,
     lama: Any,
     margin_f1: float = 0.01,
 ) -> list[Path]:
-    """Fig. 4: Tufte Cost-Quality Pareto frontier + horizontal paired ΔF1 / Δcost forest."""
+    """Fig. 4: Tufte Cost-Quality Pareto frontier + horizontal paired ΔF1 / Δcost forest.
+
+    When ``ofat_arm_summary_csv`` is supplied, Panel a renders strictly from
+    ``arm_summary_csv`` (cross-family model & hybrid routing sweep) and Panel b
+    renders strictly from ``ofat_arm_summary_csv`` (controlled OFAT pipeline levers).
+    """
 
     from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 
     arm_rows = _read_csv(arm_summary_csv)
+    ofat_rows = _read_csv(ofat_arm_summary_csv) if ofat_arm_summary_csv is not None else arm_rows
     palette = _style_palette(plt)
     accent = palette[0]
 
     width = float(getattr(lama, "TWO_COL_WIDTH", 7.2))
-    non_base = [r for r in arm_rows if r.get("is_baseline") != "True"]
+    non_base = [r for r in ofat_rows if r.get("is_baseline") != "True"]
     height = max(3.4, 0.42 * max(len(non_base), 5) + 1.2)
     fig, (ax_a, ax_b) = plt.subplots(
         1, 2, figsize=(width * 1.18, height), gridspec_kw={"width_ratios": [1.18, 1.0]}
@@ -1362,12 +1378,263 @@ def plot_ed_fig3_stage_efficiency(
     return written
 
 
+def plot_ed_fig6_ab_telemetry_and_bias(
+    overview_json: Path,
+    out_dir: Path,
+    *,
+    plt: Any,
+    np: Any,
+    lama: Any,
+    filtered_overview_json: Path | None = None,
+) -> list[Path]:
+    """ED Fig. 6: Blinded /compare vote-time telemetry, fast-click sensitivity & position bias."""
+
+    payload = json.loads(overview_json.read_text(encoding="utf-8"))
+    pos_bias = payload.get("position_bias") or {}
+    totals = payload.get("totals") or {}
+    leaderboard = payload.get("leaderboard") or []
+    filtered_payload = (
+        json.loads(filtered_overview_json.read_text(encoding="utf-8"))
+        if (filtered_overview_json is not None and filtered_overview_json.is_file())
+        else None
+    )
+
+    palette = _style_palette(plt)
+    accent = palette[0]
+    width = float(getattr(lama, "TWO_COL_WIDTH", 7.2))
+    fig, (ax_a, ax_b, ax_c) = plt.subplots(1, 3, figsize=(width * 1.25, 3.2))
+    fig.subplots_adjust(wspace=0.46, top=0.80, bottom=0.20, left=0.07, right=0.98)
+
+    # Panel a: Vote decision-time telemetry (raw durations if exported, else summary bars)
+    durations = [
+        float(v)
+        for v in (payload.get("vote_durations_seconds") or [])
+        if _flt(v) is not None and float(v) > 0
+    ]
+    if durations:
+        bins = np.logspace(np.log10(max(min(durations), 1.0)), np.log10(max(max(durations), 30.0)), 18)
+        ax_a.hist(durations, bins=bins, color=accent, alpha=0.72, edgecolor="white", lw=0.4)
+        ax_a.axvline(15.0, color=ALERT, ls="--", lw=1.0)
+        ax_a.set_xscale("log")
+        ax_a.set_xlabel("Decision time per vote (s, log)", fontsize=7.4, color=SUBINK)
+        ax_a.set_ylabel("Votes", fontsize=7.4, color=SUBINK)
+    else:
+        n_total = int(totals.get("completed_votes", totals.get("total_votes", 0)) or 0)
+        n_fast = int(totals.get("fast_clicks_under_15s", 0) or 0)
+        n_valid = max(n_total - n_fast, 0)
+        ax_a.bar([0, 1], [n_valid, n_fast], width=0.52, color=[accent, ALERT], alpha=0.85)
+        ax_a.set_xticks([0, 1])
+        ax_a.set_xticklabels([r"$\geq$15 s", "<15 s"], fontsize=7.5)
+        ax_a.set_ylabel("Votes", fontsize=7.4, color=SUBINK)
+        for idx, count in enumerate((n_valid, n_fast)):
+            ax_a.text(idx, count + max(n_total * 0.03, 0.3), str(count), ha="center", va="bottom", fontsize=7.2, color=INK)
+    ax_a.set_title("Decision-time telemetry", loc="left", fontsize=8.2, color=INK, pad=6)
+    _clean_spines(ax_a)
+    _panel_label(ax_a, "a", x=-0.20, y=1.08)
+
+    # Panel b: Bradley-Terry rating sensitivity (All votes vs >=15s filtered if supplied)
+    if leaderboard:
+        names = [str(r.get("display_name") or r.get("model_id") or "") for r in leaderboard]
+        bt_all = [float(r.get("bt_rating", 1000.0)) for r in leaderboard]
+        filt_map = (
+            {
+                str(r.get("model_id") or r.get("display_name") or ""): float(r.get("bt_rating", 1000.0))
+                for r in (filtered_payload.get("leaderboard") or [])
+            }
+            if filtered_payload is not None
+            else {}
+        )
+        yb = np.arange(len(names), dtype=float)
+        ax_b.axvline(1000.0, color=HAIRLINE, ls="--", lw=0.8)
+        for idx, (row, rating) in enumerate(zip(leaderboard, bt_all, strict=True)):
+            key = str(row.get("model_id") or row.get("display_name") or "")
+            ax_b.scatter(rating, idx, s=34, color=MUTED if filt_map else accent, zorder=4, label="All votes" if idx == 0 else None)
+            if key in filt_map:
+                ax_b.plot([rating, filt_map[key]], [idx, idx], color=HAIRLINE, lw=1.4, zorder=3)
+                ax_b.scatter(filt_map[key], idx, s=34, color=accent, zorder=5, label=r"$\geq$15 s only" if idx == 0 else None)
+        ax_b.set_yticks(yb)
+        ax_b.set_yticklabels(names, fontsize=7.2, color=INK)
+        ax_b.set_ylim(len(names) - 0.45, -0.55)
+        if filt_map:
+            ax_b.legend(loc="lower right", frameon=False, fontsize=6.6)
+    ax_b.set_xlabel("Bradley-Terry rating", fontsize=7.4, color=SUBINK)
+    ax_b.set_title("Fast-click sensitivity", loc="left", fontsize=8.2, color=INK, pad=6)
+    _clean_spines(ax_b, keep_left=False)
+    ax_b.tick_params(axis="y", length=0)
+    _panel_label(ax_b, "b", x=-0.34, y=1.08)
+
+    # Panel c: A-vs-B position-bias check (Wilson 95% CI + exact binomial p)
+    rows_c: list[tuple[str, float, float, float, float | None, str]] = []
+    for lbl, pb, col in (
+        ("All votes", pos_bias, MUTED if filtered_payload else accent),
+        (r"$\geq$15 s only", (filtered_payload or {}).get("position_bias") or {}, accent),
+    ):
+        rate = _flt(pb.get("a_win_rate"))
+        if rate is None:
+            continue
+        lo = _flt(pb.get("a_win_rate_ci95_lower"))
+        hi = _flt(pb.get("a_win_rate_ci95_upper"))
+        pval = _flt(pb.get("binomial_p_value"))
+        rows_c.append(
+            (
+                lbl,
+                rate * 100.0,
+                (lo * 100.0) if lo is not None else rate * 100.0,
+                (hi * 100.0) if hi is not None else rate * 100.0,
+                pval,
+                col,
+            )
+        )
+    ax_c.axvline(50.0, color=SUBINK, ls="--", lw=0.9, zorder=1)
+    if rows_c:
+        for idx, (lbl, pt, lo, hi, pval, col) in enumerate(rows_c):
+            ax_c.hlines(idx, lo, hi, color=col, lw=2.2, zorder=3)
+            ax_c.scatter(pt, idx, s=46, color=col, zorder=4)
+            ptxt = f"\n(p={pval:.2f})" if pval is not None else ""
+            ax_c.text(hi + 1.5, idx, f"{pt:.1f}%{ptxt}", va="center", ha="left", fontsize=6.6, color=col, fontweight="bold")
+        ax_c.set_yticks(np.arange(len(rows_c)))
+        ax_c.set_yticklabels([r[0] for r in rows_c], fontsize=7.2, color=INK)
+        ax_c.set_ylim(len(rows_c) - 0.35, -0.65)
+    ax_c.set_xlim(28, 76)
+    ax_c.set_xlabel("Left-panel (A) selection rate (%)", fontsize=7.4, color=SUBINK)
+    ax_c.set_title("A-vs-B position-bias check", loc="left", fontsize=8.2, color=INK, pad=6)
+    _clean_spines(ax_c, keep_left=False)
+    ax_c.tick_params(axis="y", length=0)
+    _panel_label(ax_c, "c", x=-0.26, y=1.08)
+
+    written = _save_all(fig, out_dir, "ed_fig6_ab_telemetry_and_bias")
+    plt.close(fig)
+    return written
+
+
+def plot_ed_fig2_teacher_and_repeatability(
+    out_dir: Path,
+    *,
+    primary_ofat_csv: Path | None = None,
+    alt_ofat_csv: Path | None = None,
+    repeatability_scores_csv: Path | None = None,
+    teacher_calibration_csv: Path | None = None,
+    plt: Any,
+    np: Any,
+    lama: Any,
+) -> list[Path]:
+    """ED Fig. 2: Teacher proxy calibration, 2nd-family invariance & 10x3 repeatability."""
+
+    palette = _style_palette(plt)
+    accent = palette[0]
+    width = float(getattr(lama, "TWO_COL_WIDTH", 7.2))
+    fig, (ax_a, ax_b, ax_c) = plt.subplots(1, 3, figsize=(width * 1.28, 3.3))
+    fig.subplots_adjust(wspace=0.44, top=0.80, bottom=0.20, left=0.07, right=0.98)
+
+    # Panel a: Teacher-proxy calibration scatter (teacher F1 vs. Human+LLM gold F1)
+    if teacher_calibration_csv is not None and teacher_calibration_csv.is_file():
+        cal_rows = _read_csv(teacher_calibration_csv)
+        xs = [_flt(r.get("teacher_f1")) for r in cal_rows]
+        ys = [_flt(r.get("gold_f1")) for r in cal_rows]
+        pts = [
+            (x, y, str(r.get("arm_label") or r.get("arm_id") or ""))
+            for r, x, y in zip(cal_rows, xs, ys, strict=True)
+            if x is not None and y is not None
+        ]
+        if pts:
+            ax_a.scatter([p[0] for p in pts], [p[1] for p in pts], s=36, color=accent, zorder=4)
+            for x, y, lbl in pts:
+                ax_a.annotate(lbl, xy=(x, y), xytext=(4, 4), textcoords="offset points", fontsize=6.4, color=INK)
+            if len(pts) >= 2:
+                xarr = np.asarray([p[0] for p in pts])
+                yarr = np.asarray([p[1] for p in pts])
+                coef = np.polyfit(xarr, yarr, 1)
+                grid = np.linspace(xarr.min() - 0.01, xarr.max() + 0.01, 40)
+                ax_a.plot(grid, np.polyval(coef, grid), color=HAIRLINE, ls="--", lw=1.0)
+    else:
+        ax_a.text(0.5, 0.5, "Supply --teacher-calibration-csv", transform=ax_a.transAxes, ha="center", va="center", fontsize=7.0, color=MUTED)
+    ax_a.set_xlabel("Agreement vs. frontier teacher (F1)", fontsize=7.3, color=SUBINK)
+    ax_a.set_ylabel("True F1 vs. Human+LLM gold", fontsize=7.3, color=SUBINK)
+    ax_a.set_title("Teacher proxy calibration", loc="left", fontsize=8.2, color=INK, pad=6)
+    _clean_spines(ax_a)
+    _panel_label(ax_a, "a", x=-0.22, y=1.08)
+
+    # Panel b: Cross-family teacher invariance (paired ΔF1 under primary vs 2nd teacher)
+    if (
+        primary_ofat_csv is not None
+        and primary_ofat_csv.is_file()
+        and alt_ofat_csv is not None
+        and alt_ofat_csv.is_file()
+    ):
+        p_rows = {r["arm_id"]: r for r in _read_csv(primary_ofat_csv) if r.get("is_baseline") != "True"}
+        a_rows = {r["arm_id"]: r for r in _read_csv(alt_ofat_csv) if r.get("is_baseline") != "True"}
+        shared = [aid for aid in p_rows if aid in a_rows]
+        ax_b.axvline(0.0, color=HAIRLINE, ls="--", lw=0.8)
+        for idx, aid in enumerate(shared):
+            dp = _flt(p_rows[aid].get("delta_macro_f1"))
+            da = _flt(a_rows[aid].get("delta_macro_f1"))
+            if dp is None or da is None:
+                continue
+            ax_b.plot([dp, da], [idx, idx], color=HAIRLINE, lw=1.5)
+            ax_b.scatter(dp, idx, s=34, color=accent, zorder=5, label="Primary teacher" if idx == 0 else None)
+            ax_b.scatter(da, idx, s=32, marker="D", color=AMBER, zorder=5, label="2nd-family teacher" if idx == 0 else None)
+        if shared:
+            ax_b.set_yticks(np.arange(len(shared)))
+            ax_b.set_yticklabels([p_rows[a]["arm_label"] for a in shared], fontsize=7.2, color=INK)
+            ax_b.set_ylim(len(shared) - 0.45, -0.55)
+            ax_b.legend(loc="lower left", frameon=False, fontsize=6.5)
+    else:
+        ax_b.text(0.5, 0.5, "Supply --alt-ofat-arms-dir", transform=ax_b.transAxes, ha="center", va="center", fontsize=7.0, color=MUTED)
+    ax_b.set_xlabel(r"Paired $\Delta$ F1 across teachers", fontsize=7.3, color=SUBINK)
+    ax_b.set_title("Teacher-family invariance", loc="left", fontsize=8.2, color=INK, pad=6)
+    _clean_spines(ax_b, keep_left=False)
+    ax_b.tick_params(axis="y", length=0)
+    _panel_label(ax_b, "b", x=-0.28, y=1.08)
+
+    # Panel c: Repeatability variance decomposition (paper-to-paper SD vs run-to-run SD)
+    if repeatability_scores_csv is not None and repeatability_scores_csv.is_file():
+        rep_rows = _read_csv(repeatability_scores_csv)
+        by_paper: dict[str, list[float]] = defaultdict(list)
+        for r in rep_rows:
+            v = _flt(r.get("core_macro_f1"))
+            if v is not None:
+                by_paper[str(r.get("paper_id") or "")].append(v)
+        paper_means = [float(np.mean(vs)) for vs in by_paper.values() if vs]
+        within_sds = [float(np.std(vs, ddof=1)) for vs in by_paper.values() if len(vs) >= 2]
+        between_sd = float(np.std(paper_means, ddof=1)) if len(paper_means) >= 2 else 0.0
+        run_sd = float(np.mean(within_sds)) if within_sds else 0.0
+        comps = ["Paper-to-paper\nvariance (SD)", "Run-to-run LLM\nstochasticity (SD)"]
+        vals = [between_sd, run_sd]
+        cols = [MUTED, NI_FILL]
+        yc = np.arange(len(comps))
+        ax_c.barh(yc, vals, height=0.45, color=cols, alpha=0.88)
+        for i, v in enumerate(vals):
+            ax_c.text(v + 0.002, i, f"{v:.4f}", va="center", fontsize=7.1, color=cols[i], fontweight="bold")
+        ax_c.set_yticks(yc)
+        ax_c.set_yticklabels(comps, fontsize=7.2, color=INK)
+        ax_c.set_ylim(len(comps) - 0.45, -0.55)
+        ax_c.set_xlim(0.0, max(max(vals) * 1.35, 0.02))
+    else:
+        ax_c.text(0.5, 0.5, "Supply --repeatability-dir", transform=ax_c.transAxes, ha="center", va="center", fontsize=7.0, color=MUTED)
+    ax_c.set_xlabel("Core-fact macro F1 scale", fontsize=7.3, color=SUBINK)
+    ax_c.set_title("Repeatability (10 x 3 runs)", loc="left", fontsize=8.2, color=INK, pad=6)
+    _clean_spines(ax_c, keep_left=False)
+    ax_c.tick_params(axis="y", length=0)
+    _panel_label(ax_c, "c", x=-0.38, y=1.08)
+
+    written = _save_all(fig, out_dir, "ed_fig2_teacher_and_repeatability")
+    plt.close(fig)
+    return written
+
+
 def generate_all_figures(
     data_dir: Path,
     output_dir: Path,
     *,
     arms_dir: Path | None = None,
+    model_arms_dir: Path | None = None,
+    ofat_arms_dir: Path | None = None,
+    alt_ofat_arms_dir: Path | None = None,
+    repeatability_dir: Path | None = None,
+    teacher_calibration_csv: Path | None = None,
+    human_iaa_summary: Path | None = None,
     ab_overview: Path | None = None,
+    ab_filtered_overview: Path | None = None,
     focus_arm: str | None = None,
     human_scratch_arm: str | None = None,
     style: Literal["main", "presentation", "dark"] = "main",
@@ -1390,9 +1657,13 @@ def generate_all_figures(
 
     lama_aesthetics.get_style(style)
     resolved = arms_dir if arms_dir is not None else data_dir
+    model_resolved = model_arms_dir if model_arms_dir is not None else resolved
+    ofat_resolved = ofat_arms_dir if ofat_arms_dir is not None else resolved
     written: list[Path] = []
 
     arm_summary = resolved / "arm_summary.csv"
+    model_arm_summary = model_resolved / "arm_summary.csv"
+    ofat_arm_summary = ofat_resolved / "arm_summary.csv"
     group_csv = resolved / "group_radar_metrics.csv"
     per_paper_csv = resolved / "per_paper_scores.csv"
     error_csv = resolved / "error_decomposition.csv"
@@ -1402,6 +1673,16 @@ def generate_all_figures(
     distill_csv = resolved / "distillation_summary.csv"
     if not distill_csv.is_file():
         distill_csv = data_dir / "distillation_study.csv"
+
+    human_iaa_band: tuple[float, float, float] | None = None
+    if human_iaa_summary is not None and human_iaa_summary.is_file():
+        iaa_data = json.loads(human_iaa_summary.read_text(encoding="utf-8"))
+        med = _flt(iaa_data.get("iaa_median_f1"))
+        iqr = iaa_data.get("iaa_iqr_f1")
+        if med is not None and isinstance(iqr, list) and len(iqr) == 2:
+            q25, q75 = _flt(iqr[0]), _flt(iqr[1])
+            if q25 is not None and q75 is not None:
+                human_iaa_band = (q25, med, q75)
 
     if group_csv.is_file():
         written.extend(
@@ -1414,6 +1695,7 @@ def generate_all_figures(
                 lama=lama_aesthetics,
                 focus_arm=focus_arm,
                 human_scratch_arm=human_scratch_arm,
+                human_iaa_band=human_iaa_band,
             )
         )
     if ab_overview is not None and ab_overview.is_file():
@@ -1426,15 +1708,43 @@ def generate_all_figures(
                 lama=lama_aesthetics,
             )
         )
-    if arm_summary.is_file():
         written.extend(
-            plot_fig4_cost_quality_and_ofat(
-                arm_summary,
+            plot_ed_fig6_ab_telemetry_and_bias(
+                ab_overview,
                 output_dir,
                 plt=plt,
                 np=np,
                 lama=lama_aesthetics,
+                filtered_overview_json=ab_filtered_overview,
+            )
+        )
+    if model_arm_summary.is_file():
+        written.extend(
+            plot_fig4_cost_quality_and_ofat(
+                model_arm_summary,
+                output_dir,
+                ofat_arm_summary_csv=ofat_arm_summary if ofat_arm_summary.is_file() else None,
+                plt=plt,
+                np=np,
+                lama=lama_aesthetics,
                 margin_f1=margin_f1,
+            )
+        )
+    if (
+        (alt_ofat_arms_dir is not None and (alt_ofat_arms_dir / "arm_summary.csv").is_file())
+        or (repeatability_dir is not None and (repeatability_dir / "per_paper_scores.csv").is_file())
+        or (teacher_calibration_csv is not None and teacher_calibration_csv.is_file())
+    ):
+        written.extend(
+            plot_ed_fig2_teacher_and_repeatability(
+                output_dir,
+                primary_ofat_csv=ofat_arm_summary if ofat_arm_summary.is_file() else None,
+                alt_ofat_csv=(alt_ofat_arms_dir / "arm_summary.csv") if alt_ofat_arms_dir is not None else None,
+                repeatability_scores_csv=(repeatability_dir / "per_paper_scores.csv") if repeatability_dir is not None else None,
+                teacher_calibration_csv=teacher_calibration_csv,
+                plt=plt,
+                np=np,
+                lama=lama_aesthetics,
             )
         )
     if arm_summary.is_file() and per_paper_csv.is_file():
@@ -1491,7 +1801,14 @@ def render(
     output_dir: Path = Path("experiments/benchmark/figures"),
     *,
     arms_dir: Path | None = None,
+    model_arms_dir: Path | None = None,
+    ofat_arms_dir: Path | None = None,
+    alt_ofat_arms_dir: Path | None = None,
+    repeatability_dir: Path | None = None,
+    teacher_calibration_csv: Path | None = None,
+    human_iaa_summary: Path | None = None,
     ab_overview: Path | None = None,
+    ab_filtered_overview: Path | None = None,
     focus_arm: str | None = None,
     human_scratch_arm: str | None = None,
     style: Literal["main", "presentation", "dark"] = "main",
@@ -1503,7 +1820,14 @@ def render(
         data_dir,
         output_dir,
         arms_dir=arms_dir,
+        model_arms_dir=model_arms_dir,
+        ofat_arms_dir=ofat_arms_dir,
+        alt_ofat_arms_dir=alt_ofat_arms_dir,
+        repeatability_dir=repeatability_dir,
+        teacher_calibration_csv=teacher_calibration_csv,
+        human_iaa_summary=human_iaa_summary,
         ab_overview=ab_overview,
+        ab_filtered_overview=ab_filtered_overview,
         focus_arm=focus_arm,
         human_scratch_arm=human_scratch_arm,
         style=style,
