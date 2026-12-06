@@ -267,12 +267,12 @@ def plot_fig2_physical_fidelity(
     if present_obs:
         n_obs = min(len(present_obs), 5)
         shown_obs = present_obs[:n_obs]
-        fig = plt.figure(figsize=(width * 1.05, width * 0.68))
-        gs = fig.add_gridspec(
-            2, n_obs, height_ratios=[1.15, 1.0], hspace=0.56, wspace=0.38
-        )
+        fig = plt.figure(figsize=(width * 1.06, width * 0.70))
+        gs = fig.add_gridspec(2, 1, height_ratios=[1.12, 1.0], hspace=0.58)
+        gs_top = gs[0].subgridspec(1, n_obs, wspace=0.38)
+        gs_bot = gs[1].subgridspec(1, 2, wspace=0.16)
         for idx, obs in enumerate(shown_obs):
-            ax = fig.add_subplot(gs[0, idx])
+            ax = fig.add_subplot(gs_top[0, idx])
             rows = parity_by_obs[obs]
             xs_all: list[float] = []
             ys_all: list[float] = []
@@ -358,175 +358,139 @@ def plot_fig2_physical_fidelity(
             columnspacing=1.4,
             bbox_to_anchor=(0.52, 0.495),
         )
-        ax_dom = fig.add_subplot(gs[1, :])
-        dom_letter = "b"
+        ax_prec = fig.add_subplot(gs_bot[0, 0])
+        ax_rec = fig.add_subplot(gs_bot[0, 1])
+        prec_letter, rec_letter = "b", "c"
     else:
-        fig, ax_dom = plt.subplots(figsize=(width, width * 0.38))
-        dom_letter = "a"
+        fig, (ax_prec, ax_rec) = plt.subplots(1, 2, figsize=(width * 1.04, width * 0.40))
+        fig.subplots_adjust(wspace=0.16)
+        prec_letter, rec_letter = "a", "b"
 
-    # Horizontal dot-and-whisker Precision & Recall across 4 scientific domains
+    # Aligned Tufte small multiples: Precision (left) & Recall (right) across 4 layers
     y_pos = np.arange(len(GROUP_ORDER), dtype=float)
-    offset = 0.11 if scratch_arm is not None else 0.15
-    scratch_offset = 0.26
-    all_vals: list[float] = []
-
+    lane_off = 0.16 if scratch_arm is not None else 0.0
     other_arms = [aid for aid in arm_ids_seen if aid not in {focal, scratch_arm}]
-    for o_aid in other_arms:
-        for idx, g in enumerate(GROUP_ORDER):
-            row = by_arm_group[o_aid].get(g, {})
-            p_val = _flt(row.get("macro_precision")) or _flt(row.get("micro_precision"))
-            r_val = _flt(row.get("macro_recall")) or _flt(row.get("micro_recall"))
-            if p_val is not None:
-                all_vals.append(p_val)
-                ax_dom.scatter(p_val, idx - offset, s=14, color=HAIRLINE, zorder=2)
-            if r_val is not None:
-                all_vals.append(r_val)
-                ax_dom.scatter(
-                    r_val,
-                    idx + offset,
-                    s=14,
-                    facecolors="none",
-                    edgecolors=MUTED,
-                    linewidths=0.7,
-                    zorder=2,
-                )
 
-    # Optional Human-from-scratch benchmark arm highlighted in warm amber diamonds (dedicated sub-lanes)
-    if scratch_arm is not None:
+    all_pr: list[float] = []
+    for aid in arm_ids_seen:
+        for g in GROUP_ORDER:
+            row = by_arm_group[aid].get(g, {})
+            for k in (
+                "macro_precision",
+                "micro_precision",
+                "macro_precision_ci95_lower",
+                "macro_recall",
+                "micro_recall",
+                "macro_recall_ci95_lower",
+            ):
+                if (v := _flt(row.get(k))) is not None:
+                    all_pr.append(v)
+    min_v = min(all_pr) if all_pr else 0.0
+    x_lo = 0.40 if min_v >= 0.46 else (0.20 if min_v >= 0.25 else 0.0)
+    ticks = [t for t in (0.0, 0.2, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0) if t >= x_lo]
+
+    for panel_idx, (ax_m, metric_kind, title_txt, letter) in enumerate(
+        (
+            (ax_prec, "precision", "Precision", prec_letter),
+            (ax_rec, "recall", "Recall", rec_letter),
+        )
+    ):
+        for o_aid in other_arms:
+            for idx, g in enumerate(GROUP_ORDER):
+                row = by_arm_group[o_aid].get(g, {})
+                val = _flt(row.get(f"macro_{metric_kind}")) or _flt(
+                    row.get(f"micro_{metric_kind}")
+                )
+                if val is not None:
+                    ax_m.scatter(val, idx - lane_off, s=14, color=HAIRLINE, zorder=2)
+
         for idx, g in enumerate(GROUP_ORDER):
-            row = by_arm_group[scratch_arm].get(g, {})
-            sp = _flt(row.get("macro_precision")) or _flt(row.get("micro_precision"))
-            sr = _flt(row.get("macro_recall")) or _flt(row.get("micro_recall"))
-            sp_lo = _flt(row.get("macro_precision_ci95_lower"))
-            sp_hi = _flt(row.get("macro_precision_ci95_upper"))
-            sr_lo = _flt(row.get("macro_recall_ci95_lower"))
-            sr_hi = _flt(row.get("macro_recall_ci95_upper"))
-            if sp is not None:
-                all_vals.append(sp)
-                if sp_lo is not None:
-                    all_vals.append(sp_lo)
-                if sp_lo is not None and sp_hi is not None:
-                    ax_dom.hlines(idx - scratch_offset, sp_lo, sp_hi, color=AMBER, lw=1.2, alpha=0.85, zorder=3)
-                ax_dom.scatter(sp, idx - scratch_offset, s=26, marker="D", color=AMBER, zorder=4)
-                ax_dom.text(
-                    (sp_hi if sp_hi is not None else sp) + 0.012,
-                    idx - scratch_offset,
-                    f"{sp:.2f}" + (f"  {arm_labels[scratch_arm]} P" if idx == 0 else ""),
+            # Focal automated pipeline (top sub-lane)
+            row = by_arm_group[focal].get(g, {})
+            val = _flt(row.get(f"macro_{metric_kind}"))
+            lo = _flt(row.get(f"macro_{metric_kind}_ci95_lower"))
+            hi = _flt(row.get(f"macro_{metric_kind}_ci95_upper"))
+            if val is None:
+                val = _flt(row.get(f"micro_{metric_kind}"))
+            if val is not None:
+                if lo is not None and hi is not None:
+                    ax_m.hlines(idx - lane_off, lo, hi, color=accent, lw=1.7, zorder=4)
+                ax_m.scatter(val, idx - lane_off, s=38, color=accent, zorder=5)
+                ax_m.text(
+                    (hi if hi is not None else val) + 0.014,
+                    idx - lane_off,
+                    f"{val:.2f}",
                     va="center",
                     ha="left",
-                    fontsize=6.9,
-                    color=AMBER,
-                    fontweight="bold" if idx == 0 else "normal",
-                )
-            if sr is not None:
-                all_vals.append(sr)
-                if sr_lo is not None:
-                    all_vals.append(sr_lo)
-                if sr_lo is not None and sr_hi is not None:
-                    ax_dom.hlines(idx + scratch_offset, sr_lo, sr_hi, color=AMBER, lw=1.2, alpha=0.85, zorder=3)
-                ax_dom.scatter(
-                    sr,
-                    idx + scratch_offset,
-                    s=26,
-                    marker="D",
-                    facecolors="white",
-                    edgecolors=AMBER,
-                    linewidths=1.2,
-                    zorder=4,
-                )
-                ax_dom.text(
-                    (sr_lo if sr_lo is not None else sr) - 0.012,
-                    idx + scratch_offset,
-                    f"{arm_labels[scratch_arm]} R ({sr:.2f})" if idx == 0 else f"{sr:.2f}",
-                    va="center",
-                    ha="right",
-                    fontsize=6.9,
-                    color=AMBER,
+                    fontsize=7.4,
+                    color=accent,
                     fontweight="bold" if idx == 0 else "normal",
                 )
 
-    for idx, g in enumerate(GROUP_ORDER):
-        row = by_arm_group[focal].get(g, {})
-        p_val = _flt(row.get("macro_precision"))
-        p_lo = _flt(row.get("macro_precision_ci95_lower"))
-        p_hi = _flt(row.get("macro_precision_ci95_upper"))
-        if p_val is None:
-            p_val = _flt(row.get("micro_precision"))
-        r_val = _flt(row.get("macro_recall"))
-        r_lo = _flt(row.get("macro_recall_ci95_lower"))
-        r_hi = _flt(row.get("macro_recall_ci95_upper"))
-        if r_val is None:
-            r_val = _flt(row.get("micro_recall"))
+            # Human-from-scratch benchmark (bottom sub-lane, warm amber diamond)
+            if scratch_arm is not None:
+                srow = by_arm_group[scratch_arm].get(g, {})
+                sval = _flt(srow.get(f"macro_{metric_kind}"))
+                slo = _flt(srow.get(f"macro_{metric_kind}_ci95_lower"))
+                shi = _flt(srow.get(f"macro_{metric_kind}_ci95_upper"))
+                if sval is None:
+                    sval = _flt(srow.get(f"micro_{metric_kind}"))
+                if sval is not None:
+                    if slo is not None and shi is not None:
+                        ax_m.hlines(idx + lane_off, slo, shi, color=AMBER, lw=1.5, zorder=4)
+                    ax_m.scatter(
+                        sval, idx + lane_off, s=32, marker="D", color=AMBER, zorder=5
+                    )
+                    ax_m.text(
+                        (shi if shi is not None else sval) + 0.014,
+                        idx + lane_off,
+                        f"{sval:.2f}",
+                        va="center",
+                        ha="left",
+                        fontsize=7.3,
+                        color=AMBER,
+                    )
 
-        if p_val is not None:
-            all_vals.append(p_val)
-            if p_lo is not None:
-                all_vals.append(p_lo)
-            if p_lo is not None and p_hi is not None:
-                ax_dom.hlines(idx - offset, p_lo, p_hi, color=accent, lw=1.6, zorder=4)
-            ax_dom.scatter(p_val, idx - offset, s=38, color=accent, zorder=5)
-            ax_dom.text(
-                (p_hi if p_hi is not None else p_val) + 0.012,
-                idx - offset,
-                f"{p_val:.2f}" + ("  Precision" if idx == 0 else ""),
-                va="center",
-                ha="left",
-                fontsize=7.5,
-                color=accent if idx == 0 else INK,
-                fontweight="bold" if idx == 0 else "normal",
+        ax_m.set_yticks(y_pos)
+        if panel_idx == 0:
+            ax_m.set_yticklabels(
+                [GROUP_LABELS[g] for g in GROUP_ORDER], fontsize=8.3, color=INK
             )
-        if r_val is not None:
-            all_vals.append(r_val)
-            if r_lo is not None:
-                all_vals.append(r_lo)
-            if r_lo is not None and r_hi is not None:
-                ax_dom.hlines(idx + offset, r_lo, r_hi, color=INK, lw=1.6, zorder=4)
-            ax_dom.scatter(
-                r_val,
-                idx + offset,
-                s=38,
-                facecolors="white",
-                edgecolors=INK,
-                linewidths=1.3,
-                zorder=5,
-            )
-            ax_dom.text(
-                (r_hi if r_hi is not None else r_val) + 0.012,
-                idx + offset,
-                f"{r_val:.2f}" + ("  Recall" if idx == 0 else ""),
-                va="center",
-                ha="left",
-                fontsize=7.5,
-                color=INK,
-                fontweight="bold" if idx == 0 else "normal",
-            )
-        if p_val is not None and r_val is not None:
-            ax_dom.plot(
-                [p_val, r_val],
-                [idx - offset, idx + offset],
-                color=HAIRLINE,
-                lw=0.8,
-                zorder=3,
-            )
+            _panel_label(ax_m, letter, x=-0.30, y=1.08)
+        else:
+            ax_m.set_yticklabels(["" for _ in GROUP_ORDER])
+            _panel_label(ax_m, letter, x=-0.06, y=1.08)
+        ax_m.set_ylim(len(GROUP_ORDER) - 0.42, -0.58)
+        ax_m.set_xlim(x_lo, 1.11)
+        ax_m.set_xticks(ticks)
+        ax_m.set_title(title_txt, loc="left", fontsize=8.5, color=INK, pad=6)
+        ax_m.set_xlabel(f"{title_txt} (95% bootstrap CI)", fontsize=7.6, color=SUBINK)
+        ax_m.grid(axis="x", color=HAIRLINE, linewidth=0.5, alpha=0.6)
+        _clean_spines(ax_m, keep_left=False, keep_bottom=True)
+        ax_m.tick_params(axis="y", length=0)
 
-    min_v = min(all_vals) if all_vals else 0.0
-    x_lo = 0.40 if min_v >= 0.48 else (0.20 if min_v >= 0.25 else 0.0)
-    ticks = [t for t in (0.0, 0.2, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0) if t >= x_lo]
-    ax_dom.set_yticks(y_pos)
-    ax_dom.set_yticklabels([GROUP_LABELS[g] for g in GROUP_ORDER], fontsize=8.4, color=INK)
-    ax_dom.set_ylim(len(GROUP_ORDER) - 0.42, -0.58)
-    ax_dom.set_xlim(x_lo, 1.18 if scratch_arm is not None else 1.13)
-    ax_dom.set_xticks(ticks)
-    legend_note = (
-        f"Score vs. expert-adjudicated reference ({arm_labels.get(focal, focal)} vs. {arm_labels[scratch_arm]}; 95% CI)"
-        if scratch_arm is not None
-        else f"Score across scientific layers ({arm_labels.get(focal, focal)}; grey dots: comparison arms)"
+    # Compact vector legend above bottom row identifying focal arm vs Human (from scratch)
+    dom_handles = [
+        Line2D([], [], marker="o", linestyle="-", lw=1.6, markersize=5.0, color=accent, label=arm_labels.get(focal, focal)),
+    ]
+    if scratch_arm is not None:
+        dom_handles.append(
+            Line2D([], [], marker="D", linestyle="-", lw=1.5, markersize=4.6, color=AMBER, label=arm_labels[scratch_arm])
+        )
+    if other_arms:
+        dom_handles.append(
+            Line2D([], [], marker="o", linestyle="none", markersize=4.0, color=MUTED, alpha=0.6, label="Other arms")
+        )
+    ax_rec.legend(
+        handles=dom_handles,
+        loc="lower right",
+        bbox_to_anchor=(1.0, 1.03),
+        ncol=len(dom_handles),
+        frameon=False,
+        fontsize=7.1,
+        handletextpad=0.35,
+        columnspacing=1.0,
     )
-    ax_dom.set_xlabel(legend_note, fontsize=7.9, color=SUBINK)
-    ax_dom.grid(axis="x", color=HAIRLINE, linewidth=0.5, alpha=0.6)
-    _clean_spines(ax_dom, keep_left=False, keep_bottom=True)
-    ax_dom.tick_params(axis="y", length=0)
-    _panel_label(ax_dom, dom_letter, x=-0.14, y=1.06)
 
     written = _save_all(fig, out_dir, "fig2_physical_fidelity")
     plt.close(fig)
