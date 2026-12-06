@@ -608,8 +608,10 @@ def test_audit_human_extractions_computes_iaa_and_gold_gap(tmp_path: Path) -> No
     assert summary["overlap_v2_papers"] == 1
     assert summary["human_individual_vs_v2"]["mean_precision"] == 1.0
     assert summary["human_individual_vs_v2"]["mean_recall"] < 0.75
+    assert summary["negative_data_recovery"]["perla_v2_devices"]["devices_per_paper"] == 2.0
     assert (tmp_path / "out" / "human_human_iaa_matrix.csv").is_file()
     assert (tmp_path / "out" / "human_vs_v2_gold.csv").is_file()
+    assert (tmp_path / "out" / "negative_data_recovery.csv").is_file()
 
 
 def test_plot_pv_insights_extracts_all_four_relational_tables(tmp_path: Path) -> None:

@@ -216,6 +216,7 @@ def plot_fig2_physical_fidelity(
     focus_arm: str | None = None,
     human_scratch_arm: str | None = None,
     human_iaa_band: tuple[float, float, float] | None = None,
+    negative_data_recovery: dict[str, dict[str, Any]] | None = None,
 ) -> list[Path]:
     """Fig. 2: Physical observable parity small multiples + horizontal domain P/R strip."""
 
@@ -265,13 +266,18 @@ def plot_fig2_physical_fidelity(
     present_obs = [obs for obs in OBSERVABLE_ORDER if len(parity_by_obs.get(obs, [])) >= 1]
     width = float(getattr(lama, "TWO_COL_WIDTH", 7.2))
 
+    has_neg = bool(negative_data_recovery)
     if present_obs:
         n_obs = min(len(present_obs), 5)
         shown_obs = present_obs[:n_obs]
-        fig = plt.figure(figsize=(width * 1.06, width * 0.70))
-        gs = fig.add_gridspec(2, 1, height_ratios=[1.12, 1.0], hspace=0.58)
+        fig = plt.figure(figsize=(width * (1.24 if has_neg else 1.06), width * 0.72))
+        gs = fig.add_gridspec(2, 1, height_ratios=[1.10, 1.0], hspace=0.58)
         gs_top = gs[0].subgridspec(1, n_obs, wspace=0.38)
-        gs_bot = gs[1].subgridspec(1, 2, wspace=0.16)
+        gs_bot = (
+            gs[1].subgridspec(1, 3, width_ratios=[1.0, 1.0, 1.25], wspace=0.36)
+            if has_neg
+            else gs[1].subgridspec(1, 2, wspace=0.16)
+        )
         for idx, obs in enumerate(shown_obs):
             ax = fig.add_subplot(gs_top[0, idx])
             rows = parity_by_obs[obs]
@@ -473,6 +479,56 @@ def plot_fig2_physical_fidelity(
         ax_m.grid(axis="x", color=HAIRLINE, linewidth=0.5, alpha=0.6)
         _clean_spines(ax_m, keep_left=False, keep_bottom=True)
         ax_m.tick_params(axis="y", length=0)
+
+    # Optional Panel d: Negative-data & suboptimal-device recovery (de-biasing champion survivorship)
+    if has_neg and present_obs and negative_data_recovery is not None:
+        ax_d = fig.add_subplot(gs_bot[0, 2])
+        order = [
+            ("human_individual", "Human\n(scratch)"),
+            ("human_consensus", "Human\n(cons.)"),
+            ("automated_llm_flat", "LLM\n(flat v1)"),
+            ("perla_v2_devices", "PERLA v2\n(graph)"),
+        ]
+        present_neg = [
+            (k, lbl, negative_data_recovery[k])
+            for k, lbl in order
+            if k in negative_data_recovery
+        ]
+        if present_neg:
+            yd = np.arange(len(present_neg), dtype=float)
+            max_tot = max(
+                (float(d.get("devices_per_paper", 0.0)) for _, _, d in present_neg),
+                default=1.0,
+            )
+            for idx, (k, _lbl, d) in enumerate(present_neg):
+                c_b = float(d.get("champion_band_per_paper", 0.0))
+                s_b = float(d.get("suboptimal_50_80_per_paper", 0.0))
+                l_b = float(d.get("low_lt50_per_paper", 0.0))
+                ax_d.barh(idx, c_b, height=0.52, color=HAIRLINE, label=r"$\geq$80% max" if idx == 0 else None)
+                ax_d.barh(idx, s_b, left=c_b, height=0.52, color=AMBER, alpha=0.88, label="50-80%" if idx == 0 else None)
+                ax_d.barh(idx, l_b, left=c_b + s_b, height=0.52, color=ALERT, alpha=0.92, label="<50% max" if idx == 0 else None)
+                tot = c_b + s_b + l_b
+                neg_n = s_b + l_b
+                ax_d.text(
+                    tot + max_tot * 0.03,
+                    idx,
+                    f"{neg_n:.1f} neg",
+                    va="center",
+                    ha="left",
+                    fontsize=6.6,
+                    color=ALERT if k == "perla_v2_devices" else SUBINK,
+                    fontweight="bold" if k == "perla_v2_devices" else "normal",
+                )
+            ax_d.set_yticks(yd)
+            ax_d.set_yticklabels([p[1] for p in present_neg], fontsize=7.0, color=INK)
+            ax_d.set_ylim(len(present_neg) - 0.45, -0.55)
+            ax_d.set_xlim(0.0, max_tot * 1.38)
+            ax_d.set_xlabel("Unique devices / paper", fontsize=7.4, color=SUBINK)
+            ax_d.set_title("Negative-data recovery", loc="left", fontsize=8.5, color=INK, pad=6)
+            ax_d.legend(loc="lower right", frameon=False, fontsize=6.0, handlelength=0.9, handletextpad=0.3)
+            _clean_spines(ax_d, keep_left=False, keep_bottom=True)
+            ax_d.tick_params(axis="y", length=0)
+            _panel_label(ax_d, "d", x=-0.30, y=1.08)
 
     # Compact vector legend above bottom row identifying focal arm vs Human (from scratch)
     dom_handles = [
@@ -1675,6 +1731,7 @@ def generate_all_figures(
         distill_csv = data_dir / "distillation_study.csv"
 
     human_iaa_band: tuple[float, float, float] | None = None
+    negative_data_recovery: dict[str, dict[str, Any]] | None = None
     if human_iaa_summary is not None and human_iaa_summary.is_file():
         iaa_data = json.loads(human_iaa_summary.read_text(encoding="utf-8"))
         med = _flt(iaa_data.get("iaa_median_f1"))
@@ -1683,6 +1740,8 @@ def generate_all_figures(
             q25, q75 = _flt(iqr[0]), _flt(iqr[1])
             if q25 is not None and q75 is not None:
                 human_iaa_band = (q25, med, q75)
+        if isinstance(iaa_data.get("negative_data_recovery"), dict):
+            negative_data_recovery = iaa_data["negative_data_recovery"]
 
     if group_csv.is_file():
         written.extend(
@@ -1696,6 +1755,7 @@ def generate_all_figures(
                 focus_arm=focus_arm,
                 human_scratch_arm=human_scratch_arm,
                 human_iaa_band=human_iaa_band,
+                negative_data_recovery=negative_data_recovery,
             )
         )
     if ab_overview is not None and ab_overview.is_file():

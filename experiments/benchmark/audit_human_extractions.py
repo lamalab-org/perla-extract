@@ -87,6 +87,55 @@ def _norm_key(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", cleaned)
 
 
+def _match_canonical_metric(raw_name: str) -> str | None:
+    """Resolve both concise and verbose v2 metric names to canonical PV observables."""
+
+    key = _norm_key(raw_name)
+    if key in METRIC_ALIASES:
+        return METRIC_ALIASES[key]
+    low = raw_name.casefold()
+    if any(
+        skip in low
+        for skip in (
+            "difference",
+            "threshold",
+            "loss",
+            "deficit",
+            "drop",
+            "ratio",
+            "factor",
+            "change",
+            "delta",
+            "retention",
+            "slope",
+            "rate",
+            "hysteresis",
+        )
+    ):
+        return None
+    if (
+        re.search(r"\bpce\b", low)
+        or "power conversion efficiency" in low
+        or "power-conversion efficiency" in low
+    ):
+        return "PCE"
+    if (
+        re.search(r"\bvoc\b", low)
+        or "open-circuit voltage" in low
+        or "open circuit voltage" in low
+    ):
+        return "Voc"
+    if (
+        re.search(r"\bjsc\b", low)
+        or "short-circuit current" in low
+        or "short circuit current" in low
+    ):
+        return "Jsc"
+    if re.search(r"\bff\b", low) or "fill factor" in low or "fill-factor" in low:
+        return "FF"
+    return None
+
+
 def _to_float(val: Any) -> float | None:
     if val is None or isinstance(val, bool):
         return None
@@ -213,7 +262,7 @@ def load_v2_gold_cells(path: Path) -> tuple[list[CanonicalCell], dict[str, int]]
         for m in obs.get("metrics") or []:
             if not isinstance(m, dict):
                 continue
-            cname = METRIC_ALIASES.get(_norm_key(str(m.get("name", ""))))
+            cname = _match_canonical_metric(str(m.get("name", "")))
             if cname is None:
                 continue
             val = m.get("value_number")
@@ -345,11 +394,77 @@ def score_cell_sets(
     }
 
 
+def _load_v2_unique_device_pces(path: Path) -> list[float]:
+    """Return one best PCE per IndividualDevice in a v2 StudyExtraction JSON."""
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    by_dev: dict[str, float] = {}
+    for obs in data.get("performance_observations") or []:
+        if not isinstance(obs, dict):
+            continue
+        did = str(obs.get("device_id") or "")
+        for m in obs.get("metrics") or []:
+            if not isinstance(m, dict):
+                continue
+            if _match_canonical_metric(str(m.get("name", ""))) != "PCE":
+                continue
+            raw_v = m.get("value_number") if m.get("value_number") is not None else m.get("raw_value")
+            unit = m.get("unit") if isinstance(m.get("unit"), str) else None
+            val = _normalize_metric("PCE", _to_float(raw_v), unit)
+            if val is not None:
+                by_dev[did] = max(by_dev.get(did, -1.0), val)
+    return list(by_dev.values())
+
+
+def _summarize_negative_data(per_paper_pces: list[list[float]]) -> dict[str, Any]:
+    """Quantify champion-survivorship bias vs. suboptimal/low-PCE recovery."""
+
+    import numpy as np
+
+    non_empty = [vs for vs in per_paper_pces if vs]
+    n_evals = max(len(non_empty), 1)
+    all_pces = [v for vs in non_empty for v in vs]
+    mins = [min(vs) for vs in non_empty]
+    ranges = [max(vs) - min(vs) for vs in non_empty]
+
+    n_champ_band = 0
+    n_subopt_band = 0
+    n_low_band = 0
+    rel_values: list[float] = []
+    for vs in non_empty:
+        mx = max(vs)
+        if mx <= 0:
+            continue
+        for v in vs:
+            ratio = v / mx
+            rel_values.append(ratio)
+            if ratio >= 0.80:
+                n_champ_band += 1
+            elif ratio >= 0.50:
+                n_subopt_band += 1
+            else:
+                n_low_band += 1
+    total_rel = max(len(rel_values), 1)
+    return {
+        "n_paper_evals": len(non_empty),
+        "devices_per_paper": round(len(all_pces) / n_evals, 2),
+        "champion_band_per_paper": round(n_champ_band / n_evals, 2),
+        "suboptimal_50_80_per_paper": round(n_subopt_band / n_evals, 2),
+        "low_lt50_per_paper": round(n_low_band / n_evals, 2),
+        "suboptimal_lt80_per_paper": round((n_subopt_band + n_low_band) / n_evals, 2),
+        "suboptimal_lt80_pct": round(100.0 * (n_subopt_band + n_low_band) / total_rel, 1),
+        "low_lt50_pct": round(100.0 * n_low_band / total_rel, 1),
+        "median_paper_min_pce": round(float(np.median(mins)), 2) if mins else None,
+        "mean_within_paper_range_pp": round(float(np.mean(ranges)), 2) if ranges else None,
+    }
+
+
 def run_human_audit(
     humans_dir: Path,
     v2_gold_dir: Path | None,
     output_dir: Path,
     *,
+    v1_llm_dir: Path | None = None,
     render_figure: bool = True,
 ) -> dict[str, Any]:
     """Compute pairwise Human-Human IAA and Human-from-scratch vs. v2 Gold audit."""
@@ -442,8 +557,14 @@ def run_human_audit(
                     row_vals.append("")
             writer.writerow([a, *row_vals])
 
-    # 2. Human (from scratch) vs. Human + LLM (adjudicated) v2 gold
+    # 2. Human (from scratch) vs. Human + LLM (adjudicated) v2 gold + negative-data audit
     gold_rows: list[dict[str, Any]] = []
+    neg_human_indiv: list[list[float]] = []
+    neg_human_cons: list[list[float]] = []
+    neg_v1_llm: list[list[float]] = []
+    neg_v2_devs: list[list[float]] = []
+    neg_paper_rows: list[dict[str, Any]] = []
+
     if v2_gold_dir is not None and v2_gold_dir.is_dir():
         for paper_dir in sorted(v2_gold_dir.iterdir()):
             gt_file = paper_dir / "ground_truth.json"
@@ -451,11 +572,27 @@ def run_human_audit(
                 continue
             pid = paper_dir.name
             gold_cells, gold_counts = load_v2_gold_cells(gt_file)
+            v2_dev_pces = _load_v2_unique_device_pces(gt_file)
+            has_any_human = any(pid in loaded[ann] for ann in annotators)
+            if has_any_human and v2_dev_pces:
+                neg_v2_devs.append(v2_dev_pces)
+                if v1_llm_dir is not None and (v1_llm_dir / f"{pid}.json").is_file():
+                    llm_pces = [
+                        c.pce
+                        for c in load_reduced_human_cells(v1_llm_dir / f"{pid}.json")
+                        if c.pce is not None
+                    ]
+                    if llm_pces:
+                        neg_v1_llm.append(llm_pces)
+
             # Evaluate every individual annotator who extracted this paper
             for ann in annotators:
                 if pid not in loaded[ann]:
                     continue
                 h_cells = loaded[ann][pid]
+                h_pces = [c.pce for c in h_cells if c.pce is not None]
+                if h_pces:
+                    neg_human_indiv.append(h_pces)
                 sc = score_cell_sets(h_cells, gold_cells)
                 gold_rows.append(
                     {
@@ -478,6 +615,9 @@ def run_human_audit(
                 )
             if pid in consensus_loaded:
                 c_cells = consensus_loaded[pid]
+                c_pces = [c.pce for c in c_cells if c.pce is not None]
+                if c_pces:
+                    neg_human_cons.append(c_pces)
                 sc = score_cell_sets(c_cells, gold_cells)
                 gold_rows.append(
                     {
@@ -498,6 +638,30 @@ def run_human_audit(
                         "v2_population_statistics": gold_counts["population_statistics"],
                     }
                 )
+            if has_any_human and v2_dev_pces:
+                cons_pces = (
+                    [c.pce for c in consensus_loaded[pid] if c.pce is not None]
+                    if pid in consensus_loaded
+                    else []
+                )
+                v2_max = max(v2_dev_pces)
+                neg_paper_rows.append(
+                    {
+                        "paper_id": pid,
+                        "v2_devices": len(v2_dev_pces),
+                        "v2_min_pce": round(min(v2_dev_pces), 2),
+                        "v2_max_pce": round(v2_max, 2),
+                        "v2_lt80_count": sum(1 for v in v2_dev_pces if v2_max > 0 and v < 0.80 * v2_max),
+                        "v2_lt50_count": sum(1 for v in v2_dev_pces if v2_max > 0 and v < 0.50 * v2_max),
+                        "human_consensus_cells": len(cons_pces),
+                        "human_consensus_min_pce": round(min(cons_pces), 2) if cons_pces else "",
+                        "human_consensus_lt80_count": (
+                            sum(1 for v in cons_pces if max(cons_pces) > 0 and v < 0.80 * max(cons_pces))
+                            if cons_pces
+                            else 0
+                        ),
+                    }
+                )
 
     if gold_rows:
         with (output_dir / "human_vs_v2_gold.csv").open(
@@ -507,10 +671,28 @@ def run_human_audit(
             writer.writeheader()
             writer.writerows(gold_rows)
 
+    if neg_paper_rows:
+        with (output_dir / "negative_data_recovery.csv").open(
+            "w", encoding="utf-8", newline=""
+        ) as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(neg_paper_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(neg_paper_rows)
+
     import numpy as np
 
     indiv_gold = [r for r in gold_rows if r["source"] == "human_individual"]
     cons_gold = [r for r in gold_rows if r["source"] == "human_consensus"]
+    negative_summary: dict[str, Any] = {}
+    if neg_human_indiv:
+        negative_summary["human_individual"] = _summarize_negative_data(neg_human_indiv)
+    if neg_human_cons:
+        negative_summary["human_consensus"] = _summarize_negative_data(neg_human_cons)
+    if neg_v1_llm:
+        negative_summary["automated_llm_flat"] = _summarize_negative_data(neg_v1_llm)
+    if neg_v2_devs:
+        negative_summary["perla_v2_devices"] = _summarize_negative_data(neg_v2_devs)
+
     summary: dict[str, Any] = {
         "n_annotators": len(annotators),
         "annotators": annotators,
@@ -562,6 +744,7 @@ def run_human_audit(
             if cons_gold
             else None
         ),
+        "negative_data_recovery": negative_summary or None,
     }
     (output_dir / "human_audit_summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
@@ -595,12 +778,21 @@ def _plot_ed_fig3_human_iaa(
         pass
 
     ink, sub, muted, line = "#1a1f24", "#4b5563", "#8c959f", "#d4dce3"
-    blue, amber, teal = "#1d5685", "#c47424", "#26798e"
+    blue, amber, teal, red = "#1d5685", "#c47424", "#26798e", "#b44644"
 
-    fig, (ax_a, ax_b) = plt.subplots(
-        1, 2, figsize=(9.4, 4.2), gridspec_kw={"width_ratios": [1.08, 1.12]}
-    )
-    fig.subplots_adjust(wspace=0.52, top=0.80, bottom=0.16, left=0.07, right=0.97)
+    neg_sum = summary.get("negative_data_recovery") or {}
+    has_neg = bool(neg_sum)
+    if has_neg:
+        fig, (ax_a, ax_b, ax_c) = plt.subplots(
+            1, 3, figsize=(11.2, 4.0), gridspec_kw={"width_ratios": [1.02, 1.05, 1.08]}
+        )
+        fig.subplots_adjust(wspace=0.58, top=0.78, bottom=0.17, left=0.055, right=0.98)
+    else:
+        fig, (ax_a, ax_b) = plt.subplots(
+            1, 2, figsize=(9.4, 4.2), gridspec_kw={"width_ratios": [1.08, 1.12]}
+        )
+        fig.subplots_adjust(wspace=0.52, top=0.80, bottom=0.16, left=0.07, right=0.97)
+        ax_c = None
 
     # Panel a: Lower-triangular pairwise Human-Human IAA heatmap
     n = len(annotators)
@@ -615,12 +807,12 @@ def _plot_ed_fig3_human_iaa(
     im = ax_a.imshow(mat, cmap="Blues", vmin=0.35, vmax=1.0)
     ax_a.set_xticks(np.arange(n))
     ax_a.set_yticks(np.arange(n))
-    ax_a.set_xticklabels(annotators, fontsize=6.0)
-    ax_a.set_yticklabels(annotators, fontsize=6.6)
+    ax_a.set_xticklabels(annotators, fontsize=5.6)
+    ax_a.set_yticklabels(annotators, fontsize=6.4)
     med = summary.get("iaa_median_f1") or 0.0
     iqr = summary.get("iaa_iqr_f1") or [0.0, 0.0]
     ax_a.set_title(
-        f"Human-human pairwise F1 (median {med:.2f}, IQR {iqr[0]:.2f}-{iqr[1]:.2f})",
+        f"Human-human IAA (med {med:.2f})",
         loc="left",
         fontsize=8.0,
         color=ink,
@@ -633,23 +825,22 @@ def _plot_ed_fig3_human_iaa(
     cax = ax_a.inset_axes([0.50, 0.80, 0.44, 0.055])
     cb = fig.colorbar(im, cax=cax, orientation="horizontal")
     cb.set_ticks([0.4, 0.7, 1.0])
-    cb.ax.tick_params(labelsize=6.3, length=2.0)
-    cb.set_label("Pairwise F1", fontsize=6.8, color=sub, labelpad=2)
+    cb.ax.tick_params(labelsize=6.1, length=2.0)
+    cb.set_label("Pairwise F1", fontsize=6.5, color=sub, labelpad=2)
     cb.outline.set_linewidth(0.5)
     cb.outline.set_edgecolor(sub)
-    ax_a.text(-0.18, 1.08, "a", transform=ax_a.transAxes, fontsize=10.5, fontweight="bold", color=ink)
+    ax_a.text(-0.20, 1.08, "a", transform=ax_a.transAxes, fontsize=10.5, fontweight="bold", color=ink)
 
     # Panel b: Human (from scratch) vs. Human+LLM v2 Gold (Precision vs Recall gap)
     if indiv_gold:
         by_paper: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for row in indiv_gold:
             by_paper[row["paper_id"]].append(row)
-        cons_by_paper = {r["paper_id"]: r for r in cons_gold}
         metrics_spec = [
-            ("Individual human\nPrecision", [r["precision_vs_v2"] for r in indiv_gold], blue),
-            ("Individual human\nRecall (vs. v2 gold)", [r["recall_vs_v2"] for r in indiv_gold], amber),
-            ("Human Consensus\nPrecision", [r["precision_vs_v2"] for r in cons_gold], teal),
-            ("Human Consensus\nRecall (vs. v2 gold)", [r["recall_vs_v2"] for r in cons_gold], muted),
+            ("Individual\nPrecision", [r["precision_vs_v2"] for r in indiv_gold], blue),
+            ("Individual\nRecall", [r["recall_vs_v2"] for r in indiv_gold], amber),
+            ("Consensus\nPrecision", [r["precision_vs_v2"] for r in cons_gold], teal),
+            ("Consensus\nRecall", [r["recall_vs_v2"] for r in cons_gold], muted),
         ]
         rng = np.random.default_rng(7)
         yb = np.arange(len(metrics_spec))
@@ -660,19 +851,19 @@ def _plot_ed_fig3_human_iaa(
                 continue
             arr = np.asarray(vals, dtype=float)
             jitter = rng.uniform(-0.14, 0.14, size=len(arr))
-            ax_b.scatter(arr, idx + jitter, s=14, color=col, alpha=0.45, zorder=3)
+            ax_b.scatter(arr, idx + jitter, s=13, color=col, alpha=0.45, zorder=3)
             q25, mval, q75 = np.percentile(arr, [25, 50, 75])
             ax_b.hlines(idx, q25, q75, color=col, lw=2.2, zorder=4)
-            ax_b.scatter(mval, idx, s=42, color=col, zorder=5)
-            ax_b.text(1.03, idx, f"med {mval:.2f}", va="center", ha="left", fontsize=7.0, color=col, fontweight="bold")
+            ax_b.scatter(mval, idx, s=40, color=col, zorder=5)
+            ax_b.text(1.03, idx, f"{mval:.2f}", va="center", ha="left", fontsize=7.0, color=col, fontweight="bold")
         ax_b.set_yticks(yb)
-        ax_b.set_yticklabels([m[0] for m in metrics_spec], fontsize=7.3, color=ink)
+        ax_b.set_yticklabels([m[0] for m in metrics_spec], fontsize=7.1, color=ink)
         ax_b.set_ylim(len(metrics_spec) - 0.45, -0.55)
-        ax_b.set_xlim(0.0, 1.24)
+        ax_b.set_xlim(0.0, 1.20)
         ax_b.set_xticks([0.0, 0.25, 0.50, 0.75, 1.0])
-        ax_b.set_xlabel("Core PV metric agreement vs. Human+LLM v2 gold", fontsize=7.3, color=sub)
+        ax_b.set_xlabel("Core metric agreement vs. v2 gold", fontsize=7.2, color=sub)
         ax_b.set_title(
-            f"Human (from scratch) vs. v2 gold ({len(by_paper)} overlapping papers)",
+            f"Human scratch vs. v2 gold (n={len(by_paper)})",
             loc="left",
             fontsize=8.0,
             color=ink,
@@ -682,9 +873,57 @@ def _plot_ed_fig3_human_iaa(
         ax_b.spines["right"].set_visible(False)
         ax_b.spines["left"].set_visible(False)
         ax_b.tick_params(axis="y", length=0)
-        ax_b.text(med, -0.45, "IAA med", fontsize=6.2, color=muted, ha="center", va="bottom")
-        _ = cons_by_paper
-    ax_b.text(-0.42, 1.08, "b", transform=ax_b.transAxes, fontsize=10.5, fontweight="bold", color=ink)
+        ax_b.text(med, -0.45, "IAA med", fontsize=6.0, color=muted, ha="center", va="bottom")
+    ax_b.text(-0.34, 1.08, "b", transform=ax_b.transAxes, fontsize=10.5, fontweight="bold", color=ink)
+
+    # Panel c: Negative-data & suboptimal-device recovery (de-biasing champion survivorship!)
+    if ax_c is not None:
+        order = [
+            ("human_individual", "Human\n(individual)"),
+            ("human_consensus", "Human\n(consensus)"),
+            ("automated_llm_flat", "LLM\n(flat v1)"),
+            ("perla_v2_devices", "PERLA v2\n(relational)"),
+        ]
+        present = [(k, lbl, neg_sum[k]) for k, lbl in order if k in neg_sum]
+        yc = np.arange(len(present))
+        max_tot = max((d["devices_per_paper"] for _, _, d in present), default=1.0)
+        for idx, (_k, _lbl, d) in enumerate(present):
+            c_band = d["champion_band_per_paper"]
+            s_band = d["suboptimal_50_80_per_paper"]
+            l_band = d["low_lt50_per_paper"]
+            ax_c.barh(idx, c_band, height=0.52, color=line, label=r"Near-champion ($\geq$80%)" if idx == 0 else None)
+            ax_c.barh(idx, s_band, left=c_band, height=0.52, color=amber, alpha=0.88, label="Suboptimal (50-80%)" if idx == 0 else None)
+            ax_c.barh(idx, l_band, left=c_band + s_band, height=0.52, color=red, alpha=0.92, label="Low / failed (<50%)" if idx == 0 else None)
+            tot = c_band + s_band + l_band
+            neg_n = s_band + l_band
+            ax_c.text(
+                tot + max_tot * 0.03,
+                idx,
+                f"{neg_n:.1f} neg\n({d['suboptimal_lt80_pct']:.0f}%)",
+                va="center",
+                ha="left",
+                fontsize=6.5,
+                color=red if _k == "perla_v2_devices" else sub,
+                fontweight="bold" if _k == "perla_v2_devices" else "normal",
+            )
+        ax_c.set_yticks(yc)
+        ax_c.set_yticklabels([p[1] for p in present], fontsize=7.0, color=ink)
+        ax_c.set_ylim(len(present) - 0.45, -0.55)
+        ax_c.set_xlim(0.0, max_tot * 1.40)
+        ax_c.set_xlabel("Extracted unique devices / paper", fontsize=7.2, color=sub)
+        ax_c.set_title("Negative-data recovery (<80% & <50% max)", loc="left", fontsize=8.0, color=ink, pad=8)
+        ax_c.legend(
+            loc="lower right",
+            frameon=False,
+            fontsize=6.1,
+            handlelength=0.9,
+            handletextpad=0.35,
+        )
+        ax_c.spines["top"].set_visible(False)
+        ax_c.spines["right"].set_visible(False)
+        ax_c.spines["left"].set_visible(False)
+        ax_c.tick_params(axis="y", length=0)
+        ax_c.text(-0.34, 1.08, "c", transform=ax_c.transAxes, fontsize=10.5, fontweight="bold", color=ink)
 
     written: list[Path] = []
     for ext in ("pdf", "png", "svg"):
@@ -697,7 +936,7 @@ def _plot_ed_fig3_human_iaa(
 
 app = cyclopts.App(
     name="perla-human-audit",
-    help="Compute zero-cost Human-Human IAA and Human-from-scratch vs. v2 gold audit.",
+    help="Compute zero-cost Human-Human IAA, v2 gold gap, and negative-data recovery audit.",
 )
 
 
@@ -707,12 +946,14 @@ def main(
     v2_gold_dir: Path = Path("data/study_extraction/ground_truth/v2/dev"),
     output_dir: Path = Path("experiments/benchmark/human_audit"),
     *,
+    v1_llm_dir: Path | None = Path("src/perla_extract/data/extractions/gpt-5-2025-08-07"),
     render_figure: bool = True,
 ) -> None:
     summary = run_human_audit(
         humans_dir,
         v2_gold_dir if v2_gold_dir.is_dir() else None,
         output_dir,
+        v1_llm_dir=v1_llm_dir if (v1_llm_dir is not None and v1_llm_dir.is_dir()) else None,
         render_figure=render_figure,
     )
     print(json.dumps(summary, indent=2))

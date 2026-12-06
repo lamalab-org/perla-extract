@@ -196,7 +196,7 @@ def render_fig1_living_resource(
     features = [
         "Single-cell champion JV",
         "Multi-protocol same cell (rev/fwd/SPO/EQE)",
-        "Paired treated vs. control arms",
+        "Paired control, treated & negative/low-PCE sweeps",
         r"Batch population (mean $\pm$ SD, n)",
         "Layer-scoped tandem subcells",
         "Explicit stability specimen link_status",
