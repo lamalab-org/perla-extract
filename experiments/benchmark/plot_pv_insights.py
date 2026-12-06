@@ -509,8 +509,10 @@ def plot_fig5_pv_insights(
         by_gap[str(row["gap_type"])].append(float(row["delta"]))
     ax_b.axvline(0.0, color=sub, ls="--", lw=0.85)
     gap_vals_all = [v for vs in by_gap.values() for v in vs]
-    gx_lo = min(-0.6, min(gap_vals_all) - 0.4) if gap_vals_all else -0.8
-    gx_hi = max(2.5, max(gap_vals_all) + 1.0) if gap_vals_all else 3.2
+    gx_lo = min(-0.6, min(gap_vals_all) - 0.5) if gap_vals_all else -0.8
+    gx_data_hi = max(2.2, max(gap_vals_all) + 0.5) if gap_vals_all else 2.5
+    gx_span = max(gx_data_hi - gx_lo, 2.5)
+    gx_rail = gx_data_hi + 0.42 * gx_span
     for i, (gkey, glbl, col) in enumerate(gap_spec):
         vals = by_gap.get(gkey) or []
         if vals:
@@ -519,13 +521,13 @@ def plot_fig5_pv_insights(
             q25, med, q75 = np.percentile(arr, [25, 50, 75])
             ax_b.hlines(i, q25, q75, color=col, lw=2.1, zorder=4)
             ax_b.scatter(med, i, s=36, color=col, zorder=5)
-            ax_b.text(gx_hi - 0.05, i, f"med {med:+.2f} (n={len(arr)})", va="center", ha="right", fontsize=6.7, color=col, fontweight="bold")
+            ax_b.text(gx_rail, i, f"med {med:+.2f} (n={len(arr)})", va="center", ha="right", fontsize=6.7, color=col, fontweight="bold")
         else:
             ax_b.text(0.15, i, "n=0 in corpus", va="center", fontsize=6.6, color=muted)
     ax_b.set_yticks(np.arange(len(gap_spec)))
     ax_b.set_yticklabels([g[1] for g in gap_spec], fontsize=7.1, color=ink)
     ax_b.set_ylim(len(gap_spec) - 0.45, -0.55)
-    ax_b.set_xlim(gx_lo, gx_hi + 0.15)
+    ax_b.set_xlim(gx_lo, gx_rail + 0.04 * gx_span)
     ax_b.set_xlabel(r"Same-cell measurement discrepancy (pp or mA cm$^{-2}$)", fontsize=7.3, color=sub)
     ax_b.set_title("Measurement-integrity gaps (same cell)", loc="left", fontsize=8.3, color=ink, pad=6)
     clean(ax_b, left=False)
@@ -551,7 +553,7 @@ def plot_fig5_pv_insights(
             ax_c.scatter(bx, cy, s=20, color=col, alpha=0.72, label=f"{pol} (med {np.median([c - b for b, c in zip(bx, cy, strict=True)]):+.1f} pp)")
         ax_c.set_xlim(lo, hi)
         ax_c.set_ylim(lo, hi)
-        ax_c.legend(loc="upper left", frameon=False, fontsize=6.6)
+        ax_c.legend(loc="lower right", frameon=False, fontsize=6.6)
     else:
         ax_c.text(0.5, 0.5, "No PopulationStatistic pairs", transform=ax_c.transAxes, ha="center", va="center", fontsize=7.5, color=muted)
     ax_c.set_xlabel("Batch mean PCE (%, PopulationStatistic)", fontsize=7.4, color=sub)
@@ -585,7 +587,7 @@ def plot_fig5_pv_insights(
                 label=f"{lbl} (n={len(sub_s)})",
             )
         ax_d.set_yscale("log")
-        ax_d.legend(loc="upper left", frameon=False, fontsize=6.5, handletextpad=0.3)
+        ax_d.legend(loc="lower left", frameon=False, fontsize=6.4, handletextpad=0.3)
     else:
         ax_d.text(0.5, 0.5, "No stability tracks with duration", transform=ax_d.transAxes, ha="center", va="center", fontsize=7.5, color=muted)
     ax_d.set_xlabel("Champion PCE (%)", fontsize=7.4, color=sub)
