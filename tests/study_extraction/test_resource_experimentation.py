@@ -574,6 +574,11 @@ def test_build_cohort_excludes_heldout_and_emits_valid_toml(tmp_path: Path) -> N
     pids = [p.paper_id for p in prepared.papers]
     assert pids == ["10.1002--adfm.202599999"]
     assert prepared.papers[0].supplement is not None
+    # DOI-prefix publisher inference & review exclusion guards
+    assert mod._infer_publisher("10.1002--adma.202501588", {"publisher": ""}) == "Wiley"
+    assert mod._infer_publisher("10.1039--d1ta01061a", {}) == "Royal Society of Chemistry"
+    assert mod._is_non_experimental_review({"title": "A Review of Perovskite Interfaces", "llm_reason": "Literature review"})
+    assert not mod._is_non_experimental_review({"title": "Interface Review & Study", "llm_reason": "Experimental passivation study"})
 
 
 def test_audit_human_extractions_computes_iaa_and_gold_gap(tmp_path: Path) -> None:
@@ -776,6 +781,16 @@ def test_all_benchmark_toml_templates_validate_strict_schema(tmp_path: Path) -> 
         prepared = benchmark.prepare_benchmark(rendered)
         assert len(prepared.arm_labels) >= 1, rel
         assert len(prepared.jobs) >= 1, rel
+        if rel.endswith("ofat_ablation.toml"):
+            by_arm = {j.arm_id: j.config for j in prepared.jobs}
+            assert by_arm["full_frontier"].use_claim_ledger is True
+            assert by_arm["no_claim_ledger"].use_claim_ledger is False
+            assert by_arm["full_frontier"].use_refinement is True
+            assert by_arm["no_refinement"].use_refinement is False
+        elif rel.endswith("model_routing_sweep.toml"):
+            by_arm = {j.arm_id: j.config for j in prepared.jobs}
+            assert by_arm["gemini_pro_full"].deployments["default"].model.startswith("openrouter/google/")
+            assert by_arm["gemini_flash_e2e"].deployments["default"].model.startswith("openrouter/google/")
 
 
 def test_common_pv_normalization_and_unit_edge_cases() -> None:

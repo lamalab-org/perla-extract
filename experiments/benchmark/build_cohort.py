@@ -14,6 +14,7 @@ import csv
 import hashlib
 import json
 import random
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,45 @@ from perla_extract.study_extraction.benchmark import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEV_GT_DIR = REPO_ROOT / "data" / "study_extraction" / "ground_truth" / "v2" / "dev"
+
+_DOI_PUBLISHER_PREFIXES: dict[str, str] = {
+    "10.1002": "Wiley",
+    "10.1007": "Springer Nature",
+    "10.1016": "Elsevier BV",
+    "10.1021": "American Chemical Society",
+    "10.1038": "Nature Portfolio",
+    "10.1039": "Royal Society of Chemistry",
+    "10.1063": "AIP Publishing",
+    "10.1088": "IOP Publishing",
+    "10.1126": "American Association for the Advancement of Science",
+}
+
+_NON_EXPERIMENTAL_RE = re.compile(
+    r"\b(?:review|perspective|commentary|editorial|erratum|corrigendum|retraction|viewpoint)\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_publisher(paper_id: str, meta: dict[str, str]) -> str:
+    """Resolve publisher from OpenAlex metadata, falling back to DOI prefix."""
+
+    pub = (meta.get("publisher") or meta.get("publisher_line") or "").strip()
+    if pub:
+        return pub
+    prefix = paper_id.split("--", 1)[0].strip().lower()
+    return _DOI_PUBLISHER_PREFIXES.get(prefix, "unknown")
+
+
+def _is_non_experimental_review(meta: dict[str, str]) -> bool:
+    """Reject review/perspective/erratum papers even if noisy llm_label=True."""
+
+    reason = (meta.get("llm_reason") or "").strip()
+    title = (meta.get("title") or "").strip()
+    if _NON_EXPERIMENTAL_RE.search(reason) and "experimental" not in reason.casefold():
+        return True
+    if _NON_EXPERIMENTAL_RE.search(title) and "experimental" not in reason.casefold():
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -125,6 +165,8 @@ def _discover_candidates(
             if only_positive_llm_label:
                 if (meta.get("llm_label") or "").strip().casefold() != "true":
                     continue
+            if _is_non_experimental_review(meta):
+                continue
         year_val: int | None = None
         if meta.get("publication_year"):
             try:
@@ -134,7 +176,7 @@ def _discover_candidates(
         if min_year is not None and metadata:
             if year_val is None or year_val < min_year:
                 continue
-        publisher = (meta.get("publisher") or "unknown").strip() or "unknown"
+        publisher = _infer_publisher(pid, meta)
         stratum = f"{publisher}|{'si' if supp_pdf else 'main_only'}"
         seen_ids.add(pid)
         candidates.append(
@@ -195,8 +237,9 @@ def build(
     min_year: int | None = 2021,
     only_positive_llm_label: bool = True,
     exclude_dev: bool = True,
-    teacher_model: str = "openai/gpt-5.4",
-    run_output_dir: str = "runs/teacher_cohort",
+    teacher_model: str = "openrouter/google/gemini-3.1-pro-preview",
+    teacher_reasoning_effort: str | None = "medium",
+    run_output_dir: str = "teacher_cohort",
     seed: int = 42,
 ) -> None:
     """Create a ready-to-run teacher benchmark TOML guaranteed disjoint from held-out splits."""
@@ -261,9 +304,11 @@ def build(
         "[extraction]",
         'parser = "docling"',
         "include_supplement = true",
+        "use_claim_ledger = true",
         'claim_mode = "auto"',
         "claim_recall_passes = 1",
         "distill_backmatter = true",
+        "use_refinement = true",
         "adaptive_refinement = true",
         "use_targeted_repair = true",
         "use_enrichment = true",
@@ -272,6 +317,11 @@ def build(
         "",
         "[stages.default]",
         f"model = {json.dumps(teacher_model)}",
+        *(
+            [f"reasoning_effort = {json.dumps(teacher_reasoning_effort)}"]
+            if teacher_reasoning_effort
+            else []
+        ),
         "",
         "[arms.teacher_frontier]",
         f'label = {json.dumps(f"Frontier teacher ({teacher_model})")}',

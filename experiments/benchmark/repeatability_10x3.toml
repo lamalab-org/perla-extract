@@ -11,7 +11,7 @@
 #   3. Execute:
 #        perla-benchmark run experiments/benchmark/repeatability_10x3.toml --workers 3
 
-output = "runs/repeatability_10x3"
+output = "repeatability_10x3"
 repeats = 3
 baseline = "hybrid_mini_frontier"
 order_seed = 42
@@ -19,9 +19,11 @@ order_seed = 42
 [extraction]
 parser = "docling"
 include_supplement = true
+use_claim_ledger = true
 claim_mode = "auto"
 claim_recall_passes = 1
 distill_backmatter = true
+use_refinement = true
 adaptive_refinement = true
 use_targeted_repair = true
 use_enrichment = true
