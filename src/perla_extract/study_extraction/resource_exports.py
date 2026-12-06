@@ -25,7 +25,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from .evaluation import EvaluationReport
 from .models import ReportedValue, StudyExtraction
@@ -429,7 +429,7 @@ def aggregate_stage_efficiency_rows(
     arm_run_counts: dict[tuple[str, str], int] = defaultdict(int)
     distill_rows: list[dict[str, object]] = []
 
-    def _is_finite_num(v: Any) -> bool:
+    def _is_finite_num(v: Any) -> TypeGuard[int | float]:
         return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
 
     for arm_id, arm_label, paper_id, repeat, run_dir in run_specs:
