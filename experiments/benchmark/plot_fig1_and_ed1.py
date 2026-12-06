@@ -248,7 +248,7 @@ def render_fig1_living_resource(
     ax_c.annotate("", xy=(hybrid_min * 1.25, hybrid_recall - 0.015), xytext=(human_scratch_minutes * 0.82, human_scratch_recall + 0.025), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 1.1, "ls": "--", "alpha": 0.72})
     ax_c.annotate("", xy=(adjudicated_minutes * 0.84, adjudicated_recall - 0.008), xytext=(hybrid_min * 1.35, hybrid_recall + 0.012), arrowprops={"arrowstyle": "->", "color": AMBER, "lw": 1.1, "ls": "--", "alpha": 0.72})
     ax_c.text(human_scratch_minutes, max(0.38, human_scratch_recall - 0.04), f"Human from scratch\n~{human_scratch_minutes:.0f} min/paper", ha="right", va="top", fontsize=6.9, color=SUB)
-    ax_c.text(hybrid_min, hybrid_recall - 0.055, f"PERLA Hybrid\n~{hybrid_seconds:.0f} s | ~{hybrid_cost_usd:.2f} USD", ha="left", va="top", fontsize=7.0, fontweight="bold", color=BLUE)
+    ax_c.text(hybrid_min * 0.85, hybrid_recall - 0.085, f"PERLA Hybrid\n~{hybrid_seconds:.0f} s | ~{hybrid_cost_usd:.2f} USD", ha="left", va="top", fontsize=7.0, fontweight="bold", color=BLUE)
     ax_c.text(adjudicated_minutes * 1.25, adjudicated_recall, f"Human + LLM\n~{adjudicated_minutes:.0f} min verify", ha="left", va="center", fontsize=7.0, fontweight="bold", color=AMBER)
     mid_x = float(np.sqrt(hybrid_min * human_scratch_minutes))
     mid_y = 0.5 * (hybrid_recall + human_scratch_recall)

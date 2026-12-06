@@ -913,9 +913,9 @@ def _plot_ed_fig3_human_iaa(
         ax_c.set_xlabel("Extracted unique devices / paper", fontsize=7.2, color=sub)
         ax_c.set_title("Negative-data recovery (<80% & <50% max)", loc="left", fontsize=8.0, color=ink, pad=8)
         ax_c.legend(
-            loc="lower right",
+            loc="upper right",
             frameon=False,
-            fontsize=6.1,
+            fontsize=6.2,
             handlelength=0.9,
             handletextpad=0.35,
         )

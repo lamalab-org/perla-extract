@@ -525,7 +525,7 @@ def plot_fig2_physical_fidelity(
             ax_d.set_xlim(0.0, max_tot * 1.38)
             ax_d.set_xlabel("Unique devices / paper", fontsize=7.4, color=SUBINK)
             ax_d.set_title("Negative-data recovery", loc="left", fontsize=8.5, color=INK, pad=6)
-            ax_d.legend(loc="lower right", frameon=False, fontsize=6.0, handlelength=0.9, handletextpad=0.3)
+            ax_d.legend(loc="upper right", frameon=False, fontsize=6.0, handlelength=0.9, handletextpad=0.3)
             _clean_spines(ax_d, keep_left=False, keep_bottom=True)
             ax_d.tick_params(axis="y", length=0)
             _panel_label(ax_d, "d", x=-0.30, y=1.08)
