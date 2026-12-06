@@ -193,6 +193,18 @@ def _format_usd_tick(val: float, _pos: Any = None) -> str:
     return f"${val:.2f}"
 
 
+def _is_human_scratch_label(arm_id: str, arm_label: str) -> bool:
+    text = f"{arm_id} {arm_label}".casefold()
+    if any(tok in text for tok in ("+ llm", "+llm", "human+llm", "adjudicat", "corrected")):
+        return False
+    return any(tok in text for tok in ("from scratch", "human_scratch", "scratch", "manual"))
+
+
+def _is_adjudicated_label(text: str) -> bool:
+    low = text.casefold()
+    return any(tok in low for tok in ("+ llm", "+llm", "human+llm", "adjudicat", "corrected"))
+
+
 def plot_fig2_physical_fidelity(
     group_csv: Path,
     parity_csv: Path | None,
@@ -202,6 +214,7 @@ def plot_fig2_physical_fidelity(
     np: Any,
     lama: Any,
     focus_arm: str | None = None,
+    human_scratch_arm: str | None = None,
 ) -> list[Path]:
     """Fig. 2: Physical observable parity small multiples + horizontal domain P/R strip."""
 
@@ -228,6 +241,18 @@ def plot_fig2_physical_fidelity(
         focus_arm
         if (focus_arm and focus_arm in by_arm_group)
         else (baseline_arm or arm_ids_seen[0])
+    )
+    scratch_arm = (
+        human_scratch_arm
+        if (human_scratch_arm and human_scratch_arm in by_arm_group)
+        else next(
+            (
+                aid
+                for aid in arm_ids_seen
+                if aid != focal and _is_human_scratch_label(aid, arm_labels[aid])
+            ),
+            None,
+        )
     )
 
     parity_by_obs: dict[str, list[dict[str, str]]] = defaultdict(list)
@@ -341,10 +366,11 @@ def plot_fig2_physical_fidelity(
 
     # Horizontal dot-and-whisker Precision & Recall across 4 scientific domains
     y_pos = np.arange(len(GROUP_ORDER), dtype=float)
-    offset = 0.15
+    offset = 0.11 if scratch_arm is not None else 0.15
+    scratch_offset = 0.26
     all_vals: list[float] = []
 
-    other_arms = [aid for aid in arm_ids_seen if aid != focal]
+    other_arms = [aid for aid in arm_ids_seen if aid not in {focal, scratch_arm}]
     for o_aid in other_arms:
         for idx, g in enumerate(GROUP_ORDER):
             row = by_arm_group[o_aid].get(g, {})
@@ -363,6 +389,60 @@ def plot_fig2_physical_fidelity(
                     edgecolors=MUTED,
                     linewidths=0.7,
                     zorder=2,
+                )
+
+    # Optional Human-from-scratch benchmark arm highlighted in warm amber diamonds (dedicated sub-lanes)
+    if scratch_arm is not None:
+        for idx, g in enumerate(GROUP_ORDER):
+            row = by_arm_group[scratch_arm].get(g, {})
+            sp = _flt(row.get("macro_precision")) or _flt(row.get("micro_precision"))
+            sr = _flt(row.get("macro_recall")) or _flt(row.get("micro_recall"))
+            sp_lo = _flt(row.get("macro_precision_ci95_lower"))
+            sp_hi = _flt(row.get("macro_precision_ci95_upper"))
+            sr_lo = _flt(row.get("macro_recall_ci95_lower"))
+            sr_hi = _flt(row.get("macro_recall_ci95_upper"))
+            if sp is not None:
+                all_vals.append(sp)
+                if sp_lo is not None:
+                    all_vals.append(sp_lo)
+                if sp_lo is not None and sp_hi is not None:
+                    ax_dom.hlines(idx - scratch_offset, sp_lo, sp_hi, color=AMBER, lw=1.2, alpha=0.85, zorder=3)
+                ax_dom.scatter(sp, idx - scratch_offset, s=26, marker="D", color=AMBER, zorder=4)
+                ax_dom.text(
+                    (sp_hi if sp_hi is not None else sp) + 0.012,
+                    idx - scratch_offset,
+                    f"{sp:.2f}" + (f"  {arm_labels[scratch_arm]} P" if idx == 0 else ""),
+                    va="center",
+                    ha="left",
+                    fontsize=6.9,
+                    color=AMBER,
+                    fontweight="bold" if idx == 0 else "normal",
+                )
+            if sr is not None:
+                all_vals.append(sr)
+                if sr_lo is not None:
+                    all_vals.append(sr_lo)
+                if sr_lo is not None and sr_hi is not None:
+                    ax_dom.hlines(idx + scratch_offset, sr_lo, sr_hi, color=AMBER, lw=1.2, alpha=0.85, zorder=3)
+                ax_dom.scatter(
+                    sr,
+                    idx + scratch_offset,
+                    s=26,
+                    marker="D",
+                    facecolors="white",
+                    edgecolors=AMBER,
+                    linewidths=1.2,
+                    zorder=4,
+                )
+                ax_dom.text(
+                    (sr_lo if sr_lo is not None else sr) - 0.012,
+                    idx + scratch_offset,
+                    f"{arm_labels[scratch_arm]} R ({sr:.2f})" if idx == 0 else f"{sr:.2f}",
+                    va="center",
+                    ha="right",
+                    fontsize=6.9,
+                    color=AMBER,
+                    fontweight="bold" if idx == 0 else "normal",
                 )
 
     for idx, g in enumerate(GROUP_ORDER):
@@ -430,18 +510,19 @@ def plot_fig2_physical_fidelity(
             )
 
     min_v = min(all_vals) if all_vals else 0.0
-    x_lo = 0.40 if min_v >= 0.46 else (0.20 if min_v >= 0.25 else 0.0)
+    x_lo = 0.40 if min_v >= 0.48 else (0.20 if min_v >= 0.25 else 0.0)
     ticks = [t for t in (0.0, 0.2, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0) if t >= x_lo]
     ax_dom.set_yticks(y_pos)
     ax_dom.set_yticklabels([GROUP_LABELS[g] for g in GROUP_ORDER], fontsize=8.4, color=INK)
-    ax_dom.set_ylim(len(GROUP_ORDER) - 0.45, -0.55)
-    ax_dom.set_xlim(x_lo, 1.13)
+    ax_dom.set_ylim(len(GROUP_ORDER) - 0.42, -0.58)
+    ax_dom.set_xlim(x_lo, 1.18 if scratch_arm is not None else 1.13)
     ax_dom.set_xticks(ticks)
-    ax_dom.set_xlabel(
-        f"Score across scientific layers ({arm_labels.get(focal, focal)}; grey dots: comparison arms)",
-        fontsize=7.9,
-        color=SUBINK,
+    legend_note = (
+        f"Score vs. expert-adjudicated reference ({arm_labels.get(focal, focal)} vs. {arm_labels[scratch_arm]}; 95% CI)"
+        if scratch_arm is not None
+        else f"Score across scientific layers ({arm_labels.get(focal, focal)}; grey dots: comparison arms)"
     )
+    ax_dom.set_xlabel(legend_note, fontsize=7.9, color=SUBINK)
     ax_dom.grid(axis="x", color=HAIRLINE, linewidth=0.5, alpha=0.6)
     _clean_spines(ax_dom, keep_left=False, keep_bottom=True)
     ax_dom.tick_params(axis="y", length=0)
@@ -503,14 +584,20 @@ def plot_fig3_expert_ab(
         bt_all.append(bt)
         if lo is not None and hi is not None:
             bt_all.extend([lo, hi])
-        is_db = (
-            "perovskite" in str(row["model"]).casefold()
-            or "db" in str(row["model"]).casefold()
+        model_name = str(row["model"])
+        is_manual = _is_human_scratch_label(model_name, model_name) or (
+            "perovskite" in model_name.casefold() and "db" in model_name.casefold()
         )
-        color = MUTED if is_db else (accent if idx == 0 else INK)
+        is_adj = _is_adjudicated_label(model_name)
+        color = (
+            MUTED
+            if is_manual
+            else (AMBER if is_adj else (accent if idx <= 1 else INK))
+        )
+        marker = "D" if is_adj else "o"
         if lo is not None and hi is not None:
             ax_a.hlines(idx, lo, hi, color=color, lw=1.7, zorder=3)
-        ax_a.scatter(bt, idx, s=40 if idx == 0 else 30, color=color, zorder=4)
+        ax_a.scatter(bt, idx, s=42 if (idx == 0 or is_adj) else 32, marker=marker, color=color, zorder=4)
 
     lo_x = min(bt_all)
     hi_x = max(bt_all)
@@ -644,16 +731,32 @@ def plot_fig4_cost_quality_and_ofat(
     )
     fig.subplots_adjust(wspace=0.72, bottom=0.18, top=0.86)
 
-    # Panel a: Cost-Quality Pareto frontier with clean right-aligned direct callout column
+    # Panel a: Cost-Quality Pareto frontier with optional Human-from-scratch reference line
     base_row = next((r for r in arm_rows if r.get("is_baseline") == "True"), None)
     base_f1 = _flt(base_row["core_macro_f1"]) if base_row else None
     if base_f1 is not None:
         ax_a.axhspan(base_f1 - margin_f1, base_f1, color=NI_FILL, alpha=0.08, zorder=1)
         ax_a.axhline(base_f1, color=HAIRLINE, linestyle="--", lw=0.85, zorder=2)
 
+    scratch_ref_row = next(
+        (
+            r
+            for r in arm_rows
+            if _is_human_scratch_label(r["arm_id"], r["arm_label"])
+            and _flt(r.get("mean_cost_usd")) is None
+            and _flt(r.get("core_macro_f1")) is not None
+        ),
+        None,
+    )
+    scratch_f1 = (
+        _flt(scratch_ref_row["core_macro_f1"]) if scratch_ref_row is not None else None
+    )
+
     pareto_pts: list[tuple[float, float]] = []
     all_costs: list[float] = []
     all_f1s: list[float] = []
+    if scratch_f1 is not None:
+        all_f1s.append(scratch_f1)
     label_items: list[tuple[float, float, str, str, bool]] = []
 
     for row in arm_rows:
@@ -722,6 +825,19 @@ def plot_fig4_cost_quality_and_ofat(
         # Right callout rail sits cleanly past max_c so labels never cross error bars!
         rail_x = max_c * 1.48
         ax_a.set_xlim(min_c * 0.68, max_c * 6.4)
+
+        if scratch_f1 is not None and scratch_ref_row is not None:
+            ax_a.axhline(scratch_f1, color=AMBER, linestyle="--", lw=1.1, alpha=0.85, zorder=2)
+            ax_a.text(
+                min_c * 0.72,
+                scratch_f1 + span_y * 0.025,
+                f"{scratch_ref_row['arm_label']} (F1 = {scratch_f1:.3f})",
+                fontsize=6.9,
+                color=AMBER,
+                fontweight="bold",
+                va="bottom",
+                ha="left",
+            )
 
         cand_ticks = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0]
         visible_ticks = [t for t in cand_ticks if min_c * 0.65 <= t <= max_c * 1.45]
@@ -1289,6 +1405,7 @@ def generate_all_figures(
     arms_dir: Path | None = None,
     ab_overview: Path | None = None,
     focus_arm: str | None = None,
+    human_scratch_arm: str | None = None,
     style: Literal["main", "presentation", "dark"] = "main",
     margin_f1: float = 0.01,
 ) -> list[Path]:
@@ -1332,6 +1449,7 @@ def generate_all_figures(
                 np=np,
                 lama=lama_aesthetics,
                 focus_arm=focus_arm,
+                human_scratch_arm=human_scratch_arm,
             )
         )
     if ab_overview is not None and ab_overview.is_file():
@@ -1411,6 +1529,7 @@ def render(
     arms_dir: Path | None = None,
     ab_overview: Path | None = None,
     focus_arm: str | None = None,
+    human_scratch_arm: str | None = None,
     style: Literal["main", "presentation", "dark"] = "main",
     margin_f1: float = 0.01,
 ) -> None:
@@ -1422,6 +1541,7 @@ def render(
         arms_dir=arms_dir,
         ab_overview=ab_overview,
         focus_arm=focus_arm,
+        human_scratch_arm=human_scratch_arm,
         style=style,
         margin_f1=margin_f1,
     )
