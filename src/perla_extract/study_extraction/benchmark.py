@@ -527,17 +527,18 @@ def analyze_benchmark(
     target = output_dir if output_dir is not None else (prepared.output / "analysis")
     written = export_source_data(comparison, target)
 
-    # Resource-level exports: physical parity, paper complexity, stage efficiency.
+    # Resource-level exports: physical parity, paper complexity, stage efficiency, per-repeat scores.
     truth_cache: dict[str, StudyExtraction] = {}
     truth_fact_counts: dict[str, int] = {}
     parity_rows: list[dict[str, object]] = []
+    per_repeat_rows: list[dict[str, object]] = []
     run_specs: list[tuple[str, str, str, int, Path]] = []
 
     for job in prepared.jobs:
         run_specs.append(
             (job.arm_id, job.arm_label, job.paper.paper_id, job.repeat, job.run_dir)
         )
-        if job.paper.reference is None:
+        if job.paper.reference is None or not job.evaluation_path.is_file():
             continue
         pid = job.paper.paper_id
         if pid not in truth_cache:
@@ -547,6 +548,20 @@ def analyze_benchmark(
             job.evaluation_path.read_text(encoding="utf-8")
         )
         truth_fact_counts.setdefault(pid, rep.core_facts.micro.truth)
+        group_f1s = [
+            score.f1 for score in rep.core_facts.groups.values() if score.f1 is not None
+        ]
+        core_macro_f1 = (sum(group_f1s) / len(group_f1s)) if group_f1s else None
+        per_repeat_rows.append(
+            {
+                "arm_id": job.arm_id,
+                "arm_label": job.arm_label,
+                "paper_id": pid,
+                "repeat": job.repeat,
+                "core_macro_f1": round(core_macro_f1, 6) if core_macro_f1 is not None else "",
+                "core_micro_f1": round(rep.core_facts.micro.f1, 6),
+            }
+        )
         pred_path = job.run_dir / "extraction.json"
         if pred_path.is_file():
             pred_study = StudyExtraction.model_validate(read_json(pred_path))
@@ -565,6 +580,12 @@ def analyze_benchmark(
     if parity_rows:
         written["physical_parity"] = write_tidy_csv(
             target / "physical_parity.csv", list(parity_rows[0].keys()), parity_rows
+        )
+    if per_repeat_rows:
+        written["per_repeat_scores"] = write_tidy_csv(
+            target / "per_repeat_scores.csv",
+            list(per_repeat_rows[0].keys()),
+            per_repeat_rows,
         )
 
     complexity_inputs = [

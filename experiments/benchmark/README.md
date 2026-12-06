@@ -10,7 +10,7 @@ Runs controlled one-factor-at-a-time (OFAT) pipeline ablations, cross-family mod
 - [repeatability_10x3.toml](repeatability_10x3.toml): 10 stratified papers × 3 repeats to bound run-to-run LLM variance against paper-to-paper variance and lever effects.
 - [audit_human_extractions.py](audit_human_extractions.py): Zero-cost Human–Human IAA matrix across the 11 domain annotators + `Human (from scratch)` vs. `Human + LLM (adjudicated)` v2 gold audit (exports CSV/JSON + Extended Data Fig. 3).
 - [plot_fig1_and_ed1.py](plot_fig1_and_ed1.py): Vector publication diagrams for Fig. 1 (living-archive ribbon + study-graph anatomy + capability & Human–AI frontier) and Extended Data Fig. 1 (full 6-stage claim-first pipeline + relational Pydantic v2 schema).
-- [plot_pv_insights.py](plot_pv_insights.py): Extracts and renders Fig. 5 (within-paper paired $\Delta\mathrm{PCE}$, same-cell measurement-integrity gaps, champion-vs.-batch reproducibility, and `link_status`-attributed stability) directly from any directory of v2 `StudyExtraction` JSONs.
+- [plot_pv_insights.py](plot_pv_insights.py): Extracts and renders Fig. 5 (within-paper paired $\Delta\mathrm{PCE}$, same-cell measurement-integrity gaps, champion-vs.-batch reproducibility, and `link_status`-attributed stability) and Extended Data Figs. 7–9 (evolution & SQ $V_{\mathrm{oc}}$ deficit, layer-scoped tandems & active-area scaling, SI annealing corridors & ISOS protocols) directly from any directory of v2 `StudyExtraction` JSONs.
 - [plot.py](plot.py): Renders Figs. 2–4 and Extended Data Figs. 2, 4, 5a/5b, and 6 from benchmark Source Data CSVs and `/compare-admin` JSON exports (supports separate `--model-arms-dir` and `--ofat-arms-dir` to keep Fig. 4a and 4b strictly separated).
 - [cohorts/human_reviewed_15_test.json](cohorts/human_reviewed_15_test.json): Frozen 15-paper held-out human test set (guarded by `--allow-test-split`).
 
@@ -63,4 +63,4 @@ python experiments/benchmark/plot_pv_insights.py \
 
 ## Exported Source Data tables (`analysis/`)
 
-`perla-benchmark run` / `analyze` exports: `arm_summary.csv`, `group_radar_metrics.csv` (with 95% bootstrap CIs), `per_paper_scores.csv`, `paired_deltas.csv`, `error_decomposition.csv`, `physical_parity.csv` (`PCE`, `Voc`, `Jsc`, `FF`, `Bandgap`, `T80` in canonical units including honest off-diagonal value errors), `paper_complexity.csv`, `stage_efficiency.csv`, and `distillation_summary.csv`.
+`perla-benchmark run` / `analyze` exports: `arm_summary.csv`, `group_radar_metrics.csv` (with 95% bootstrap CIs), `per_paper_scores.csv`, `per_repeat_scores.csv`, `paired_deltas.csv`, `error_decomposition.csv`, `physical_parity.csv` (`PCE`, `Voc`, `Jsc`, `FF`, `Bandgap`, `T80` in canonical units including honest off-diagonal value errors), `paper_complexity.csv`, `stage_efficiency.csv`, and `distillation_summary.csv`.

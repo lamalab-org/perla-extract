@@ -17,12 +17,16 @@ Figures rendered automatically whenever their Source Data CSV/JSON is present:
   + pairwise win rates (Wilson 95% CIs) from ``/compare-admin`` JSON export.
 - **Fig. 4** (``fig4_cost_quality_and_ofat``): Tufte Cost-Quality Pareto frontier +
   horizontal paired delta-F1 / delta-cost forest plot.
-- **ED Fig. 1** (``ed_fig1_per_paper_and_complexity``): Horizontal per-paper strip +
+- **ED Fig. 2** (``ed_fig2_teacher_and_repeatability``): Teacher-vs-human rank
+  calibration, second-family teacher invariance, and 10x3 stochastic repeatability ANOVA.
+- **ED Fig. 4** (``ed_fig4_per_paper_and_complexity``): Horizontal per-paper strip +
   paper-complexity stratified slope chart (Simple -> Moderate -> Complex).
-- **ED Fig. 2** (``ed_fig2_errors_and_grounding``): Reference-fact error decomposition +
-  extra-fact / citation-verification rates.
-- **ED Fig. 3** (``ed_fig3_stage_efficiency``): Per-stage cost and wall-clock latency
-  breakdown across pipeline stages.
+- **ED Fig. 5a** (``ed_fig5a_errors_and_grounding``): Reference-fact error decomposition +
+  unmatched-prediction / citation-verification rates.
+- **ED Fig. 5b** (``ed_fig5b_stage_efficiency``): Per-stage amortized cost and wall-clock
+  latency breakdown across pipeline stages.
+- **ED Fig. 6** (``ed_fig6_ab_telemetry_and_bias``): Blinded `/compare` fast-vote sensitivity
+  and A/B position-bias audit.
 """
 
 from __future__ import annotations
@@ -268,11 +272,11 @@ def plot_fig2_physical_fidelity(
 
     has_neg = bool(negative_data_recovery)
     if present_obs:
-        n_obs = min(len(present_obs), 5)
+        n_obs = min(len(present_obs), 6)
         shown_obs = present_obs[:n_obs]
-        fig = plt.figure(figsize=(width * (1.24 if has_neg else 1.06), width * 0.72))
+        fig = plt.figure(figsize=(width * (1.28 if (has_neg or n_obs == 6) else 1.08), width * 0.72))
         gs = fig.add_gridspec(2, 1, height_ratios=[1.10, 1.0], hspace=0.58)
-        gs_top = gs[0].subgridspec(1, n_obs, wspace=0.38)
+        gs_top = gs[0].subgridspec(1, n_obs, wspace=0.34)
         gs_bot = (
             gs[1].subgridspec(1, 3, width_ratios=[1.0, 1.0, 1.25], wspace=0.36)
             if has_neg
@@ -405,9 +409,9 @@ def plot_fig2_physical_fidelity(
         for o_aid in other_arms:
             for idx, g in enumerate(GROUP_ORDER):
                 row = by_arm_group[o_aid].get(g, {})
-                val = _flt(row.get(f"macro_{metric_kind}")) or _flt(
-                    row.get(f"micro_{metric_kind}")
-                )
+                val = _flt(row.get(f"macro_{metric_kind}"))
+                if val is None:
+                    val = _flt(row.get(f"micro_{metric_kind}"))
                 if val is not None:
                     ax_m.scatter(val, idx - lane_off, s=14, color=HAIRLINE, zorder=2)
 
@@ -471,9 +475,10 @@ def plot_fig2_physical_fidelity(
         ax_m.set_xlim(x_lo, 1.11)
         ax_m.set_xticks(ticks)
         if human_iaa_band is not None:
+            # Flat 4-metric human-human F1 IAA applies specifically to the Performance row (idx=0)
             iaa_q25, iaa_med, iaa_q75 = human_iaa_band
-            ax_m.axvspan(iaa_q25, iaa_q75, color=HAIRLINE, alpha=0.35, zorder=1)
-            ax_m.axvline(iaa_med, color=MUTED, linestyle="--", lw=0.85, zorder=2)
+            ax_m.fill_betweenx([-0.38, 0.38], iaa_q25, iaa_q75, color=HAIRLINE, alpha=0.45, zorder=1)
+            ax_m.plot([iaa_med, iaa_med], [-0.38, 0.38], color=MUTED, linestyle="--", lw=0.95, zorder=2)
         ax_m.set_title(title_txt, loc="left", fontsize=8.5, color=INK, pad=6)
         ax_m.set_xlabel(f"{title_txt} (95% bootstrap CI)", fontsize=7.6, color=SUBINK)
         ax_m.grid(axis="x", color=HAIRLINE, linewidth=0.5, alpha=0.6)
@@ -912,7 +917,7 @@ def plot_fig4_cost_quality_and_ofat(
             for r in arm_rows
             if r.get("non_inferiority_verdict") == "pass"
             and r.get("pareto_optimal") == "True"
-            and _flt(r.get("mean_cost_usd")) is not None
+            and (_flt(r.get("mean_cost_usd")) or 0.0) > 0.0
         ]
         if ni_winners:
             best_cheap = min(ni_winners, key=lambda r: float(r["mean_cost_usd"]))
@@ -1032,7 +1037,9 @@ def plot_ed_fig1_per_paper_and_complexity(
 
     sorted_arms = sorted(
         arm_rows,
-        key=lambda r: -(_flt(r.get("core_macro_f1")) or -1.0),
+        key=lambda r: -(
+            v if (v := _flt(r.get("core_macro_f1"))) is not None else -1.0
+        ),
     )
     f1_by_arm: dict[str, list[float]] = defaultdict(list)
     all_paper_vals: list[float] = []
@@ -1163,7 +1170,7 @@ def plot_ed_fig1_per_paper_and_complexity(
         _clean_spines(ax_b)
         _panel_label(ax_b, "b", x=-0.16, y=1.06)
 
-    written = _save_all(fig, out_dir, "ed_fig1_per_paper_and_complexity")
+    written = _save_all(fig, out_dir, "ed_fig4_per_paper_and_complexity")
     plt.close(fig)
     return written
 
@@ -1267,7 +1274,7 @@ def plot_ed_fig2_errors_and_grounding(
         ax_b.text(
             extra_pct + 3.2,
             idx - 0.14,
-            f"{extra_pct:.0f}%" + (" extra" if idx == 0 else ""),
+            f"{extra_pct:.0f}%" + (" unmatched" if idx == 0 else ""),
             va="center",
             ha="left",
             fontsize=7.0,
@@ -1292,15 +1299,15 @@ def plot_ed_fig2_errors_and_grounding(
     ax_b.set_yticks(y)
     ax_b.set_yticklabels(["" for _ in err_rows])
     ax_b.set_ylim(len(err_rows) - 0.45, -0.55)
-    ax_b.set_xlim(0.0, 134.0)
+    ax_b.set_xlim(0.0, 142.0)
     ax_b.set_xticks([0, 25, 50, 75, 100])
     ax_b.set_xlabel("Rate (%)", fontsize=7.9, color=SUBINK)
-    ax_b.set_title("Extra facts vs. verified runs", loc="left", fontsize=8.0, color=SUBINK, pad=10)
+    ax_b.set_title("Unmatched predictions (1 - prec.) vs. verified", loc="left", fontsize=7.8, color=SUBINK, pad=10)
     _clean_spines(ax_b, keep_left=False, keep_bottom=True)
     ax_b.tick_params(axis="y", length=0)
     _panel_label(ax_b, "b", x=-0.10, y=1.08)
 
-    written = _save_all(fig, out_dir, "ed_fig2_errors_and_grounding")
+    written = _save_all(fig, out_dir, "ed_fig5a_errors_and_grounding")
     plt.close(fig)
     return written
 
@@ -1398,9 +1405,15 @@ def plot_ed_fig3_stage_efficiency(
     ax_b.tick_params(axis="y", length=0)
     _panel_label(ax_b, "b", x=-0.10, y=1.08)
 
-    handles, stage_labels = ax_b.get_legend_handles_labels()
-    if not handles:
-        handles, stage_labels = ax_a.get_legend_handles_labels()
+    # Union legend handles across both cost and latency axes so no zero-time/zero-cost stage is dropped
+    seen_leg: dict[str, Any] = {}
+    for axis in (ax_a, ax_b):
+        h_list, l_list = axis.get_legend_handles_labels()
+        for handle, lbl in zip(h_list, l_list, strict=True):
+            if lbl not in seen_leg:
+                seen_leg[lbl] = handle
+    handles = list(seen_leg.values())
+    stage_labels = list(seen_leg.keys())
     if handles:
         fig.legend(
             handles,
@@ -1429,7 +1442,7 @@ def plot_ed_fig3_stage_efficiency(
                 color=MUTED,
             )
 
-    written = _save_all(fig, out_dir, "ed_fig3_stage_efficiency")
+    written = _save_all(fig, out_dir, "ed_fig5b_stage_efficiency")
     plt.close(fig)
     return written
 
@@ -1475,8 +1488,8 @@ def plot_ed_fig6_ab_telemetry_and_bias(
         ax_a.set_xlabel("Decision time per vote (s, log)", fontsize=7.4, color=SUBINK)
         ax_a.set_ylabel("Votes", fontsize=7.4, color=SUBINK)
     else:
-        n_total = int(totals.get("completed_votes", totals.get("total_votes", 0)) or 0)
-        n_fast = int(totals.get("fast_clicks_under_15s", 0) or 0)
+        n_total = int(totals.get("raw_total_votes") or totals.get("total_votes") or 0)
+        n_fast = int(totals.get("fast_votes_under_15s") or totals.get("fast_clicks_under_15s") or 0)
         n_valid = max(n_total - n_fast, 0)
         ax_a.bar([0, 1], [n_valid, n_fast], width=0.52, color=[accent, ALERT], alpha=0.85)
         ax_a.set_xticks([0, 1])
@@ -1490,11 +1503,25 @@ def plot_ed_fig6_ab_telemetry_and_bias(
 
     # Panel b: Bradley-Terry rating sensitivity (All votes vs >=15s filtered if supplied)
     if leaderboard:
-        names = [str(r.get("display_name") or r.get("model_id") or "") for r in leaderboard]
-        bt_all = [float(r.get("bt_rating", 1000.0)) for r in leaderboard]
+        names = [
+            str(r.get("model") or r.get("display_name") or r.get("model_id") or "")
+            for r in leaderboard
+        ]
+        bt_all = [
+            float(
+                r.get("bradley_terry")
+                if r.get("bradley_terry") is not None
+                else r.get("bt_rating", 1000.0)
+            )
+            for r in leaderboard
+        ]
         filt_map = (
             {
-                str(r.get("model_id") or r.get("display_name") or ""): float(r.get("bt_rating", 1000.0))
+                str(r.get("model") or r.get("model_id") or r.get("display_name") or ""): float(
+                    r.get("bradley_terry")
+                    if r.get("bradley_terry") is not None
+                    else r.get("bt_rating", 1000.0)
+                )
                 for r in (filtered_payload.get("leaderboard") or [])
             }
             if filtered_payload is not None
@@ -1503,7 +1530,7 @@ def plot_ed_fig6_ab_telemetry_and_bias(
         yb = np.arange(len(names), dtype=float)
         ax_b.axvline(1000.0, color=HAIRLINE, ls="--", lw=0.8)
         for idx, (row, rating) in enumerate(zip(leaderboard, bt_all, strict=True)):
-            key = str(row.get("model_id") or row.get("display_name") or "")
+            key = str(row.get("model") or row.get("model_id") or row.get("display_name") or "")
             ax_b.scatter(rating, idx, s=34, color=MUTED if filt_map else accent, zorder=4, label="All votes" if idx == 0 else None)
             if key in filt_map:
                 ax_b.plot([rating, filt_map[key]], [idx, idx], color=HAIRLINE, lw=1.4, zorder=3)
@@ -1525,12 +1552,16 @@ def plot_ed_fig6_ab_telemetry_and_bias(
         ("All votes", pos_bias, MUTED if filtered_payload else accent),
         (r"$\geq$15 s only", (filtered_payload or {}).get("position_bias") or {}, accent),
     ):
-        rate = _flt(pb.get("a_win_rate"))
+        rate = _flt(pb.get("a_rate") if pb.get("a_rate") is not None else pb.get("a_win_rate"))
         if rate is None:
             continue
-        lo = _flt(pb.get("a_win_rate_ci95_lower"))
-        hi = _flt(pb.get("a_win_rate_ci95_upper"))
-        pval = _flt(pb.get("binomial_p_value"))
+        ci_pair = pb.get("a_rate_ci")
+        if isinstance(ci_pair, (list, tuple)) and len(ci_pair) == 2:
+            lo, hi = _flt(ci_pair[0]), _flt(ci_pair[1])
+        else:
+            lo = _flt(pb.get("a_win_rate_ci95_lower"))
+            hi = _flt(pb.get("a_win_rate_ci95_upper"))
+        pval = _flt(pb.get("binomial_p") if pb.get("binomial_p") is not None else pb.get("binomial_p_value"))
         rows_c.append(
             (
                 lbl,
@@ -1599,9 +1630,10 @@ def plot_ed_fig2_teacher_and_repeatability(
             if len(pts) >= 2:
                 xarr = np.asarray([p[0] for p in pts])
                 yarr = np.asarray([p[1] for p in pts])
-                coef = np.polyfit(xarr, yarr, 1)
-                grid = np.linspace(xarr.min() - 0.01, xarr.max() + 0.01, 40)
-                ax_a.plot(grid, np.polyval(coef, grid), color=HAIRLINE, ls="--", lw=1.0)
+                if float(np.ptp(xarr)) > 1e-12:
+                    coef = np.polyfit(xarr, yarr, 1)
+                    grid = np.linspace(xarr.min() - 0.01, xarr.max() + 0.01, 40)
+                    ax_a.plot(grid, np.polyval(coef, grid), color=HAIRLINE, ls="--", lw=1.0)
     else:
         ax_a.text(0.5, 0.5, "Supply --teacher-calibration-csv", transform=ax_a.transAxes, ha="center", va="center", fontsize=7.0, color=MUTED)
     ax_a.set_xlabel("Agreement vs. frontier teacher (F1)", fontsize=7.3, color=SUBINK)
@@ -1642,29 +1674,45 @@ def plot_ed_fig2_teacher_and_repeatability(
     ax_b.tick_params(axis="y", length=0)
     _panel_label(ax_b, "b", x=-0.28, y=1.08)
 
-    # Panel c: Repeatability variance decomposition (paper-to-paper SD vs run-to-run SD)
+    # Panel c: 1-way random-effects ANOVA variance decomposition (single arm, >=2 repeats/paper)
     if repeatability_scores_csv is not None and repeatability_scores_csv.is_file():
         rep_rows = _read_csv(repeatability_scores_csv)
+        # Filter to a single arm so cross-arm variation never masquerades as run-to-run noise
+        arm_ids_rep = sorted({str(r.get("arm_id") or "") for r in rep_rows if r.get("arm_id")})
+        target_arm = arm_ids_rep[0] if arm_ids_rep else None
         by_paper: dict[str, list[float]] = defaultdict(list)
         for r in rep_rows:
+            if target_arm is not None and str(r.get("arm_id") or "") != target_arm:
+                continue
             v = _flt(r.get("core_macro_f1"))
             if v is not None:
                 by_paper[str(r.get("paper_id") or "")].append(v)
-        paper_means = [float(np.mean(vs)) for vs in by_paper.values() if vs]
-        within_sds = [float(np.std(vs, ddof=1)) for vs in by_paper.values() if len(vs) >= 2]
-        between_sd = float(np.std(paper_means, ddof=1)) if len(paper_means) >= 2 else 0.0
-        run_sd = float(np.mean(within_sds)) if within_sds else 0.0
-        comps = ["Paper-to-paper\nvariance (SD)", "Run-to-run LLM\nstochasticity (SD)"]
-        vals = [between_sd, run_sd]
-        cols = [MUTED, NI_FILL]
-        yc = np.arange(len(comps))
-        ax_c.barh(yc, vals, height=0.45, color=cols, alpha=0.88)
-        for i, v in enumerate(vals):
-            ax_c.text(v + 0.002, i, f"{v:.4f}", va="center", fontsize=7.1, color=cols[i], fontweight="bold")
-        ax_c.set_yticks(yc)
-        ax_c.set_yticklabels(comps, fontsize=7.2, color=INK)
-        ax_c.set_ylim(len(comps) - 0.45, -0.55)
-        ax_c.set_xlim(0.0, max(max(vals) * 1.35, 0.02))
+        groups = [vs for vs in by_paper.values() if len(vs) >= 2]
+        if len(groups) >= 2:
+            # 1-way random-effects ANOVA (unbiased within-paper MS_w and between-paper MS_b)
+            n_total = sum(len(g) for g in groups)
+            k_papers = len(groups)
+            grand_mean = sum(sum(g) for g in groups) / n_total
+            ss_within = sum(sum((x - float(np.mean(g))) ** 2 for x in g) for g in groups)
+            ss_between = sum(len(g) * (float(np.mean(g)) - grand_mean) ** 2 for g in groups)
+            ms_within = ss_within / max(n_total - k_papers, 1)
+            ms_between = ss_between / max(k_papers - 1, 1)
+            n0 = (n_total - sum(len(g) ** 2 for g in groups) / n_total) / max(k_papers - 1, 1)
+            run_sd = math.sqrt(max(ms_within, 0.0))
+            between_sd = math.sqrt(max((ms_between - ms_within) / max(n0, 1.0), 0.0))
+            comps = ["Paper-to-paper\nSD (random-eff.)", "Run-to-run LLM\nSD (within-paper)"]
+            vals = [between_sd, run_sd]
+            cols = [MUTED, NI_FILL]
+            yc = np.arange(len(comps))
+            ax_c.barh(yc, vals, height=0.45, color=cols, alpha=0.88)
+            for i, v in enumerate(vals):
+                ax_c.text(v + 0.002, i, f"{v:.4f}", va="center", fontsize=7.1, color=cols[i], fontweight="bold")
+            ax_c.set_yticks(yc)
+            ax_c.set_yticklabels(comps, fontsize=7.2, color=INK)
+            ax_c.set_ylim(len(comps) - 0.45, -0.55)
+            ax_c.set_xlim(0.0, max(max(vals) * 1.40, 0.02))
+        else:
+            ax_c.text(0.5, 0.5, "Needs >=2 papers with >=2 repeats\n(per_repeat_scores.csv)", transform=ax_c.transAxes, ha="center", va="center", fontsize=6.8, color=MUTED)
     else:
         ax_c.text(0.5, 0.5, "Supply --repeatability-dir", transform=ax_c.transAxes, ha="center", va="center", fontsize=7.0, color=MUTED)
     ax_c.set_xlabel("Core-fact macro F1 scale", fontsize=7.3, color=SUBINK)
@@ -1790,9 +1838,13 @@ def generate_all_figures(
                 margin_f1=margin_f1,
             )
         )
+    rep_scores_csv: Path | None = None
+    if repeatability_dir is not None:
+        cand_rep = repeatability_dir / "per_repeat_scores.csv"
+        rep_scores_csv = cand_rep if cand_rep.is_file() else (repeatability_dir / "per_paper_scores.csv")
     if (
         (alt_ofat_arms_dir is not None and (alt_ofat_arms_dir / "arm_summary.csv").is_file())
-        or (repeatability_dir is not None and (repeatability_dir / "per_paper_scores.csv").is_file())
+        or (rep_scores_csv is not None and rep_scores_csv.is_file())
         or (teacher_calibration_csv is not None and teacher_calibration_csv.is_file())
     ):
         written.extend(
@@ -1800,7 +1852,7 @@ def generate_all_figures(
                 output_dir,
                 primary_ofat_csv=ofat_arm_summary if ofat_arm_summary.is_file() else None,
                 alt_ofat_csv=(alt_ofat_arms_dir / "arm_summary.csv") if alt_ofat_arms_dir is not None else None,
-                repeatability_scores_csv=(repeatability_dir / "per_paper_scores.csv") if repeatability_dir is not None else None,
+                repeatability_scores_csv=rep_scores_csv,
                 teacher_calibration_csv=teacher_calibration_csv,
                 plt=plt,
                 np=np,

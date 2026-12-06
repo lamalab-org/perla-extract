@@ -11,49 +11,38 @@ Produces:
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import cyclopts
 
-INK = "#1a1f24"
-SUB = "#4b5563"
-MUTED = "#8c959f"
-LINE = "#d4dce3"
-WASH = "#f6f8fa"
-BLUE = "#1d5685"
-BLUE_LT = "#e8f1f8"
-TEAL = "#26798e"
-TEAL_LT = "#e6f4f7"
-AMBER = "#c47424"
-AMBER_LT = "#fbf1e4"
-GREEN = "#2b7338"
-GREEN_LT = "#eaf4ec"
-PLUM = "#66548c"
-PLUM_LT = "#f1eef7"
+_BENCH_DIR = str(Path(__file__).resolve().parent)
+if _BENCH_DIR not in sys.path:
+    sys.path.insert(0, _BENCH_DIR)
 
+from _common import (  # noqa: E402
+    AMBER,
+    AMBER_LT,
+    BLUE,
+    BLUE_LT,
+    GREEN,
+    GREEN_LT,
+    INK,
+    LINE,
+    MUTED,
+    PLUM,
+    PLUM_LT,
+    SUB,
+    TEAL,
+    TEAL_LT,
+    WASH,
+    clean_spines,
+    init_style,
+    save_figure_all,
+)
 
-def _save_all(fig, output_dir: Path, stem: str) -> list[Path]:
-    import matplotlib.pyplot as plt
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    for ext in ("pdf", "png", "svg"):
-        path = output_dir / f"{stem}.{ext}"
-        fig.savefig(path, dpi=300 if ext == "png" else None, bbox_inches="tight", facecolor="white")
-        written.append(path)
-    plt.close(fig)
-    return written
-
-
-def _clean_ax(ax, *, left: bool = True, bottom: bool = True) -> None:
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_visible(left)
-    ax.spines["bottom"].set_visible(bottom)
-    for spine in ("left", "bottom"):
-        ax.spines[spine].set_color(SUB)
-        ax.spines[spine].set_linewidth(0.7)
-    ax.tick_params(colors=SUB, width=0.7, length=3.0)
+_clean_ax = clean_spines
+_save_all = save_figure_all
 
 
 def render_fig1_living_resource(
@@ -78,12 +67,7 @@ def render_fig1_living_resource(
     from matplotlib.lines import Line2D
     from matplotlib.patches import FancyBboxPatch
 
-    try:
-        import lama_aesthetics
-
-        lama_aesthetics.get_style("main")
-    except ImportError:
-        pass
+    init_style("main")
 
     fig = plt.figure(figsize=(9.8, 6.8))
     gs = fig.add_gridspec(
@@ -202,7 +186,7 @@ def render_fig1_living_resource(
         "Explicit stability specimen link_status",
         "Ordered SI recipes + PDF bbox provenance",
     ]
-    old_db = [1.0, 0.45, 0.0, 0.0, 0.0, 0.0, 0.0]
+    old_db = [1.0, 0.50, 0.0, 0.0, 0.0, 0.0, 0.0]
     for i, old_v in enumerate(old_db):
         ax_b.plot([old_v, 1.0], [i, i], color=LINE, lw=1.4, zorder=2)
         if old_v == 0.0:
@@ -254,7 +238,7 @@ def render_fig1_living_resource(
     mid_y = 0.5 * (hybrid_recall + human_scratch_recall)
     ax_c.text(mid_x, mid_y, f"~{speedup}x faster &\nhigher recall", fontsize=6.7, color=BLUE, ha="center", va="center", bbox={"facecolor": "white", "edgecolor": "none", "pad": 1.8})
     ax_c.set_xscale("log")
-    ax_c.set_xlim(0.32, 95)
+    ax_c.set_xlim(min(0.32, hybrid_min * 0.55), max(95.0, human_scratch_minutes * 1.9))
     ax_c.set_ylim(min(0.36, human_scratch_recall - 0.14), 1.03)
     ax_c.set_xticks([0.5, 1, 5, 15, 60])
     ax_c.set_xticklabels(["30 s", "1 min", "5 min", "15 min", "1 h"], fontsize=7.4)
@@ -268,7 +252,7 @@ def render_fig1_living_resource(
 
 
 def render_ed_fig1_method_and_schema(output_dir: Path) -> list[Path]:
-    """Render Extended Data Fig. 1 (6-stage extraction pipeline + Pydantic v2 schema)."""
+    """Render concise Extended Data Fig. 1 (claim-first pipeline + v2 entity graph)."""
 
     import matplotlib
 
@@ -277,142 +261,176 @@ def render_ed_fig1_method_and_schema(output_dir: Path) -> list[Path]:
     import matplotlib.pyplot as plt
     from matplotlib.patches import FancyBboxPatch
 
-    try:
-        import lama_aesthetics
+    init_style("main")
 
-        lama_aesthetics.get_style("main")
-    except ImportError:
-        pass
-
-    def draw_stage(ax, x, y, w, h, num, title, body, tag, accent, fill=WASH):
-        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.12,rounding_size=0.45", facecolor=fill, edgecolor=LINE, linewidth=0.75, zorder=2))
-        ax.add_patch(mpatches.Rectangle((x, y + h - 0.72), w, 0.72, facecolor=accent, edgecolor="none", zorder=3))
-        ax.text(x + 0.55, y + h - 1.55, f"{num}. {title}", fontsize=6.6, fontweight="bold", color=INK, va="top", ha="left", zorder=4)
-        ax.text(x + 0.55, y + h - 4.05, body, fontsize=5.65, color=SUB, va="top", ha="left", linespacing=1.32, zorder=4)
+    def draw_stage(ax, x, y, w, h, num, title, bullets, tag, accent, fill=WASH):
+        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.10,rounding_size=0.45", facecolor=fill, edgecolor=LINE, linewidth=0.75, zorder=2))
+        ax.add_patch(mpatches.Rectangle((x, y + h - 0.65), w, 0.65, facecolor=accent, edgecolor="none", zorder=3))
+        ax.text(x + 0.6, y + h - 1.5, f"{num}. {title}", fontsize=6.7, fontweight="bold", color=INK, va="top", ha="left", zorder=4)
+        ax.text(x + 0.6, y + h - 4.2, bullets, fontsize=5.8, color=SUB, va="top", ha="left", linespacing=1.42, zorder=4)
         if tag:
-            ax.text(x + 0.55, y + 0.65, tag, fontsize=5.25, fontweight="bold", color=accent, va="bottom", ha="left", zorder=4)
+            ax.text(x + 0.6, y + 0.7, tag, fontsize=5.35, fontweight="bold", color=accent, va="bottom", ha="left", zorder=4)
 
-    def draw_entity(ax, x, y, w, h, title, subtitle, fields, accent, header_fill):
+    def draw_entity(ax, x, y, w, h, title, fields, accent, header_fill):
         ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.10,rounding_size=0.45", facecolor="white", edgecolor=LINE, linewidth=0.85, zorder=2))
-        ax.add_patch(mpatches.Rectangle((x, y + h - 3.9), w, 3.9, facecolor=header_fill, edgecolor="none", zorder=3))
-        ax.add_patch(mpatches.Rectangle((x, y + h - 3.9), 0.7, 3.9, facecolor=accent, edgecolor="none", zorder=4))
-        ax.text(x + 1.25, y + h - 0.85, title, fontsize=6.7, fontweight="bold", color=accent, va="top", ha="left", zorder=5)
-        ax.text(x + 1.25, y + h - 2.45, subtitle, fontsize=5.25, color=SUB, va="top", ha="left", zorder=5)
-        ax.text(x + 0.95, y + h - 4.65, fields, fontsize=5.45, color=INK, va="top", ha="left", linespacing=1.35, zorder=5)
+        ax.add_patch(mpatches.Rectangle((x, y + h - 2.9), w, 2.9, facecolor=header_fill, edgecolor="none", zorder=3))
+        ax.add_patch(mpatches.Rectangle((x, y + h - 2.9), 0.7, 2.9, facecolor=accent, edgecolor="none", zorder=4))
+        ax.text(x + 1.3, y + h - 1.45, title, fontsize=6.8, fontweight="bold", color=accent, va="center", ha="left", zorder=5)
+        ax.text(x + 1.0, y + h - 3.7, fields, fontsize=5.7, color=INK, va="top", ha="left", linespacing=1.42, zorder=5)
 
-    fig = plt.figure(figsize=(10.2, 7.3))
-    gs = fig.add_gridspec(2, 1, height_ratios=[0.95, 1.32], hspace=0.14, top=0.96, bottom=0.04, left=0.025, right=0.98)
+    fig = plt.figure(figsize=(10.0, 6.2))
+    gs = fig.add_gridspec(2, 1, height_ratios=[0.90, 1.25], hspace=0.18, top=0.95, bottom=0.04, left=0.025, right=0.98)
 
-    # Panel a: 6-stage claim-first pipeline
+    # Panel a: Concise 6-stage claim-first pipeline (keywords, not prose!)
     ax_a = fig.add_subplot(gs[0])
     ax_a.set_xlim(0, 100)
-    ax_a.set_ylim(0, 34)
+    ax_a.set_ylim(0, 28)
     ax_a.axis("off")
-    ax_a.text(0.0, 33.4, "a", fontsize=10.5, fontweight="bold", color=INK, va="top", ha="left")
-    ax_a.text(2.4, 33.2, "Claim-first hybrid extraction pipeline (stages map 1-to-1 to OFAT ablations in Fig. 4b)", fontsize=8.3, fontweight="bold", color=INK, va="top")
+    ax_a.text(0.0, 27.6, "a", fontsize=10.5, fontweight="bold", color=INK, va="top", ha="left")
+    ax_a.text(2.4, 27.4, "Claim-first hybrid extraction pipeline", fontsize=8.4, fontweight="bold", color=INK, va="top")
 
     for x0, x1, zlbl, zcol in (
-        (0.8, 30.8, "DETERMINISTIC INGESTION", MUTED),
-        (33.2, 66.2, "CLAIM-FIRST HYBRID EXTRACTION", BLUE),
-        (68.6, 99.2, "GATED CORRECTION, VALIDATION & EXPORT", GREEN),
+        (0.8, 30.8, "INGESTION", MUTED),
+        (33.2, 66.2, "HYBRID EXTRACTION", BLUE),
+        (68.6, 99.2, "GATED VERIFICATION", GREEN),
     ):
-        ax_a.plot([x0, x1], [28.7, 28.7], color=zcol, lw=1.0, alpha=0.55)
-        ax_a.text((x0 + x1) / 2, 29.4, zlbl, fontsize=5.8, fontweight="bold", color=zcol, ha="center", va="bottom")
+        ax_a.plot([x0, x1], [23.3, 23.3], color=zcol, lw=1.0, alpha=0.55)
+        ax_a.text((x0 + x1) / 2, 24.0, zlbl, fontsize=5.9, fontweight="bold", color=zcol, ha="center", va="bottom")
 
-    card_y, card_h = 10.6, 16.2
+    card_y, card_h = 8.4, 13.4
     stages = [
-        (0.8, 14.2, "1", "Parse Main + SI", "Docling layout & table\nparser on main PDF\n+ Supporting Info.\nEmits EvidenceBlocks\n(page, section, bbox).", "Ablation: -SI, -Docling", SUB, WASH),
-        (16.6, 14.2, "2", "Distill & Window", "Deterministic back-\nmatter filter strips\nrefs/boilerplate.\nPartitions blocks into\nbounded windows.", "Ablation: -Distill", SUB, WASH),
-        (33.2, 15.4, "3", "Claim Ledger", "Windowed reader extracts\natomic source-quoted\nclaims & entities before\nschema assembly.\nNo premature flattening.", "Hybrid: fast reader LLM", TEAL, TEAL_LT),
-        (50.4, 15.8, "4", "Global Assembly", "Reconciles full ClaimLedger\n+ supporting evidence spans\ninto strict StudyExtraction\nJSON (extra='forbid',\nconstrained decoding).", "Hybrid: frontier LLM", BLUE, BLUE_LT),
-        (68.6, 14.8, "5", "Refine & Repair", "Adaptive 2nd-pass review\n+ deterministic quote/\npointer fix + targeted\nrepair on schema/quote\ndefects only.", "Ablation: -Refine, -Repair", AMBER, AMBER_LT),
-        (85.0, 14.2, "6", "Validate & Export", "Drops unsupported opt.\nclaims; checks source &\ncoverage audits.\nPint unit normalization,\nNOMAD & review UI.", "Ablation: -Enrich", GREEN, GREEN_LT),
+        (0.8, 14.2, "1", "Parse Main + SI", "Docling tables/layout\nIndexed EvidenceBlocks\nPDF page + bbox", "-SI, -Docling", SUB, WASH),
+        (16.6, 14.2, "2", "Distill & Window", "Strip back-matter\nBounded text windows\nZero data drop", "-Distill", SUB, WASH),
+        (33.2, 15.4, "3", "Claim Ledger", "Quoted atomic claims\nNo early flattening\nFull Main + SI", "Fast reader LLM", TEAL, TEAL_LT),
+        (50.4, 15.8, "4", "Global Assembly", "Reconcile study graph\nStrict JSON schema\nextra='forbid'", "Frontier LLM", BLUE, BLUE_LT),
+        (68.6, 14.8, "5", "Refine & Repair", "Adaptive 2nd pass\nQuote/pointer fix\nTargeted defect repair", "-Refine, -Repair", AMBER, AMBER_LT),
+        (85.0, 14.2, "6", "Validate & Export", "Drop ungrounded claims\nPint units + NOMAD\nClick-to-PDF review", "-Enrich", GREEN, GREEN_LT),
     ]
-    for x, w, num, title, body, tag, accent, fill in stages:
-        draw_stage(ax_a, x, card_y, w, card_h, num, title, body, tag, accent, fill)
+    for x, w, num, title, bullets, tag, accent, fill in stages:
+        draw_stage(ax_a, x, card_y, w, card_h, num, title, bullets, tag, accent, fill)
     for x0, x1 in ((15.0, 16.5), (30.8, 33.1), (48.6, 50.3), (66.2, 68.5), (83.4, 84.9)):
         ax_a.annotate("", xy=(x1, card_y + card_h / 2), xytext=(x0, card_y + card_h / 2), arrowprops={"arrowstyle": "->", "color": SUB, "lw": 1.1})
 
-    ax_a.add_patch(FancyBboxPatch((0.8, 1.4), 47.8, 6.5, boxstyle="round,pad=0.12,rounding_size=0.4", facecolor="#f9fafb", edgecolor=LINE, lw=0.75))
-    ax_a.add_patch(mpatches.Rectangle((0.8, 1.4), 0.9, 6.5, facecolor=BLUE, edgecolor="none"))
-    ax_a.text(2.6, 6.7, "Full-Document Evidence Index (Main + SI)", fontsize=6.4, fontweight="bold", color=INK, va="top")
-    ax_a.text(2.6, 4.3, "Every parsed block retains immutable block_id, PDF page, section path, and [x0, y0, x1, y1]\nbounding box; windowed ClaimLedger quotes anchor downstream assembly and click-to-PDF review.", fontsize=5.5, color=SUB, va="top", linespacing=1.35)
-    ax_a.annotate("", xy=(8.0, 8.0), xytext=(8.0, 10.5), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 0.95})
-    ax_a.annotate("", xy=(40.9, 10.5), xytext=(40.9, 8.0), arrowprops={"arrowstyle": "->", "color": TEAL, "lw": 0.95, "ls": "--"})
+    # Clean single-line invariant strips underneath (no paragraphs!)
+    ax_a.add_patch(FancyBboxPatch((0.8, 1.6), 47.8, 4.4, boxstyle="round,pad=0.10,rounding_size=0.35", facecolor="#f9fafb", edgecolor=LINE, lw=0.7))
+    ax_a.add_patch(mpatches.Rectangle((0.8, 1.6), 0.85, 4.4, facecolor=BLUE, edgecolor="none"))
+    ax_a.text(2.6, 3.8, "Evidence Index:  immutable block_id + PDF bbox anchors all quotes & human review", fontsize=5.8, color=INK, va="center")
+    ax_a.annotate("", xy=(8.0, 6.1), xytext=(8.0, 8.3), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 0.9})
+    ax_a.annotate("", xy=(40.9, 8.3), xytext=(40.9, 6.1), arrowprops={"arrowstyle": "->", "color": TEAL, "lw": 0.9, "ls": "--"})
 
-    ax_a.add_patch(FancyBboxPatch((50.4, 1.4), 48.8, 6.5, boxstyle="round,pad=0.12,rounding_size=0.4", facecolor="#f9fafb", edgecolor=LINE, lw=0.75))
-    ax_a.add_patch(mpatches.Rectangle((50.4, 1.4), 0.9, 6.5, facecolor=AMBER, edgecolor="none"))
-    ax_a.text(52.2, 6.7, "Monotonicity Gate & Audit Trail (prevents silent regressions)", fontsize=6.4, fontweight="bold", color=INK, va="top")
-    ax_a.text(52.2, 4.3, "Refinement & targeted repair candidates are accepted ONLY if grounded validation &\nclaim-coverage do not regress; emits validation.json & verified / needs_review status.", fontsize=5.5, color=SUB, va="top", linespacing=1.35)
-    ax_a.annotate("", xy=(58.3, 8.0), xytext=(58.3, 10.5), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 0.9, "ls": "--"})
-    ax_a.annotate("", xy=(76.0, 8.0), xytext=(76.0, 10.5), arrowprops={"arrowstyle": "<->", "color": AMBER, "lw": 0.95, "ls": "--"})
+    ax_a.add_patch(FancyBboxPatch((50.4, 1.6), 48.8, 4.4, boxstyle="round,pad=0.10,rounding_size=0.35", facecolor="#f9fafb", edgecolor=LINE, lw=0.7))
+    ax_a.add_patch(mpatches.Rectangle((50.4, 1.6), 0.85, 4.4, facecolor=AMBER, edgecolor="none"))
+    ax_a.text(52.2, 3.8, "Monotonicity Gate:  accepts edits ONLY if grounded validation & coverage do not regress", fontsize=5.8, color=INK, va="center")
+    ax_a.annotate("", xy=(58.3, 6.1), xytext=(58.3, 8.3), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 0.9, "ls": "--"})
+    ax_a.annotate("", xy=(76.0, 6.1), xytext=(76.0, 8.3), arrowprops={"arrowstyle": "<->", "color": AMBER, "lw": 0.95, "ls": "--"})
 
-    # Panel b: Relational Pydantic v2 schema
+    # Panel b: Airy Relational Entity-Relationship Graph (keywords + foreign keys only!)
     ax_b = fig.add_subplot(gs[1])
     ax_b.set_xlim(0, 100)
-    ax_b.set_ylim(0, 48)
+    ax_b.set_ylim(0, 39)
     ax_b.axis("off")
-    ax_b.text(0.0, 47.4, "b", fontsize=10.5, fontweight="bold", color=INK, va="top", ha="left")
-    ax_b.text(2.4, 47.2, "Relational v2 StudyExtraction schema (StrictModel: extra='forbid', strict=True, cross-field validators)", fontsize=8.3, fontweight="bold", color=INK, va="top")
+    ax_b.text(0.0, 38.6, "b", fontsize=10.5, fontweight="bold", color=INK, va="top", ha="left")
+    ax_b.text(2.4, 38.4, "Relational v2 StudyExtraction schema (StrictModel + cross-field validators)", fontsize=8.4, fontweight="bold", color=INK, va="top")
 
-    ax_b.add_patch(FancyBboxPatch((0.8, 39.2), 98.4, 5.2, boxstyle="round,pad=0.10,rounding_size=0.4", facecolor=INK, edgecolor="none", zorder=2))
-    ax_b.text(2.2, 42.9, "StudyExtraction", fontsize=7.6, fontweight="bold", color="white", va="center", zorder=3)
-    ax_b.text(18.2, 42.9, "paper: PaperMetadata(title, doi)   |   5 orthogonal entity collections (never flattened across reporting levels)   |   unresolved_notes: list[str]", fontsize=6.1, color="#d8dee4", va="center", zorder=3)
-    ax_b.text(2.2, 40.4, "Replaces flat 1-row-per-champion tables with explicit foreign keys (family_id, device_id, layer_id) and source-backed atomic ReportedValue records", fontsize=5.55, color="#a7b3bf", va="center", zorder=3)
+    # Root bar
+    ax_b.add_patch(FancyBboxPatch((0.8, 32.0), 98.4, 3.6, boxstyle="round,pad=0.08,rounding_size=0.35", facecolor=INK, edgecolor="none", zorder=2))
+    ax_b.text(2.4, 33.8, "StudyExtraction", fontsize=7.5, fontweight="bold", color="white", va="center", zorder=3)
+    ax_b.text(18.5, 33.8, "PaperMetadata(title, doi)  |  5 non-overlapping entity tables (zero level-flattening)  |  unresolved_notes[]", fontsize=6.0, color="#d8dee4", va="center", zorder=3)
 
-    draw_entity(ax_b, 0.8, 10.2, 33.0, 26.4, "1. DeviceFamily  [family_id]", "Shared architecture & ordered fabrication (1..N per paper)", "polarity: n-i-p | p-i-n | tandem | other\nlabel, variant, architecture, full_stack_raw", BLUE, BLUE_LT)
-    for sx, sy, sw, sh, stitle, sbody, scol in (
-        (2.1, 21.6, 30.4, 6.5, "layers: Layer[]  [layer_id, sequence]", "role (HTL/ETL/absorber/...) | material | constituents[]\n" + r"material_form $\leftrightarrow$ material_form_raw  (validator)", BLUE),
-        (2.1, 16.1, 30.4, 4.8, r"absorbers: AbsorberComponent[]  [$\rightarrow$ layer_id]", "Layer-scoped formula, bandgap & constituents (tandem-safe)", TEAL),
-        (2.1, 11.0, 30.4, 4.4, r"processing_steps: ProcessingStep[]  [$\rightarrow$ target_layer_ids]", "Ordered operation, materials & generic ReportedValue conditions", AMBER),
+    # 1. DeviceFamily (with 3 clean nested visual pills)
+    draw_entity(
+        ax_b,
+        0.8,
+        8.6,
+        32.8,
+        20.8,
+        "1. DeviceFamily  [family_id]",
+        "polarity: n-i-p | p-i-n | tandem   ·   full_stack_raw",
+        BLUE,
+        BLUE_LT,
+    )
+    for sx, sy, sw, sh, stitle, ssub, scol in (
+        (2.1, 18.8, 30.2, 3.8, "Layer[]  [layer_id, seq]", "role · material · material_form (validated)", BLUE),
+        (2.1, 14.2, 30.2, 3.8, r"AbsorberComponent[]  [$\rightarrow$ layer_id]", "formula · Eg · tandem-scoped subcells", TEAL),
+        (2.1, 9.6, 30.2, 3.8, r"ProcessingStep[]  [$\rightarrow$ target_layer_ids]", "ordered SI/main operation + conditions[]", AMBER),
     ):
-        ax_b.add_patch(FancyBboxPatch((sx, sy), sw, sh, boxstyle="round,pad=0.06,rounding_size=0.3", facecolor=WASH, edgecolor=LINE, lw=0.65, zorder=4))
+        ax_b.add_patch(FancyBboxPatch((sx, sy), sw, sh, boxstyle="round,pad=0.05,rounding_size=0.3", facecolor=WASH, edgecolor=LINE, lw=0.65, zorder=4))
         ax_b.add_patch(mpatches.Rectangle((sx, sy), 0.55, sh, facecolor=scol, edgecolor="none", zorder=5))
         ax_b.text(sx + 1.1, sy + sh - 0.55, stitle, fontsize=5.75, fontweight="bold", color=scol, va="top", zorder=6)
-        ax_b.text(sx + 1.1, sy + sh - 2.35, sbody, fontsize=5.2, color=INK, va="top", linespacing=1.28, zorder=6)
+        ax_b.text(sx + 1.1, sy + 0.6, ssub, fontsize=5.35, color=SUB, va="bottom", zorder=6)
 
+    # 2. IndividualDevice
     draw_entity(
-        ax_b, 36.8, 23.2, 29.2, 13.4, "2. IndividualDevice  [device_id]", r"Single measured cell (FK $\rightarrow$ family_id?)",
-        "champion_status: yes | no | not_reported\nselection_basis: champion | representative\n"
-        + r"  [Validator: champion_status $\leftrightarrow$ selection_basis]"
-        + "\nsubject_context: treatment_stage (film vs. cell),\n  treated_material, conditions[]\nreported_properties[] (device-specific diffs)",
-        TEAL, TEAL_LT,
-    )
-    draw_entity(
-        ax_b, 36.8, 10.2, 29.2, 10.8, "3. PerformanceObservation", r"Protocol-specific readout (FK $\rightarrow$ device_id)",
-        "measurement_type: jv_scan | stabilized_power_output |\n  certified_measurement | eqe_integrated_current\nscan_direction: reverse | forward | n/a\nmeasurement_conditions[], atomic metrics[]",
-        BLUE, BLUE_LT,
-    )
-    draw_entity(
-        ax_b, 69.2, 24.6, 30.0, 12.0, "4. PopulationStatistic", r"Batch summary (FK $\rightarrow$ family_id?)",
-        "statistic_type: mean | median | SD | range | dist.\n" + r"sample_size (n $\geq$ 1), error_bar_type" + "\nmeasurement_type, scan_direction\nsubjects: SubjectContext[], atomic metrics[]",
-        PLUM, PLUM_LT,
-    )
-    draw_entity(
-        ax_b, 69.2, 10.2, 30.0, 12.6, "5. StabilityTest  [link_status]", r"Aging track (FK $\rightarrow$ device_id? or family_id?)",
-        "link_status (validated against FKs):\n  explicit_device_link | explicit_family_link |\n  stability_specimen_only | not_reported\nconditions[], checkpoints: StabilityCheckpoint[]\n  (per-stage time, conditions[], outcomes[])",
-        GREEN, GREEN_LT,
+        ax_b,
+        36.8,
+        19.6,
+        29.0,
+        9.8,
+        "2. IndividualDevice  [device_id]",
+        r"champion_status $\leftrightarrow$ selection_basis (validated)" + "\nSubjectContext (film vs. completed cell)\nreported_properties[] (arm-specific diffs)",
+        TEAL,
+        TEAL_LT,
     )
 
-    for rx in (17.3, 51.4, 84.2):
-        ax_b.annotate("", xy=(rx, 36.8), xytext=(rx, 39.1), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 0.9})
-    ax_b.annotate("", xy=(36.6, 30.8), xytext=(33.9, 30.8), arrowprops={"arrowstyle": "->", "color": TEAL, "lw": 1.15})
-    ax_b.text(35.25, 31.6, "1:N", fontsize=5.2, fontweight="bold", color=TEAL, ha="center")
-    ax_b.annotate("", xy=(51.4, 21.15), xytext=(51.4, 23.1), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 1.15})
-    ax_b.text(52.2, 22.0, "1:N  device_id (multi-protocol)", fontsize=5.2, fontweight="bold", color=BLUE, ha="left", va="center")
-    ax_b.annotate("", xy=(69.0, 17.5), xytext=(66.1, 25.0), arrowprops={"arrowstyle": "->", "color": GREEN, "lw": 1.0, "ls": "--", "connectionstyle": "arc3,rad=0.12"})
-    ax_b.text(67.55, 22.8, "device_id\n(if explicit)", fontsize=4.9, color=GREEN, ha="center", va="center", bbox={"fc": "white", "ec": "none", "pad": 0.8})
-    ax_b.plot([28.5, 28.5, 76.5], [36.6, 37.8, 37.8], color=PLUM, lw=0.95, ls="--", zorder=3)
-    ax_b.annotate("", xy=(76.5, 36.65), xytext=(76.5, 37.85), arrowprops={"arrowstyle": "->", "color": PLUM, "lw": 0.95})
-    ax_b.text(62.0, 37.8, "family_id (1:N batch stats)", fontsize=5.15, fontweight="bold", color=PLUM, ha="center", va="center", bbox={"fc": "white", "ec": "none", "pad": 0.9})
+    # 3. PerformanceObservation
+    draw_entity(
+        ax_b,
+        36.8,
+        8.6,
+        29.0,
+        8.8,
+        "3. PerformanceObservation",
+        "JV (rev / fwd) · SPO · Certified · EQE\nmeasurement_conditions[]\natomic metrics[] (PCE, Voc, Jsc, FF)",
+        BLUE,
+        BLUE_LT,
+    )
 
-    ax_b.add_patch(FancyBboxPatch((0.8, 1.2), 98.4, 6.8, boxstyle="round,pad=0.10,rounding_size=0.4", facecolor=WASH, edgecolor=LINE, lw=0.8, zorder=2))
-    ax_b.add_patch(mpatches.Rectangle((0.8, 1.2), 1.0, 6.8, facecolor=INK, edgecolor="none", zorder=3))
-    ax_b.text(2.8, 6.8, "Universal Atomic & Provenance Primitives (required on every entity and metric above)", fontsize=6.5, fontweight="bold", color=INK, va="top", zorder=4)
-    ax_b.text(2.8, 4.3, "ReportedValue:  { name, raw_value (verbatim), value_number, unit (Pint-normalized), evidence[] }  — atomic (never packs multiple table columns)", fontsize=5.6, color=INK, va="top", zorder=4)
-    ax_b.text(2.8, 2.3, r"EvidenceCitation:  { block_id, quote }  $\rightarrow$  EvidenceBlock(source=main|si, page, section_path, PDF bbox)  — enforces 100% auditable grounding", fontsize=5.6, color=SUB, va="top", zorder=4)
-    for gx in (17.3, 51.4, 84.2):
-        ax_b.annotate("", xy=(gx, 10.0), xytext=(gx, 8.1), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 0.85, "ls": ":"})
+    # 4. PopulationStatistic
+    draw_entity(
+        ax_b,
+        69.2,
+        20.0,
+        30.0,
+        9.4,
+        "4. PopulationStatistic",
+        r"statistic_type (mean/median/SD) · n $\geq$ 1" + "\nerror_bar_type · measurement_type\nsubjects[] · atomic metrics[]",
+        PLUM,
+        PLUM_LT,
+    )
+
+    # 5. StabilityTest
+    draw_entity(
+        ax_b,
+        69.2,
+        8.6,
+        30.0,
+        9.6,
+        "5. StabilityTest  [link_status]",
+        "explicit_device | explicit_family | specimen_only\n  (cross-validated against device_id / family_id)\nStabilityCheckpoint[] (stage time + outcomes)",
+        GREEN,
+        GREEN_LT,
+    )
+
+    # Foreign keys
+    for rx in (17.2, 51.3, 84.2):
+        ax_b.annotate("", xy=(rx, 29.55), xytext=(rx, 31.9), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 0.9})
+    ax_b.annotate("", xy=(36.6, 24.5), xytext=(33.7, 24.5), arrowprops={"arrowstyle": "->", "color": TEAL, "lw": 1.15})
+    ax_b.text(35.15, 25.3, "1:N", fontsize=5.3, fontweight="bold", color=TEAL, ha="center")
+    ax_b.annotate("", xy=(51.3, 17.55), xytext=(51.3, 19.5), arrowprops={"arrowstyle": "->", "color": BLUE, "lw": 1.15})
+    ax_b.text(52.2, 18.5, "1:N  device_id", fontsize=5.3, fontweight="bold", color=BLUE, ha="left", va="center")
+    ax_b.annotate("", xy=(69.0, 14.5), xytext=(65.9, 21.0), arrowprops={"arrowstyle": "->", "color": GREEN, "lw": 1.0, "ls": "--", "connectionstyle": "arc3,rad=0.14"})
+    ax_b.text(67.45, 19.0, "device_id?", fontsize=5.0, color=GREEN, ha="center", va="center", bbox={"fc": "white", "ec": "none", "pad": 0.7})
+    ax_b.plot([28.0, 28.0, 76.5], [29.4, 30.7, 30.7], color=PLUM, lw=0.95, ls="--", zorder=3)
+    ax_b.annotate("", xy=(76.5, 29.45), xytext=(76.5, 30.75), arrowprops={"arrowstyle": "->", "color": PLUM, "lw": 0.95})
+    ax_b.text(62.0, 30.7, "family_id (1:N batch stats)", fontsize=5.2, fontweight="bold", color=PLUM, ha="center", va="center", bbox={"fc": "white", "ec": "none", "pad": 0.8})
+
+    # Clean single foundation bar
+    ax_b.add_patch(FancyBboxPatch((0.8, 1.2), 98.4, 5.2, boxstyle="round,pad=0.08,rounding_size=0.35", facecolor=WASH, edgecolor=LINE, lw=0.75, zorder=2))
+    ax_b.add_patch(mpatches.Rectangle((0.8, 1.2), 0.95, 5.2, facecolor=INK, edgecolor="none", zorder=3))
+    ax_b.text(2.8, 4.9, "ReportedValue:  { name, raw_value, value_number, Pint unit, evidence[] }   (strictly atomic)", fontsize=5.9, fontweight="bold", color=INK, va="center", zorder=4)
+    ax_b.text(2.8, 2.6, r"EvidenceCitation:  { block_id, quote }  $\rightarrow$  EvidenceBlock(main|si, page, section, PDF bbox)", fontsize=5.8, color=SUB, va="center", zorder=4)
+    for gx in (17.2, 51.3, 84.2):
+        ax_b.annotate("", xy=(gx, 8.45), xytext=(gx, 6.5), arrowprops={"arrowstyle": "->", "color": MUTED, "lw": 0.85, "ls": ":"})
 
     return _save_all(fig, output_dir, "ed_fig1_method_and_schema")
 

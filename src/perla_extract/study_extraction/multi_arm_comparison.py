@@ -63,7 +63,7 @@ class ErrorDecomposition(StrictModel):
 
 
 class GroupSummary(StrictModel):
-    """Micro and macro P/R/F1 (with paired paper-level 95% CIs) for one scientific fact group."""
+    """Micro and macro P/R/F1 (with paper-level bootstrap 95% CIs) for one scientific fact group."""
 
     group: FactGroup
     predicted: int = Field(ge=0)

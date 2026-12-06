@@ -75,6 +75,10 @@ reasoning_effort = "low"
 model = "gemini/gemini-3-flash-preview"
 reasoning_effort = "low"
 
+[arms.hybrid_gemini.stages.enrich]
+model = "gemini/gemini-3-flash-preview"
+reasoning_effort = "low"
+
 # --- Low-cost end-to-end models ---
 [arms.gpt5_mini_e2e]
 label = "GPT-5-mini (end-to-end)"

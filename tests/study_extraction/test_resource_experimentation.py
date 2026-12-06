@@ -301,6 +301,7 @@ model = "openai/gpt-5-mini"
         "arm_summary",
         "group_radar_metrics",
         "per_paper_scores",
+        "per_repeat_scores",
         "error_decomposition",
         "physical_parity",
         "paper_complexity",
@@ -614,6 +615,49 @@ def test_audit_human_extractions_computes_iaa_and_gold_gap(tmp_path: Path) -> No
     assert (tmp_path / "out" / "negative_data_recovery.csv").is_file()
 
 
+def test_stage_efficiency_amortizes_conditional_stages_across_all_runs(tmp_path: Path) -> None:
+    from perla_extract.study_extraction import resource_exports
+
+    run1 = tmp_path / "r1"
+    run2 = tmp_path / "r2"
+    run1.mkdir()
+    run2.mkdir()
+    # Run 1 triggers repair ($0.20, 10s); Run 2 does not trigger repair at all.
+    (run1 / "report.json").write_text(
+        json.dumps(
+            {
+                "stages": [{"stage": "assemble", "elapsed_seconds": 4.0}, {"stage": "repair", "elapsed_seconds": 10.0}],
+                "calls": [
+                    {"stage": "assemble", "cache_hit": False, "usage": {"cost": 0.40, "prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}},
+                    {"stage": "repair", "cache_hit": False, "usage": {"cost": 0.20, "prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70}},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run2 / "report.json").write_text(
+        json.dumps(
+            {
+                "stages": [{"stage": "assemble", "elapsed_seconds": 6.0}],
+                "calls": [
+                    {"stage": "assemble", "cache_hit": False, "usage": {"cost": 0.60, "prompt_tokens": 120, "completion_tokens": 60, "total_tokens": 180}},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    stage_rows, _ = resource_exports.aggregate_stage_efficiency_rows(
+        [("arm", "Arm", "p1", 1, run1), ("arm", "Arm", "p2", 1, run2)]
+    )
+    by_stage = {r["stage"]: r for r in stage_rows}
+    assert by_stage["assemble"]["mean_cost_usd"] == pytest.approx(0.50)
+    # Repair amortized across ALL 2 runs ($0.20 / 2 = $0.10, 10s / 2 = 5.0s), NOT $0.20!
+    assert by_stage["repair"]["run_count"] == 2
+    assert by_stage["repair"]["triggered_runs"] == 1
+    assert by_stage["repair"]["mean_cost_usd"] == pytest.approx(0.10)
+    assert by_stage["repair"]["mean_elapsed_seconds"] == pytest.approx(5.0)
+
+
 def test_plot_pv_insights_extracts_all_four_relational_tables(tmp_path: Path) -> None:
     mod = _load_script_module(
         "experiments/benchmark/plot_pv_insights.py", "pv_insights_test"
@@ -638,6 +682,9 @@ def test_plot_pv_insights_extracts_all_four_relational_tables(tmp_path: Path) ->
         ],
         "population_statistics": [
             {"population_id": "pop1", "family_id": "f_sam", "statistic_type": "mean", "sample_size": 24, "metrics": [{"name": "PCE", "value_number": 23.7, "unit": "%"}]},
+            # Unlinked population and suboptimal sweep batch must NOT inflate champion gap
+            {"population_id": "pop_unlinked", "family_id": None, "statistic_type": "mean", "sample_size": 10, "metrics": [{"name": "PCE", "value_number": 12.0, "unit": "%"}]},
+            {"population_id": "pop_sweep_low", "family_id": "f_sam", "statistic_type": "mean", "sample_size": 10, "metrics": [{"name": "PCE", "value_number": 15.0, "unit": "%"}]},
         ],
         "stability_tests": [
             {"test_id": "st1", "family_id": "f_sam", "device_id": "d_sam", "link_status": "explicit_device_link", "checkpoints": [{"checkpoint_id": "c1", "time": {"name": "time", "value_number": 1000, "unit": "h"}, "outcomes": [{"name": "T80", "value_number": 1000, "unit": "h"}]}]},
@@ -677,16 +724,15 @@ def test_plot_ed_fig6_and_fig1_overview_render(tmp_path: Path) -> None:
     ab_json.write_text(
         json.dumps(
             {
-                "totals": {"completed_votes": 40, "fast_clicks_under_15s": 2},
+                "totals": {"raw_total_votes": 40, "total_votes": 40, "fast_votes_under_15s": 2},
                 "leaderboard": [
-                    {"model_id": "gpt-5.4", "display_name": "GPT-5.4", "bt_rating": 1120.0},
-                    {"model_id": "human", "display_name": "Human", "bt_rating": 880.0},
+                    {"model": "GPT-5.4", "bradley_terry": 1120.0},
+                    {"model": "Human", "bradley_terry": 880.0},
                 ],
                 "position_bias": {
-                    "a_win_rate": 0.525,
-                    "a_win_rate_ci95_lower": 0.37,
-                    "a_win_rate_ci95_upper": 0.67,
-                    "binomial_p_value": 0.87,
+                    "a_rate": 0.525,
+                    "a_rate_ci": [0.37, 0.67],
+                    "binomial_p": 0.87,
                 },
             }
         ),
@@ -701,4 +747,168 @@ def test_plot_ed_fig6_and_fig1_overview_render(tmp_path: Path) -> None:
     ed1_files = fig1_mod.render_ed_fig1_method_and_schema(tmp_path / "figs")
     assert len(f1_files) == 3 and len(ed1_files) == 3
     for p in (*ed6_files, *f1_files, *ed1_files):
+        assert p.is_file() and p.stat().st_size > 0
+
+
+def test_all_benchmark_toml_templates_validate_strict_schema(tmp_path: Path) -> None:
+    """Every shipped TOML template must pass BenchmarkSettings (extra='forbid')."""
+    repo_root = Path(__file__).resolve().parents[2]
+    dummy_pdf = tmp_path / "dummy.pdf"
+    dummy_pdf.write_bytes(b"%PDF-1.4 dummy")
+    dummy_ref = tmp_path / "ground_truth.json"
+    dummy_ref.write_text(_rich_study(24.0).model_dump_json(), encoding="utf-8")
+
+    paper_block = (
+        '\n[[papers]]\n'
+        'paper_id = "10.1000--dummy.2025"\n'
+        f'pdf = {json.dumps(str(dummy_pdf))}\n'
+        f'reference = {json.dumps(str(dummy_ref))}\n'
+    )
+
+    for rel in (
+        "experiments/benchmark/ofat_ablation.toml",
+        "experiments/benchmark/model_routing_sweep.toml",
+        "experiments/benchmark/repeatability_10x3.toml",
+    ):
+        raw = (repo_root / rel).read_text(encoding="utf-8")
+        rendered = tmp_path / Path(rel).name
+        rendered.write_text(raw + paper_block, encoding="utf-8")
+        prepared = benchmark.prepare_benchmark(rendered)
+        assert len(prepared.arm_labels) >= 1, rel
+        assert len(prepared.jobs) >= 1, rel
+
+
+def test_common_pv_normalization_and_unit_edge_cases() -> None:
+    common = _load_script_module("experiments/benchmark/_common.py", "perla_common_test")
+
+    # Thousands separator & scientific notation parsing
+    assert common.to_float("1,240 h") == pytest.approx(1240.0)
+    assert common.to_float("2.5e-2") == pytest.approx(0.025)
+    assert common.to_float(True) is None
+
+    # Qualified Fill Factor must match; unrelated 'concentration_factor' must NOT
+    assert common.match_canonical_metric("reverse_scan_fill_factor") == "FF"
+    assert common.match_canonical_metric("Fill Factor (forward)") == "FF"
+    assert common.match_canonical_metric("concentration_factor") is None
+    assert common.match_canonical_metric("ideality_factor") is None
+
+    # Dead/low-efficiency cells (bare PCE <= 1.0) must NOT be rescaled x100 to 50-80%!
+    assert common.normalize_pv_metric("PCE", 0.8, "") == pytest.approx(0.8)
+    assert common.normalize_pv_metric("PCE", 0.8, "%") == pytest.approx(0.8)
+    assert common.normalize_pv_metric("PCE", 0.24, "fraction") == pytest.approx(24.0)
+    # Multi-cell modules (>10 V with explicit V) must NOT be divided by 1000 as mV
+    assert common.normalize_pv_metric("Voc", 12.4, "V") == pytest.approx(12.4)
+    assert common.normalize_pv_metric("Voc", 1180.0, "mV") == pytest.approx(1.18)
+
+    # Temperature parser must reject annealing_time/speed and require explicit C/K unit
+    assert common.temp_c_from_value({"name": "annealing_time", "value_number": 30, "unit": "min"}) is None
+    assert common.temp_c_from_value({"name": "spin_speed", "value_number": 3000, "unit": "rpm"}) is None
+    assert common.temp_c_from_value({"name": "temperature", "value_number": 100, "unit": "°C"}) == pytest.approx(100.0)
+    assert common.temp_c_from_value({"name": "temperature", "value_number": 373.15, "unit": "K"}) == pytest.approx(100.0)
+
+    # Area parser must reject um2/nm2
+    assert common.area_cm2_from_value({"name": "active_area", "value_number": 100, "unit": "um2"}) is None
+    assert common.area_cm2_from_value({"name": "active_area", "value_number": 9.0, "unit": "mm^2"}) == pytest.approx(0.09)
+
+    # Rühle 2016 SQ Voc deficit check at 1.55 eV (~0.27-0.30 V)
+    sq_def = common.sq_voc_deficit(1.55)
+    assert 0.25 < sq_def < 0.32
+
+
+def test_pv_insights_scientific_invariants(tmp_path: Path) -> None:
+    mod = _load_script_module("experiments/benchmark/plot_pv_insights.py", "pv_invariants_test")
+    study_dir = tmp_path / "studies" / "10.1000--invariants.2024"
+    study_dir.mkdir(parents=True)
+    study = {
+        "device_families": [
+            {
+                "family_id": "f_tandem",
+                "label": "Perovskite/Si 2T tandem",
+                "polarity": "tandem",
+                "absorbers": [
+                    {"formula": "FA0.8Cs0.2Pb(I0.8Br0.2)3", "properties": [{"name": "bandgap", "value_number": 1.68, "unit": "eV"}]},
+                    {"formula": "Si", "properties": [{"name": "bandgap", "value_number": 1.12, "unit": "eV"}]},
+                ],
+                "layers": [
+                    {"layer_id": "l_etl", "role": "etl", "material": "TiO2"},
+                    {"layer_id": "l_abs", "role": "absorber", "material": "Perovskite"},
+                ],
+                "processing_steps": [
+                    # Non-absorber 500 C TiO2 sintering must be excluded from absorber annealing corridors
+                    {"step_id": "s1", "target_layer_ids": ["l_etl"], "operation": "annealing", "conditions": [{"name": "temperature", "value_number": 500, "unit": "°C"}, {"name": "duration", "value_number": 30, "unit": "min"}]},
+                    {"step_id": "s2", "target_layer_ids": ["l_abs"], "operation": "annealing", "conditions": [{"name": "temperature", "value_number": 100, "unit": "°C"}, {"name": "duration", "value_number": 20, "unit": "min"}]},
+                ],
+            }
+        ],
+        "individual_devices": [
+            {"device_id": "d_t", "family_id": "f_tandem", "label": "2T champion", "champion_status": "yes"},
+        ],
+        "performance_observations": [
+            {"observation_id": "o1", "device_id": "d_t", "measurement_type": "jv_scan", "scan_direction": "reverse", "metrics": [{"name": "PCE", "value_number": 31.2, "unit": "%"}, {"name": "Voc", "value_number": 1.92, "unit": "V"}]},
+        ],
+        "population_statistics": [],
+        "stability_tests": [
+            # Test with checkpoint time (500 h) and T90 only -> explicit_t80_hours must be empty, protocol 'Unreported protocol'
+            {"test_id": "st_chk", "family_id": "f_tandem", "device_id": "d_t", "link_status": "explicit_device_link", "checkpoints": [{"checkpoint_id": "c1", "time": {"name": "time", "value_number": 500, "unit": "h"}, "outcomes": [{"name": "T90", "value_number": 420, "unit": "h"}]}]},
+        ],
+    }
+    (study_dir / "extraction.json").write_text(json.dumps(study), encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    ds = mod.extract_pv_insights(tmp_path / "studies", out_dir)
+    ext = mod.extract_scientific_extended_datasets(tmp_path / "studies", out_dir)
+    # Tandem must enter tandem_subcell_pairs and have blank single-junction voc_deficit_v
+    assert len(ext["tandem_subcell_pairs"]) == 1
+    assert ext["tandem_subcell_pairs"][0]["eg_bottom_ev"] == pytest.approx(1.12)
+    assert ext["tandem_subcell_pairs"][0]["eg_top_ev"] == pytest.approx(1.68)
+    assert ext["pv_bandgap_voc_ff"][0]["polarity"] == "tandem"
+    assert ext["pv_bandgap_voc_ff"][0]["voc_deficit_v"] == ""
+    # Only absorber annealing (100 C, 20 min) enters annealing_corridors; 500 C TiO2 sintering excluded
+    assert len(ext["annealing_corridors"]) == 1
+    assert ext["annealing_corridors"][0]["temp_c"] == pytest.approx(100.0)
+    # T90 must NOT be mislabeled as explicit T80; blank conditions -> Unreported protocol
+    assert ds["stability_attribution"][0]["is_explicit_t80"] == 0
+    assert ds["stability_attribution"][0]["duration_hours"] == pytest.approx(500.0)
+    assert ext["isos_stability_regimes"][0]["isos_regime"] == "Unreported protocol"
+
+
+def test_plot_ed_fig2_repeatability_anova_renders(tmp_path: Path) -> None:
+    import types
+
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    plot_mod = _load_script_module("experiments/benchmark/plot.py", "plot_ed2_test")
+    rep_dir = tmp_path / "rep_analysis"
+    rep_dir.mkdir()
+    with (rep_dir / "per_repeat_scores.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["arm_id", "arm_label", "paper_id", "repeat", "core_macro_f1", "core_micro_f1"],
+        )
+        writer.writeheader()
+        for pid, base in (("p1", 0.90), ("p2", 0.80), ("p3", 0.72)):
+            for r, delta in ((1, 0.0), (2, 0.01), (3, -0.01)):
+                writer.writerow(
+                    {
+                        "arm_id": "full_frontier",
+                        "arm_label": "Full",
+                        "paper_id": pid,
+                        "repeat": r,
+                        "core_macro_f1": round(base + delta, 4),
+                        "core_micro_f1": round(base + delta, 4),
+                    }
+                )
+    lama_stub = types.SimpleNamespace(TWO_COL_WIDTH=7.2)
+    written = plot_mod.plot_ed_fig2_teacher_and_repeatability(
+        tmp_path / "figs",
+        repeatability_dir=rep_dir,
+        plt=plt,
+        np=np,
+        lama=lama_stub,
+    )
+    assert len(written) == 3
+    for p in written:
         assert p.is_file() and p.stat().st_size > 0

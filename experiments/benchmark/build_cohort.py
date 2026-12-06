@@ -120,17 +120,20 @@ def _discover_candidates(
         if pid in seen_ids:
             continue
         meta = metadata.get(pid.casefold(), {})
-        if only_positive_llm_label and meta:
-            if (meta.get("llm_label") or "").strip().casefold() != "true":
-                continue
+        if metadata:
+            # When metadata_csv is supplied, enforce filters strictly (never silently bypass unindexed PDFs)
+            if only_positive_llm_label:
+                if (meta.get("llm_label") or "").strip().casefold() != "true":
+                    continue
         year_val: int | None = None
         if meta.get("publication_year"):
             try:
                 year_val = int(float(meta["publication_year"]))
             except ValueError:
                 year_val = None
-        if min_year is not None and year_val is not None and year_val < min_year:
-            continue
+        if min_year is not None and metadata:
+            if year_val is None or year_val < min_year:
+                continue
         publisher = (meta.get("publisher") or "unknown").strip() or "unknown"
         stratum = f"{publisher}|{'si' if supp_pdf else 'main_only'}"
         seen_ids.add(pid)
@@ -172,7 +175,7 @@ def _stratified_sample(
             if buckets[k]:
                 next_keys.append(k)
         keys = next_keys
-    return sorted(selected, key=lambda c: c.paper_id)
+    return selected
 
 
 app = cyclopts.App(
@@ -228,10 +231,8 @@ def build(
     id_filtered = [
         c for c in raw_candidates if c.paper_id.casefold() not in excluded_ids
     ]
-    # Oversample slightly before SHA-256 verification so we only hash selected files.
-    rng = random.Random(seed)
+    # Oversample in round-robin stratum order before SHA-256 verification so stratum balance is preserved.
     pool = _stratified_sample(id_filtered, min(len(id_filtered), count * 2), seed)
-    rng.shuffle(pool)
 
     chosen: list[CandidatePaper] = []
     seen_hashes: set[str] = set()

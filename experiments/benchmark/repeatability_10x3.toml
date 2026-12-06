@@ -1,37 +1,46 @@
 # Stochastic repeatability benchmark (10 stratified papers x 3 repeats).
 #
 # Quantifies run-to-run LLM variance relative to paper-to-paper variance and
-# ablation lever effect sizes (Extended Data Fig. 2c).
+# ablation lever effect sizes (Extended Data Fig. 2c). Every repeat uses its own
+# isolated model-cache while sharing deterministic document parsing.
 #
 # Usage:
 #   1. Copy the first 10 [[papers]] entries from runs/teacher_refs/papers.toml below.
 #   2. Validate without API calls:
 #        perla-benchmark run experiments/benchmark/repeatability_10x3.toml --check
-#   3. Execute (disables response cache per repeat automatically in perla-benchmark):
+#   3. Execute:
 #        perla-benchmark run experiments/benchmark/repeatability_10x3.toml --workers 3
 
-name = "repeatability-10x3"
-output_dir = "runs/repeatability_10x3"
+output = "runs/repeatability_10x3"
 repeats = 3
-baseline_arm = "hybrid_mini_frontier"
-max_cost_usd = 12.0
+baseline = "hybrid_mini_frontier"
+order_seed = 42
 
-[defaults]
+[extraction]
 parser = "docling"
 include_supplement = true
+claim_mode = "auto"
+claim_recall_passes = 1
 distill_backmatter = true
 adaptive_refinement = true
-max_refinement_passes = 1
-targeted_repair = true
-enrichment = true
+use_targeted_repair = true
+use_enrichment = true
 max_cost_usd = 3.0
 max_model_calls = 40
 
-[[arms]]
-name = "hybrid_mini_frontier"
-label = "Hybrid (GPT-5-mini reader -> GPT-5.4 assembler)"
+[stages.default]
 model = "openai/gpt-5.4"
-reader_model = "openai/gpt-5-mini"
-enrichment_model = "openai/gpt-5-mini"
+reasoning_effort = "medium"
+
+[arms.hybrid_mini_frontier]
+label = "Hybrid (GPT-5-mini reader -> GPT-5.4 assembler)"
+
+[arms.hybrid_mini_frontier.stages.read]
+model = "openai/gpt-5-mini"
+reasoning_effort = "low"
+
+[arms.hybrid_mini_frontier.stages.enrich]
+model = "openai/gpt-5-mini"
+reasoning_effort = "low"
 
 # Paste 10 [[papers]] entries from `perla-benchmark promote-teacher` here.

@@ -70,9 +70,29 @@ def _norm_key(text: str | None) -> str:
 
 def _observable_key(name: str | None, field: str | None = None) -> str | None:
     for candidate in (field, name):
+        if not candidate:
+            continue
         norm = _norm_key(candidate)
         if norm in _OBSERVABLE_ALIASES:
             return _OBSERVABLE_ALIASES[norm]
+        low = re.sub(r"[_\-]+", " ", candidate.casefold())
+        if any(
+            skip in low
+            for skip in ("difference", "deficit", "loss", "drop", "ratio", "change", "delta", "hysteresis")
+        ):
+            continue
+        if re.search(r"(?<![a-z0-9])pce(?![a-z0-9])", low) or "power conversion efficiency" in low:
+            return "pce"
+        if re.search(r"(?<![a-z0-9])voc(?![a-z0-9])", low) or "open circuit voltage" in low:
+            return "voc"
+        if re.search(r"(?<![a-z0-9])jsc(?![a-z0-9])", low) or "short circuit current" in low:
+            return "jsc"
+        if re.search(r"(?<![a-z0-9])ff(?![a-z0-9])", low) or "fill factor" in low:
+            return "ff"
+        if "bandgap" in norm or re.search(r"(?<![a-z0-9])eg(?![a-z0-9])", low):
+            return "bandgap"
+        if re.search(r"(?<![a-z0-9])t80(?![a-z0-9])", low):
+            return "t80"
     return None
 
 
@@ -146,21 +166,43 @@ def _collect_record_observables(
         if conv is not None:
             found.append((obs_key, ptr, conv[0], conv[1]))
 
-    for field_name in ("metrics", "outcomes", "values"):
+    for field_name in ("metrics", "outcomes", "values", "reported_properties"):
         items = record.get(field_name)
         if isinstance(items, list):
             for idx, item in enumerate(items):
                 _visit_rv(item, f"{base_pointer}/{field_name}/{idx}")
 
+    layers = record.get("layers")
+    if isinstance(layers, list):
+        for l_idx, ly in enumerate(layers):
+            if not isinstance(ly, dict):
+                continue
+            rprops = ly.get("reported_properties")
+            if isinstance(rprops, list):
+                for p_idx, prop in enumerate(rprops):
+                    _visit_rv(
+                        prop,
+                        f"{base_pointer}/layers/{l_idx}/reported_properties/{p_idx}",
+                    )
+
     absorbers = record.get("absorbers")
     if isinstance(absorbers, list):
         for idx, ab in enumerate(absorbers):
-            if isinstance(ab, dict) and isinstance(ab.get("bandgap"), dict):
+            if not isinstance(ab, dict):
+                continue
+            if isinstance(ab.get("bandgap"), dict):
                 _visit_rv(
                     ab["bandgap"],
                     f"{base_pointer}/absorbers/{idx}/bandgap",
                     fallback_field="bandgap",
                 )
+            props = ab.get("properties")
+            if isinstance(props, list):
+                for p_idx, prop in enumerate(props):
+                    _visit_rv(
+                        prop,
+                        f"{base_pointer}/absorbers/{idx}/properties/{p_idx}",
+                    )
 
     checkpoints = record.get("checkpoints")
     if isinstance(checkpoints, list):
@@ -233,7 +275,10 @@ def extract_physical_parity_rows(
         ("attribution_mismatch", report.core_facts.recovery.matches),
     ):
         for match in matches:
-            if match.truth_path in seen_truth_paths:
+            if (
+                match.truth_path in seen_truth_paths
+                or match.predicted_path in seen_pred_paths
+            ):
                 continue
             t_obj = _resolve_json_pointer(truth_dump, match.truth_path)
             p_obj = _resolve_json_pointer(pred_dump, match.predicted_path)
@@ -305,31 +350,32 @@ def extract_physical_parity_rows(
             p_items = list(p_by_obs.get(obs_key, []))
             if not p_items:
                 continue
-            used_p: set[int] = set()
-            for _, t_path, t_val, unit in t_items:
-                best_j: int | None = None
-                best_diff = math.inf
-                for j, (_, _, p_val, _) in enumerate(p_items):
-                    if j in used_p:
-                        continue
-                    diff = abs(p_val - t_val)
-                    if diff < best_diff:
-                        best_diff = diff
-                        best_j = j
-                if best_j is not None:
-                    used_p.add(best_j)
-                    _, p_path, p_val, _ = p_items[best_j]
-                    seen_truth_paths.add(t_path)
-                    seen_pred_paths.add(p_path)
-                    _append_pair(
-                        obs_key,
-                        t_val,
-                        p_val,
-                        unit,
-                        t_path,
-                        p_path,
-                        "value_mismatch",
-                    )
+            # Optimal minimum-L1-cost bipartite pairing on aligned record
+            t_sorted = sorted(t_items, key=lambda x: x[2])
+            p_sorted = sorted(p_items, key=lambda x: x[2])
+            if len(t_sorted) == len(p_sorted):
+                pairs = list(zip(t_sorted, p_sorted, strict=True))
+            else:
+                from scipy.optimize import linear_sum_assignment
+
+                cost_mat = [
+                    [abs(p_it[2] - t_it[2]) for p_it in p_sorted]
+                    for t_it in t_sorted
+                ]
+                r_ind, c_ind = linear_sum_assignment(cost_mat)
+                pairs = [(t_sorted[i], p_sorted[j]) for i, j in zip(r_ind, c_ind, strict=True)]
+            for (_, t_path, t_val, unit), (_, p_path, p_val, _) in pairs:
+                seen_truth_paths.add(t_path)
+                seen_pred_paths.add(p_path)
+                _append_pair(
+                    obs_key,
+                    t_val,
+                    p_val,
+                    unit,
+                    t_path,
+                    p_path,
+                    "value_mismatch",
+                )
 
     return rows
 
@@ -380,7 +426,11 @@ def aggregate_stage_efficiency_rows(
     """Aggregate per-arm per-stage cost/tokens/latency and cohort distillation stats."""
 
     stage_acc: dict[tuple[str, str, str], dict[str, Any]] = {}
+    arm_run_counts: dict[tuple[str, str], int] = defaultdict(int)
     distill_rows: list[dict[str, object]] = []
+
+    def _is_finite_num(v: Any) -> bool:
+        return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
 
     for arm_id, arm_label, paper_id, repeat, run_dir in run_specs:
         report_path = run_dir / "report.json"
@@ -388,13 +438,14 @@ def aggregate_stage_efficiency_rows(
             try:
                 payload = json.loads(report_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
-                payload = {}
+                payload = None
             if isinstance(payload, dict):
+                arm_run_counts[(arm_id, arm_label)] += 1
                 per_stage_sec: dict[str, float] = defaultdict(float)
                 for st in payload.get("stages", []) or []:
                     if isinstance(st, dict) and st.get("stage"):
                         sec = st.get("elapsed_seconds")
-                        if isinstance(sec, (int, float)) and math.isfinite(sec):
+                        if _is_finite_num(sec):
                             per_stage_sec[str(st["stage"])] += float(sec)
 
                 per_stage_cost: dict[str, float] = defaultdict(float)
@@ -415,16 +466,16 @@ def aggregate_stage_efficiency_rows(
                     usage = call.get("usage")
                     if isinstance(usage, dict):
                         cost = usage.get("cost")
-                        if isinstance(cost, (int, float)) and math.isfinite(cost):
+                        if _is_finite_num(cost):
                             per_stage_cost[sname] += float(cost)
                         ptok = usage.get("prompt_tokens")
-                        if isinstance(ptok, (int, float)):
+                        if _is_finite_num(ptok):
                             per_stage_prompt[sname] += float(ptok)
                         ctok = usage.get("completion_tokens")
-                        if isinstance(ctok, (int, float)):
+                        if _is_finite_num(ctok):
                             per_stage_comp[sname] += float(ctok)
                         ttok = usage.get("total_tokens")
-                        if isinstance(ttok, (int, float)):
+                        if _is_finite_num(ttok):
                             per_stage_total[sname] += float(ttok)
 
                 stages_seen = (
@@ -490,22 +541,24 @@ def aggregate_stage_efficiency_rows(
 
     stage_rows: list[dict[str, object]] = []
     for (arm_id, arm_label, sname), bucket in sorted(stage_acc.items()):
-        n_runs = max(1, int(bucket["runs"]))
+        # Amortize across all runs of this arm so stacked per-stage costs sum to true per-paper totals
+        n_total_runs = max(1, int(arm_run_counts.get((arm_id, arm_label), bucket["runs"])))
         stage_rows.append(
             {
                 "arm_id": arm_id,
                 "arm_label": arm_label,
                 "stage": sname,
-                "run_count": n_runs,
-                "mean_elapsed_seconds": round(bucket["elapsed_seconds"] / n_runs, 3),
-                "mean_cost_usd": round(bucket["cost_usd"] / n_runs, 6),
-                "mean_prompt_tokens": round(bucket["prompt_tokens"] / n_runs, 1),
+                "run_count": n_total_runs,
+                "triggered_runs": int(bucket["runs"]),
+                "mean_elapsed_seconds": round(bucket["elapsed_seconds"] / n_total_runs, 3),
+                "mean_cost_usd": round(bucket["cost_usd"] / n_total_runs, 6),
+                "mean_prompt_tokens": round(bucket["prompt_tokens"] / n_total_runs, 1),
                 "mean_completion_tokens": round(
-                    bucket["completion_tokens"] / n_runs, 1
+                    bucket["completion_tokens"] / n_total_runs, 1
                 ),
-                "mean_total_tokens": round(bucket["total_tokens"] / n_runs, 1),
-                "mean_live_calls": round(bucket["live_calls"] / n_runs, 2),
-                "mean_cache_hits": round(bucket["cache_hits"] / n_runs, 2),
+                "mean_total_tokens": round(bucket["total_tokens"] / n_total_runs, 1),
+                "mean_live_calls": round(bucket["live_calls"] / n_total_runs, 2),
+                "mean_cache_hits": round(bucket["cache_hits"] / n_total_runs, 2),
             }
         )
 
