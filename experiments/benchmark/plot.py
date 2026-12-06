@@ -481,15 +481,15 @@ def plot_fig2_physical_fidelity(
         dom_handles.append(
             Line2D([], [], marker="o", linestyle="none", markersize=4.0, color=MUTED, alpha=0.6, label="Other arms")
         )
-    ax_rec.legend(
+    fig.legend(
         handles=dom_handles,
-        loc="lower right",
-        bbox_to_anchor=(1.0, 1.03),
+        loc="upper center",
+        bbox_to_anchor=(0.53, 0.01),
         ncol=len(dom_handles),
         frameon=False,
-        fontsize=7.1,
-        handletextpad=0.35,
-        columnspacing=1.0,
+        fontsize=7.3,
+        handletextpad=0.38,
+        columnspacing=1.4,
     )
 
     written = _save_all(fig, out_dir, "fig2_physical_fidelity")
