@@ -43,13 +43,10 @@ label = "GPT-5.4 (full)"
 
 [arms.claude_sonnet_full]
 label = "Claude Sonnet 4.6 (full)"
+timeout_seconds = 1200
 
+# Omit extended thinking so non-streaming Anthropic calls stay within latency & output-token caps.
 [arms.claude_sonnet_full.stages.default]
-model = "anthropic/claude-sonnet-4-6"
-reasoning_effort = "medium"
-
-# Omit extended thinking on claim-ledger read so thinking tokens do not truncate the 30k output budget.
-[arms.claude_sonnet_full.stages.read]
 model = "anthropic/claude-sonnet-4-6"
 reasoning_effort = "omit"
 
