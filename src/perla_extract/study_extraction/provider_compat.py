@@ -59,8 +59,82 @@ def _is_anthropic_model(model_name: str, provider: str) -> bool:
 
 def _is_gemini_model(model_name: str, provider: str) -> bool:
     return provider == "gemini" or (
-        provider == "vertex_ai" and "gemini" in model_name.lower()
+        provider in {"vertex_ai", "openrouter"} and "gemini" in model_name.lower()
     )
+
+
+_SCHEMA_COMPLEXITY_PATTERNS = (
+    "too many states for serving",
+    "too many parameters with union types",
+    "constraint that has too many states",
+    "exceeds the maximum number of grammar states",
+)
+
+
+def _count_schema_unions(node: Any) -> int:
+    """Count union/nullable constructs (anyOf, oneOf, or multi-type arrays) in a JSON Schema."""
+
+    if isinstance(node, list):
+        return sum(_count_schema_unions(item) for item in node)
+    if not isinstance(node, dict):
+        return 0
+    total = 0
+    if "anyOf" in node or "oneOf" in node:
+        total += 1
+    if isinstance(node.get("type"), list) and len(node["type"]) > 1:
+        total += 1
+    for value in node.values():
+        total += _count_schema_unions(value)
+    return total
+
+
+def is_schema_complexity_error(message: str) -> bool:
+    """Return True when a provider rejects strict json_schema compilation due to schema size."""
+
+    low = message.casefold()
+    return any(pat in low for pat in _SCHEMA_COMPLEXITY_PATTERNS)
+
+
+def downgrade_complex_json_schema(body: dict[str, Any], *, model: str) -> dict[str, Any]:
+    """Return a copy of ``body`` downgraded from strict json_schema to schema-prompted JSON."""
+
+    updated = dict(body)
+    rf = updated.get("response_format")
+    if not isinstance(rf, dict) or rf.get("type") != "json_schema":
+        return updated
+    js = rf.get("json_schema")
+    schema = js.get("schema") if isinstance(js, dict) else None
+    if not isinstance(schema, dict):
+        return updated
+
+    schema_instruction = (
+        "\n\nReturn ONLY one valid JSON object that strictly conforms to this JSON Schema "
+        "(no markdown code fences, no prose):\n"
+        + json.dumps(schema, separators=(",", ":"), ensure_ascii=False)
+    )
+    messages = updated.get("messages")
+    if isinstance(messages, list):
+        new_msgs = list(messages)
+        for idx, msg in enumerate(new_msgs):
+            if (
+                isinstance(msg, dict)
+                and msg.get("role") == "system"
+                and isinstance(msg.get("content"), str)
+            ):
+                if "strictly conforms to this JSON Schema" not in msg["content"]:
+                    new_msgs[idx] = {**msg, "content": msg["content"] + schema_instruction}
+                break
+        updated["messages"] = new_msgs
+
+    resolved = resolve_provider(model)
+    use_json_object = bool(
+        resolved is not None and _is_gemini_model(resolved[0], resolved[1])
+    )
+    if use_json_object:
+        updated["response_format"] = {"type": "json_object"}
+    else:
+        updated.pop("response_format", None)
+    return updated
 
 
 def model_supports_param(model: str, param: str) -> bool:
@@ -256,6 +330,22 @@ def normalize_provider_request(
         )
     ):
         body.pop("temperature", None)
+
+    # Anthropic enforces a hard 16-union cap and Gemini enforces a finite-state-machine
+    # state cap on strict json_schema compilation (StudyExtraction/StudyRepair have >20
+    # union definitions, ~58 expanded nullable fields). Downgrading oversized schemas up
+    # front avoids wasted 400 preflights and preserves full 2-attempt validation-repair
+    # parity across OpenAI, Anthropic, and Gemini while keeping strict json_schema for
+    # smaller schemas (e.g. claim ledger, enrichment).
+    if _is_gemini_model(model_name, provider) or _is_anthropic_model(model_name, provider):
+        rf = body.get("response_format")
+        if isinstance(rf, dict) and rf.get("type") == "json_schema":
+            js = rf.get("json_schema")
+            schema = js.get("schema") if isinstance(js, dict) else None
+            if isinstance(schema, dict) and _count_schema_unions(schema) > 15:
+                downgraded = downgrade_complex_json_schema(body, model=model)
+                body.clear()
+                body.update(downgraded)
 
 
 def extract_raw_json_content(message: object) -> object:

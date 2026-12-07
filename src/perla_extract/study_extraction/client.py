@@ -35,7 +35,9 @@ from .logging import logger
 from .observability import EventJournal
 from .progress import heartbeat
 from .provider_compat import (
+    downgrade_complex_json_schema,
     extract_raw_json_content,
+    is_schema_complexity_error,
     model_supports_param,
     normalize_provider_request,
     parse_json_content,
@@ -377,14 +379,19 @@ class ModelClient:
                 "latency_seconds": round(time.monotonic() - started, 6),
             }
             write_json_atomic(failure_path, details)
+            schema_rejected = isinstance(
+                exc, litellm.BadRequestError
+            ) and is_schema_complexity_error(error_message)
             raise ModelCallError(
                 f"Model provider request failed: {error_message}; see {failure_path}",
-                retryable=isinstance(exc, RETRYABLE_ERRORS),
+                retryable=isinstance(exc, RETRYABLE_ERRORS) or schema_rejected,
                 usage={
                     "response_received": False,
                     "latency_seconds": details["latency_seconds"],
-                    "cost": None,
-                    "cost_source": "unknown",
+                    "cost": 0.0 if schema_rejected else None,
+                    "cost_source": "rejected_preflight_zero"
+                    if schema_rejected
+                    else "unknown",
                     "error_type": type(exc).__name__,
                     "status_code": details["status_code"],
                 },
@@ -538,9 +545,10 @@ class ModelClient:
         if policy.model.startswith("openrouter/") or (
             urlsplit(deployment.base_url or "").hostname == "openrouter.ai"
         ):
-            # Route only to backends that accept the requested schema and controls.
-            # Otherwise OpenRouter may silently ignore unsupported parameters.
+            # Route only to backends that accept the requested schema and controls,
+            # and request exact provider-reported usage.cost accounting.
             extra["provider"] = {"require_parameters": True}
+            extra["usage"] = {"include": True}
         if deployment.top_k is not None:
             extra["top_k"] = deployment.top_k
         if deployment.chat_template_kwargs:
@@ -950,6 +958,17 @@ class ModelClient:
                     _request_artifact(body),
                 )
                 call.record.validation_repair = True
+            elif (
+                outcome.status == "provider_error"
+                and isinstance(body.get("response_format"), dict)
+                and body["response_format"].get("type") == "json_schema"
+                and is_schema_complexity_error(str(last_error))
+            ):
+                logger.warning(
+                    "{}: provider rejected strict json_schema complexity; retrying with schema-prompted JSON",
+                    call.record.kind,
+                )
+                body = downgrade_complex_json_schema(body, model=call.record.model)
             else:
                 self._retry_delay()
         call.record.error = str(last_error)

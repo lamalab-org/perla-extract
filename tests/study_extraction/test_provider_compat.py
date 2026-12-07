@@ -235,7 +235,11 @@ def test_anthropic_http_contract_with_study_schema(
         assert body["thinking"]["type"] == "adaptive"
         assert body["output_config"]["effort"] == reasoning_effort
         assert "temperature" not in body
-    assert "output_format" in body or "tools" in body
+    # StudyExtraction exceeds Anthropic's 16-union strict json_schema cap, so it must
+    # downgrade to schema-prompted JSON (preserving full Pydantic validation + repair).
+    assert "output_format" not in body
+    sys_text = json.dumps(body.get("system", ""))
+    assert "strictly conforms to this JSON Schema" in sys_text
     usage = client.calls[0]["usage"]
     assert usage["total_tokens"] == 720
     assert usage["cost"] is not None and usage["cost"] > 0
@@ -372,7 +376,12 @@ def test_gemini_http_contract_with_study_schema(
     assert ("seed" in gen_cfg) == model_supports_param(model, "seed")
     assert gen_cfg["max_output_tokens"] == default_max_output_tokens(model, 80_000)
     assert gen_cfg["response_mime_type"] == "application/json"
-    assert "response_json_schema" in gen_cfg
+    # StudyExtraction exceeds Gemini's strict json_schema FSM state limit, so it uses
+    # application/json mode with the full JSON Schema embedded in the system instruction.
+    assert "response_json_schema" not in gen_cfg
+    assert "strictly conforms to this JSON Schema" in json.dumps(
+        body.get("system_instruction") or body.get("systemInstruction") or ""
+    )
     if reasoning_effort is not None:
         assert "thinkingConfig" in gen_cfg
     usage = client.calls[0]["usage"]

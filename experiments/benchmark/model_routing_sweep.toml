@@ -48,6 +48,11 @@ label = "Claude Sonnet 4.6 (full)"
 model = "anthropic/claude-sonnet-4-6"
 reasoning_effort = "medium"
 
+# Omit extended thinking on claim-ledger read so thinking tokens do not truncate the 30k output budget.
+[arms.claude_sonnet_full.stages.read]
+model = "anthropic/claude-sonnet-4-6"
+reasoning_effort = "omit"
+
 [arms.gemini_pro_full]
 label = "Gemini 3.1 Pro (full via OpenRouter)"
 
