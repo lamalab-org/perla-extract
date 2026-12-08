@@ -64,6 +64,8 @@ _NON_DIRECT_METRIC_PHRASES = (
     "change",
     "delta",
     "retention",
+    "retained",
+    "remaining",
     "slope",
     "rate",
     "hysteresis",

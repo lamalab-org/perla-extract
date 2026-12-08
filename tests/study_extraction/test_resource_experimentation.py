@@ -810,6 +810,8 @@ def test_common_pv_normalization_and_unit_edge_cases() -> None:
     # while relative deviation/discrepancy/mismatch (%) must NEVER be treated as Jsc or Voc.
     assert common.match_canonical_metric("integrated current density") == "Jsc"
     assert common.match_canonical_metric("relative deviation from corresponding JSC") is None
+    assert common.match_canonical_metric("retained PCE") is None
+    assert common.match_canonical_metric("remaining efficiency") is None
     assert common.normalize_pv_metric("Jsc", 0.8, "%") is None
     assert common.normalize_pv_metric("Voc", 2.5, "%") is None
     # Multi-value range strings with value_number=None must be skipped rather than truncated

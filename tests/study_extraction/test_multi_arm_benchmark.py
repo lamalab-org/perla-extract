@@ -199,6 +199,7 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
     inc_arm = {a.arm_id: a for a in inc_res.arms}["inc"]
     assert inc_arm.cost_tracking_complete is False
     assert inc_arm.mean_cost_usd is None
+    assert inc_arm.observed_mean_cost_usd == pytest.approx(0.05)
     assert inc_arm.pareto_optimal is False
 
     written = export_source_data(result, tmp_path / "source_data")
@@ -209,9 +210,17 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
         "per_paper_scores",
         "paired_deltas",
         "error_decomposition",
+        "important_field_scores",
     } <= set(written)
     for path in written.values():
         assert path.exists() and path.stat().st_size > 0
+    # Verify important-field and core PV4 metrics are populated on the baseline arm
+    base_arm = by_id["gpt54_2pass"]
+    assert base_arm.important_fields_strict_f1 == pytest.approx(1.0)
+    assert base_arm.important_fields_recovery_f1 == pytest.approx(1.0)
+    assert base_arm.pv_metrics_strict_f1 == pytest.approx(1.0)
+    assert base_arm.pv_metrics_recovery_f1 == pytest.approx(1.0)
+    assert any(item.field_key == "measurement:pce" for item in base_arm.important_fields)
 
 
 def test_toml_benchmark_promote_teacher_and_inprocess_run(
