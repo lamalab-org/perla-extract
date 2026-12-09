@@ -631,10 +631,12 @@ def _important_field_summaries(
             inv_k = 1.0 / len(reps)
             for rep in reps:
                 strict_map = (
-                    rep.core_facts.subfields if is_subfield else rep.core_facts.fields
+                    {str(k): v for k, v in rep.core_facts.subfields.items()}
+                    if is_subfield
+                    else rep.core_facts.fields
                 )
                 rec_map = (
-                    rep.core_facts.recovery.subfields
+                    {str(k): v for k, v in rep.core_facts.recovery.subfields.items()}
                     if is_subfield
                     else rep.core_facts.recovery.fields
                 )
