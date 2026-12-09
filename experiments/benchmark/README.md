@@ -91,6 +91,12 @@ Every predicted `StudyExtraction` is projected into canonical atomic **scientifi
 ## Cross-Provider Schema-Fallback & Evaluation Caveats
 
 - **Native strict JSON Schema vs. schema-prompted fallback (`provider_compat.py`):** OpenAI models compile and enforce the full 58-union `StudyExtraction` / `StudyRepair` JSON schemas natively via `response_format={"type": "json_schema", "strict": true}`. Google Gemini (FSM grammar state cap) and Anthropic Claude (16-union parameter cap) reject schemas of this complexity with HTTP 400; `provider_compat.py` therefore downgrades oversized schemas (>15 unions) upfront to **schema-prompted JSON** (`json_object` on Gemini/OpenRouter; omitted `response_format` on Anthropic, with the minified JSON Schema appended to the system prompt and client-side Pydantic validation + preamble-tolerant JSON extraction as of `09d5082`). Benchmark comparisons across providers must disclose this transport asymmetry.
-- **Anthropic extended thinking:** Non-streaming Anthropic arms in `model_routing_sweep.toml` set `reasoning_effort = "omit"` to remain within HTTP timeout and output-token ceilings.
+- **Reasoning effort & provider defaults (must be reported per arm):** Omitting `reasoning_effort` invokes each model's native API default, which differs substantially across families (verified from wire `.request.json` and `completion_tokens_details.reasoning_tokens`):
+  - `openai/gpt-5.4`: omitted → `0` reasoning tokens (pure non-reasoning structured output).
+  - `openai/gpt-5.6-luna`: omitted → light default reasoning (`~300–1,350` tokens/stage).
+  - `openai/gpt-5-mini`: omitted → heavy default reasoning (`~3,400–6,900` tokens/stage, `35–60%` of completion tokens).
+  - `openrouter/google/gemini-3.1-pro-preview`: explicit `reasoning_effort = "medium"` (active reasoning).
+  - `openrouter/google/gemini-3-flash-preview`: explicit `reasoning_effort = "low"` (`0` reported reasoning tokens).
+  - `anthropic/claude-*`: explicit `reasoning_effort = "omit"` (`0` reasoning tokens) so non-streaming HTTP calls stay within timeout and output-token ceilings.
 - **Teacher-reference vs. human-gold evaluation:** Verified teacher cohorts (`promote-teacher`) enable large-scale paired routing and ablation sweeps, but the teacher family acts as an upper-bound reference anchor; primary cross-family frontier claims must be anchored on human-adjudicated ground truth (`v2/dev` / `human_reviewed_15_test.json`).
 - **Observed vs. complete cost tracking:** `arm_summary.csv` separates strict `mean_cost_usd` (populated only when `cost_tracking_complete = True` across every attempt of every paper) from `observed_mean_cost_usd` (lower-bound observed spend when transient retried HTTP errors lacked an upstream cost field).
