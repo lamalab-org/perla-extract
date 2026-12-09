@@ -63,4 +63,27 @@ python experiments/benchmark/plot_pv_insights.py \
 
 ## Exported Source Data tables (`analysis/`)
 
-`perla-benchmark run` / `analyze` exports: `arm_summary.csv`, `group_radar_metrics.csv` (with 95% bootstrap CIs), `per_paper_scores.csv`, `per_repeat_scores.csv`, `paired_deltas.csv`, `error_decomposition.csv`, `physical_parity.csv` (`PCE`, `Voc`, `Jsc`, `FF`, `Bandgap`, `T80` in canonical units including honest off-diagonal value errors), `paper_complexity.csv`, `stage_efficiency.csv`, and `distillation_summary.csv`.
+`perla-benchmark run` / `analyze` exports: `arm_summary.csv`, `important_field_scores.csv`, `group_radar_metrics.csv` (with 95% bootstrap CIs), `per_paper_scores.csv`, `per_repeat_scores.csv`, `paired_deltas.csv`, `error_decomposition.csv`, `physical_parity.csv` (`PCE`, `Voc`, `Jsc`, `FF`, `Bandgap`, `T80` in canonical units including honest off-diagonal value errors), `paper_complexity.csv`, `stage_efficiency.csv`, and `distillation_summary.csv`.
+
+## Score & Metric Definitions
+
+Every predicted `StudyExtraction` is projected into canonical atomic **scientific facts** (one fact per reported observable, material constituent, layer property, processing parameter, or stability outcome) and matched one-to-one against the reference study by maximum-cardinality bipartite assignment (`_maximum_assignment`) inside each semantic concept bucket:
+
+- **Precision, Recall, and F1:** For matched facts $M$, predicted facts $P$, and reference facts $T$:
+  $$P_{\mathrm{prec}} = \frac{M}{P}, \qquad R = \frac{M}{T}, \qquad F_1 = \frac{2 M}{P + T}.$$
+  Numeric quantities are converted to canonical units and match within a conservative **1% relative tolerance** (`numeric_relative_tolerance = 0.01`, `numeric_absolute_tolerance = 0.0`).
+- **Strict (Attributed) F1 vs. Value-Recovery F1:**
+  - **Strict F1 (`attributed` mode):** A predicted fact matches a reference fact *only* if both the normalized value **and** its relational parent identity (matched `DeviceFamily` / `IndividualDevice` / measurement scope, similarity $\ge 0.35$) agree without ambiguity.
+  - **Value-Recovery F1 (`recovery` mode):** Uses the exact same denominator ($P, T$) and 1% numeric tolerance, but relaxes cross-record parent attribution—measuring whether the model extracted the right scientific value for that concept in the paper even if it partitioned or linked device families differently.
+- **Error Decomposition (mutually exclusive partition of reference facts $T$):**
+  1. **Strict match:** value and parent device/family attribution both match.
+  2. **Attribution-only error:** the exact value was recovered in `recovery` mode, but attached to a different or unmatched device/family record.
+  3. **Missing / value error:** the reference fact was not recovered within tolerance.
+- **Metric Scopes:**
+  - **All-Facts (`core_macro_f1` / `recovery_macro_f1`):** Unweighted macro average across the 4 scientific domains (`performance`, `material_device_identity`, `processing`, `stability`), computed per paper and averaged across papers.
+  - **Important-20 (`important_fields_*`):** The 19 canonical PV fields in `IMPORTANT_FIELDS` (merging `processing:spinspeed` with `processing:speed`) plus `stability_outcomes` (`PCE`, `FF`, `Voc`, `Jsc`, active/masked area, absorber formula, constituents, layer materials, polarity, stack, bandgap, thickness, irradiance, illumination spectrum, processing operation, temperature, duration, spin speed, and stability outcomes).
+  - **Core PV4 (`pv_metrics_*`):** The four headline photovoltaic figures of merit (`PCE`, `Voc`, `Jsc`, `FF`).
+- **Paper-Mean ± 95% CI vs. Pooled Micro F1:**
+  - **Paper-mean (`*_mean_*_f1`):** Computed per paper first and averaged across the shared cohort ($N$ papers), with 95% confidence intervals via 5,000 paper-level bootstrap resamples and two-sided paired sign-flip permutation p-values (Holm–Bonferroni adjusted).
+  - **Pooled micro (`important_field_scores.csv`, per-field cells):** Sums $P, T, M$ across all papers before computing $2M/(P+T)$, weighting each fact equally and avoiding undefined per-paper ratios for sparse fields (e.g., bandgap or active area).
+- **Cost & Pareto Frontier:** Mean API spend per paper (USD) aggregated across all live provider attempts (`read`, `assemble`, `refine`, `repair`, `enrich`; local parsing/validation = \$0). An arm is Pareto-optimal if no other arm achieves strictly higher quality at equal or lower cost (or lower cost at equal or higher quality).
