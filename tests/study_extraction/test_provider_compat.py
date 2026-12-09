@@ -632,3 +632,33 @@ def test_vlm_page_transcription_handles_anthropic_gemini_and_openai(
             assert sent[0].get("temperature") == 0
         else:
             assert "temperature" not in sent[0]
+
+
+def test_parse_json_content_recovers_preamble_wrapped_anthropic_json() -> None:
+    # Exact Claude schema-prompted failure pattern: 1-line preamble + ```json fence
+    fenced_with_preamble = (
+        "I'll systematically extract all device-centered data from the supplied evidence.\n\n"
+        "```json\n"
+        '{"paper": {"title": "Test"}, "device_families": []}\n'
+        "```\n"
+        "Done."
+    )
+    assert parse_json_content(fenced_with_preamble) == {
+        "paper": {"title": "Test"},
+        "device_families": [],
+    }
+
+    # Preamble + bare JSON object + trailing note
+    bare_with_preamble = (
+        "Here is the JSON output:\n"
+        '{"value": 42, "nested": {"ok": true}}\n'
+        "Hope this helps."
+    )
+    assert parse_json_content(bare_with_preamble) == {
+        "value": 42,
+        "nested": {"ok": True},
+    }
+
+    # Truncated / genuinely invalid JSON must still fail loudly
+    with pytest.raises(json.JSONDecodeError):
+        parse_json_content("I'll extract it now:\n```json\n{\"paper\": {\"title\": \"cut off")

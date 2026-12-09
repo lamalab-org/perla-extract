@@ -31,6 +31,10 @@ _FENCED_JSON_RE = re.compile(
     r"^\s*```(?:json)?\s*\n(.*?)\n?\s*```\s*$",
     re.DOTALL | re.IGNORECASE,
 )
+_INLINE_FENCED_JSON_RE = re.compile(
+    r"```(?:json)?\s*\n(.*?)\n?\s*```",
+    re.DOTALL | re.IGNORECASE,
+)
 
 
 def resolve_provider(model: str) -> tuple[str, str] | None:
@@ -385,7 +389,7 @@ def extract_raw_json_content(message: object) -> object:
 
 
 def parse_json_content(content: object) -> Any:
-    """Parse structured JSON from raw text (tolerating a single Markdown JSON fence)."""
+    """Parse structured JSON from raw text, tolerating prose preambles and Markdown fences."""
 
     if isinstance(content, dict):
         return content
@@ -405,6 +409,32 @@ def parse_json_content(content: object) -> Any:
                 return json.loads(match.group(1))
             except json.JSONDecodeError:
                 pass
+        # Schema-prompted models (e.g. Anthropic when strict json_schema exceeds
+        # union caps) often emit a short preamble sentence before a ```json fence
+        # or bare JSON object. Extract a valid fenced block or top-level JSON object.
+        fenced = _INLINE_FENCED_JSON_RE.findall(text)
+        for candidate in reversed(fenced):
+            try:
+                parsed = json.loads(candidate)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                continue
+        decoder = json.JSONDecoder()
+        best_obj: Any = None
+        best_span = -1
+        pos = text.find("{")
+        while pos != -1:
+            try:
+                obj, end = decoder.raw_decode(text, pos)
+                if isinstance(obj, dict) and (end - pos) > best_span:
+                    best_obj = obj
+                    best_span = end - pos
+                pos = text.find("{", end)
+            except json.JSONDecodeError:
+                pos = text.find("{", pos + 1)
+        if best_obj is not None:
+            return best_obj
         raise
 
 
