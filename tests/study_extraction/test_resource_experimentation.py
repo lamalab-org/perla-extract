@@ -812,6 +812,8 @@ def test_common_pv_normalization_and_unit_edge_cases() -> None:
     assert common.match_canonical_metric("relative deviation from corresponding JSC") is None
     assert common.match_canonical_metric("retained PCE") is None
     assert common.match_canonical_metric("remaining efficiency") is None
+    assert common.match_canonical_metric("PCE peak timing") is None
+    assert common.normalize_pv_metric("PCE", 80.0, "h") is None
     assert common.normalize_pv_metric("Jsc", 0.8, "%") is None
     assert common.normalize_pv_metric("Voc", 2.5, "%") is None
     # Multi-value range strings with value_number=None must be skipped rather than truncated

@@ -75,6 +75,9 @@ _NON_DIRECT_METRIC_PHRASES = (
     "discrepancy",
     "mismatch",
     "relative",
+    "timing",
+    "time",
+    "duration",
 )
 
 # Tabulated AM1.5G Shockley-Queisser radiative open-circuit voltage limit (Ruhle 2016, Sol. Energy)
@@ -208,6 +211,16 @@ def normalize_pv_metric(
         return val
 
     if canonical == "PCE":
+        # Reject non-efficiency units (e.g. "h" for "PCE peak timing" or "mW cm-2")
+        if u and not (
+            "%" in u
+            or "percent" in u_norm
+            or "pct" in u_norm
+            or "frac" in u_norm
+            or "ratio" in u_norm
+            or "unitless" in u_norm
+        ):
+            return None
         # Only scale to % if explicitly marked as a fraction/ratio; never multiply bare
         # PCE <= 1.0 by 100 because failed/dead devices legitimately have 0.05-0.9% PCE!
         if ("frac" in u_norm or "ratio" in u_norm) and 0.0 < val <= 1.0:
