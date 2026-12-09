@@ -75,6 +75,27 @@ use_targeted_repair = false
 label = "− Composition enrichment"
 use_enrichment = false
 
+# --- Zero-shot single-call baselines (proves value of multi-stage architecture) ---
+# Isolates pure multi-stage LLM orchestration gain holding Docling Main+SI input fixed (1 LLM call).
+[arms.zero_shot_docling]
+label = "Zero-shot (Docling Main+SI, 1 call)"
+use_claim_ledger = false
+distill_backmatter = false
+use_refinement = false
+use_targeted_repair = false
+use_enrichment = false
+
+# Naive baseline: plain PyMuPDF main-article text into a single structured-output LLM call (1 LLM call).
+[arms.zero_shot_naive]
+label = "Zero-shot naive (PyMuPDF main-only, 1 call)"
+parser = "pymupdf"
+include_supplement = false
+use_claim_ledger = false
+distill_backmatter = false
+use_refinement = false
+use_targeted_repair = false
+use_enrichment = false
+
 # Optional (recommended on N=15 subset only, since 3x reader calls triples read cost):
 # [arms.three_pass]
 # label = "+ 3-pass claim recall"
