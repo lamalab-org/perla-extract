@@ -69,9 +69,9 @@ python experiments/benchmark/plot_pv_insights.py \
 
 Every predicted `StudyExtraction` is projected into canonical atomic **scientific facts** (one fact per reported observable, material constituent, layer property, processing parameter, or stability outcome) and matched one-to-one against the reference study by maximum-cardinality bipartite assignment (`_maximum_assignment`) inside each semantic concept bucket:
 
-- **Precision, Recall, and F1:** For matched facts $M$, predicted facts $P$, and reference facts $T$:
-  $$P_{\mathrm{prec}} = \frac{M}{P}, \qquad R = \frac{M}{T}, \qquad F_1 = \frac{2 M}{P + T}.$$
-  Numeric quantities are converted to canonical units and match within a conservative **1% relative tolerance** (`numeric_relative_tolerance = 0.01`, `numeric_absolute_tolerance = 0.0`).
+- **Precision, Recall, and F1:**
+  $$\mathrm{Precision} = \frac{M}{P}, \qquad \mathrm{Recall} = \frac{M}{T}, \qquad F_1 = \frac{2 M}{P + T}$$
+  where **$M$** is the number of predicted facts that match a reference fact (matched one-to-one within each concept), **$P$** is the total number of facts predicted by the model, and **$T$** is the total number of true facts in the reference answer. Numeric quantities are converted to canonical units and match within a conservative **1% relative tolerance** (`numeric_relative_tolerance = 0.01`, `numeric_absolute_tolerance = 0.0`).
 - **Strict (Attributed) F1 vs. Value-Recovery F1:**
   - **Strict F1 (`attributed` mode):** A predicted fact matches a reference fact *only* if both the normalized value **and** its relational parent identity (matched `DeviceFamily` / `IndividualDevice` / measurement scope, similarity $\ge 0.35$) agree without ambiguity.
   - **Value-Recovery F1 (`recovery` mode):** Uses the exact same denominator ($P, T$) and 1% numeric tolerance, but relaxes cross-record parent attribution—measuring whether the model extracted the right scientific value for that concept in the paper even if it partitioned or linked device families differently.
