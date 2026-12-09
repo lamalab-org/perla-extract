@@ -822,8 +822,9 @@ def plot_fig5_pv_insights(
         )
         max_h = max(max(all_h), 3000.0)
         log_lo = float(np.floor(np.log10(max(1.0, min(all_h))))) - 0.15
-        log_data_hi = float(np.log10(max_h)) + 0.18
-        log_rail = log_data_hi + 1.45
+        log_data_hi = float(np.log10(max_h)) + 0.22
+        log_rail_start = log_data_hi + 0.10
+        log_xlim_hi = log_rail_start + 2.45
         for i, (_key, _lbl, col, sub_s) in enumerate(present_tiers):
             hrs = np.asarray([max(1.0, float(r["duration_hours"])) for r in sub_s], dtype=float)
             ax_d.scatter(
@@ -839,17 +840,17 @@ def plot_fig5_pv_insights(
             ax_d.scatter(med_h, i, s=38, color=col, zorder=5)
             pct_1000 = 100.0 * float(np.mean(hrs >= 1000.0))
             ax_d.text(
-                10.0**log_rail,
+                10.0**log_rail_start,
                 i,
-                f"med {med_h:,.0f} h · {pct_1000:.0f}% ≥ 1,000 h",
+                f"med {med_h:,.0f} h ({pct_1000:.0f}% >=1k h)",
                 va="center",
-                ha="right",
-                fontsize=6.5,
+                ha="left",
+                fontsize=6.4,
                 color=col,
                 fontweight="bold" if i in (0, len(present_tiers) - 1) else "normal",
             )
         ax_d.set_xscale("log")
-        ax_d.set_xlim(10.0**log_lo, 10.0 ** (log_rail + 0.10))
+        ax_d.set_xlim(10.0**log_lo, 10.0**log_xlim_hi)
         ax_d.xaxis.set_major_locator(FixedLocator([10, 100, 1000, 10000]))
         ax_d.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{int(x):,}"))
         ax_d.xaxis.set_minor_formatter(NullFormatter())
