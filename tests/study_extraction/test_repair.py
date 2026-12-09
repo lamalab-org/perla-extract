@@ -549,3 +549,61 @@ def test_repair_provider_schema_excludes_unrequested_scientific_record_types():
         _decode_repair({"individual_devices": [], "unresolved_notes": []}, spans)
     )
     assert result.device_families == result.removals == []
+
+
+def test_duplicate_family_ids_are_rejected_and_surfaced_to_repair():
+    import pytest
+
+    from perla_extract.study_extraction.repair import (
+        _scope_repair_to_worklist,
+        apply_repair,
+        build_repair_worklist,
+        repair_request_schema,
+    )
+    from perla_extract.study_extraction.spans import build_evidence_spans
+    from perla_extract.study_extraction.validation import (
+        validate_study,
+        validate_unique_record_ids,
+    )
+
+    block = EvidenceBlock(
+        block_id="b1",
+        source="main",
+        page=1,
+        kind="text",
+        text="Device B and Device C were fabricated.",
+    )
+    ev_b = EvidenceCitation(block_id="b1", quote="Device B")
+    ev_c = EvidenceCitation(block_id="b1", quote="Device C")
+    fam1 = family(ev_b)
+    fam2 = family(ev_c).model_copy(update={"label": "Device C"})
+    study = empty_study().model_copy(update={"device_families": [fam1, fam2]})
+
+    # 1. Model-call validation hook rejects duplicate IDs for Attempt 2 repair
+    with pytest.raises(ValueError, match="duplicate family_id"):
+        validate_unique_record_ids(study)
+
+    # 2. Repair worklist surfaces collection-level duplicate_id finding instead of dropping it
+    validation = validate_study(study, [block])
+    worklist = build_repair_worklist(study, None, validation)
+    dup_items = [item for item in worklist.items if item.reason == "duplicate_id"]
+    assert len(dup_items) == 1
+    assert dup_items[0].record_kind == "device_family"
+    assert dup_items[0].record_ids == ["family-b"]
+    assert dup_items[0].block_ids == ["b1"]
+
+    # 3. Request schema omits enum restriction so repair can rename colliding IDs
+    schema = repair_request_schema(worklist, build_evidence_spans([block]))
+    assert "enum" not in schema["$defs"]["DeviceFamily"]["properties"]["family_id"]
+
+    # 4. Scoping allows renamed record ID AND apply_repair collapses duplicate family-b
+    renamed = fam2.model_copy(update={"family_id": "family-c"})
+    proposed = repair_with_family(fam1).model_copy(
+        update={"device_families": [fam1, renamed]}
+    )
+    scoped, discarded = _scope_repair_to_worklist(proposed, worklist)
+    assert discarded["device_families"] == 0
+    repaired = apply_repair(study, scoped)
+    assert [f.family_id for f in repaired.device_families] == ["family-b", "family-c"]
+    validate_unique_record_ids(repaired)
+

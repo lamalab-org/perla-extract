@@ -659,6 +659,20 @@ def test_parse_json_content_recovers_preamble_wrapped_anthropic_json() -> None:
         "nested": {"ok": True},
     }
 
-    # Truncated / genuinely invalid JSON must still fail loudly
+    # Truncated / genuinely invalid JSON must still fail loudly (never return nested child dict)
+    with pytest.raises(json.JSONDecodeError):
+        parse_json_content('{"paper": {"title": "Real"}, "device_families": [{"id": "F1"}')
     with pytest.raises(json.JSONDecodeError):
         parse_json_content("I'll extract it now:\n```json\n{\"paper\": {\"title\": \"cut off")
+
+    # Preceding non-JSON fence must not desynchronize ```json extraction, and largest dict wins
+    multi_fence = (
+        "```python\nx = 1\n```\n"
+        "Here is the extraction:\n"
+        '```json\n{"paper": {"title": "Real Study"}, "device_families": [{"id": "F1"}]}\n```\n'
+        'Note: ignored tiny example ```json\n{"bad": true}\n```'
+    )
+    assert parse_json_content(multi_fence) == {
+        "paper": {"title": "Real Study"},
+        "device_families": [{"id": "F1"}],
+    }

@@ -815,6 +815,11 @@ def test_common_pv_normalization_and_unit_edge_cases() -> None:
     assert common.match_canonical_metric("PCE peak timing") is None
     assert common.normalize_pv_metric("PCE", 80.0, "h") is None
     assert common.normalize_pv_metric("Jsc", 0.8, "%") is None
+    assert common.normalize_pv_metric("Jsc", 0.05, "uA cm-2") == pytest.approx(0.00005)
+    assert common.normalize_pv_metric("Jsc", 250.0, "A m-2") == pytest.approx(25.0)
+    assert common.normalize_pv_metric("Jsc", 250.0, "mA") is None
+    assert common.hours_from_value({"raw_value": "1000 h (ISOS-D-1)"}) == pytest.approx(1000.0)
+    assert common.hours_from_value({"raw_value": "minimum 500 h"}) == pytest.approx(500.0)
     assert common.normalize_pv_metric("Voc", 2.5, "%") is None
     # Multi-value range strings with value_number=None must be skipped rather than truncated
     assert common.extract_pv_metrics(
@@ -958,3 +963,99 @@ def test_plot_ed_fig2_repeatability_anova_renders(tmp_path: Path) -> None:
     assert len(written) == 3
     for p in written:
         assert p.is_file() and p.stat().st_size > 0
+
+
+def test_pv_insights_classification_certified_and_stability_regressions(tmp_path: Path) -> None:
+    """Guard against red-team findings in _is_control_label, _classify_isos, encapsulation,
+    certified PCE plotting, and Fig. 5d stability attribution confound."""
+
+    mod = _load_script_module("experiments/benchmark/plot_pv_insights.py", "pv_reg_test")
+
+    # 1. _is_control_label must not classify environment/encapsulation phrases as controls
+    assert mod._is_control_label("BHC-treated cell without air exposure") is False
+    assert mod._is_control_label("OAI-passivated device without encapsulation") is False
+    assert mod._is_control_label("Device w/o hysteresis") is False
+    assert mod._is_control_label("Device without OAI passivation") is True
+    assert mod._is_control_label("Control device") is True
+
+    # 2. _classify_isos must not mistake 60% RH for 60 C heat stress, and _is_encapsulated must respect negation
+    assert mod._classify_isos("1-sun MPP tracking at 25 C, 60% RH") == "ISOS-L-1 (1-sun MPP)"
+    assert mod._classify_isos("1-sun MPP tracking at 65 °C in N2") == "ISOS-L-2/3 (light+heat)"
+    assert mod._classify_isos("dark storage 85 °C / 85% RH") == "ISOS-D-2/3 (heat/RH)"
+    assert mod._is_encapsulated("aged without encapsulation in ambient air") is False
+    assert mod._is_encapsulated("non-encapsulated device under 1 sun") is False
+    assert mod._is_encapsulated("unencapsulated control cell") is False
+    assert mod._is_encapsulated("glass-encapsulated device in air") is True
+
+    # 3. Certified diamond must plot actual certified PCE (24.6%), not higher uncertified lab PCE (25.3%),
+    #    and stability_attribution must retain device-linked tests without direct JV metrics while keeping
+    #    study_best_pce unconfounded across tiers.
+    study_dir = tmp_path / "studies" / "10.1000--reg-test"
+    study_dir.mkdir(parents=True)
+    study_payload = {
+        "device_families": [{"family_id": "F1", "label": "OAI", "polarity": "p-i-n", "layers": [], "absorbers": [], "processing_steps": []}],
+        "individual_devices": [
+            {"device_id": "D_cert", "family_id": "F1", "label": "Champion"},
+            {"device_id": "D_stab_only", "family_id": "F1", "label": "Aging cell"},
+        ],
+        "performance_observations": [
+            {
+                "observation_id": "O_lab",
+                "device_id": "D_cert",
+                "measurement_type": "jv_scan",
+                "metrics": [{"name": "PCE", "raw_value": "25.3%", "value_number": 25.3, "unit": "%"}],
+                "measurement_conditions": [{"name": "active area", "raw_value": "0.09 cm2", "value_number": 0.09, "unit": "cm2"}],
+            },
+            {
+                "observation_id": "O_cert",
+                "device_id": "D_cert",
+                "measurement_type": "certified_measurement",
+                "metrics": [{"name": "PCE", "raw_value": "24.6%", "value_number": 24.6, "unit": "%"}],
+                "measurement_conditions": [{"name": "aperture area", "raw_value": "0.08 cm2", "value_number": 0.08, "unit": "cm2"}],
+            },
+        ],
+        "population_statistics": [],
+        "stability_tests": [
+            {
+                "test_id": "S1",
+                "device_id": "D_stab_only",
+                "family_id": None,
+                "link_status": "explicit_device_link",
+                "conditions": [{"name": "encapsulation", "raw_value": "without encapsulation"}],
+                "checkpoints": [{"time": {"name": "time", "raw_value": "1200 h", "value_number": 1200, "unit": "h"}, "outcomes": []}],
+            },
+            {
+                "test_id": "S2",
+                "device_id": None,
+                "family_id": None,
+                "link_status": "stability_specimen_only",
+                "conditions": [{"name": "ambient", "raw_value": "1-sun MPP at 25 C, 60% RH, encapsulated"}],
+                "checkpoints": [{"time": {"name": "time", "raw_value": "600 h", "value_number": 600, "unit": "h"}, "outcomes": []}],
+            },
+        ],
+    }
+    (study_dir / "extraction.json").write_text(json.dumps(study_payload), encoding="utf-8")
+    out_dir = tmp_path / "out"
+    ds = mod.extract_pv_insights(tmp_path / "studies", out_dir)
+    ext = mod.extract_scientific_extended_datasets(tmp_path / "studies", out_dir)
+
+    # Certified area row uses certified PCE (24.6) and certified aperture area (0.08)
+    assert len(ext["active_area_scaling"]) == 1
+    assert ext["active_area_scaling"][0]["is_certified"] == 1
+    assert ext["active_area_scaling"][0]["champion_pce"] == pytest.approx(24.6)
+    assert ext["active_area_scaling"][0]["active_area_cm2"] == pytest.approx(0.08)
+
+    # Both stability tests retained (including D_stab_only with no JV) with consistent study_best_pce
+    assert len(ds["stability_attribution"]) == 2
+    by_tid = {r["test_id"]: r for r in ds["stability_attribution"]}
+    assert by_tid["S1"]["study_best_pce"] == pytest.approx(25.3)
+    assert by_tid["S1"]["linked_pce"] == ""
+    assert by_tid["S2"]["study_best_pce"] == pytest.approx(25.3)
+    assert by_tid["S2"]["linked_pce"] == ""
+
+    # Encapsulation & ISOS regimes parsed accurately
+    isos_by_tid = {r["test_id"]: r for r in ext["isos_stability_regimes"]}
+    assert isos_by_tid["S1"]["encapsulated"] == 0
+    assert isos_by_tid["S2"]["encapsulated"] == 1
+    assert isos_by_tid["S2"]["isos_regime"] == "ISOS-L-1 (1-sun MPP)"
+

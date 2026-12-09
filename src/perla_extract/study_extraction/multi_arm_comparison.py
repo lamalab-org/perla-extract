@@ -159,6 +159,7 @@ class ArmPaperMetrics(StrictModel):
     delta_core_macro_f1: float | None = None
     cost_usd: float | None = None
     cost_tracking_complete: bool = False
+    token_tracking_complete: bool = False
     total_tokens: float | None = None
     prompt_tokens: float | None = None
     completion_tokens: float | None = None
@@ -200,6 +201,7 @@ class ArmComparisonSummary(StrictModel):
     observed_mean_cost_usd: float | None = None
     observed_total_cost_usd: float | None = None
     cost_tracking_complete: bool = False
+    token_tracking_complete: bool = False
     mean_total_tokens: float | None = None
     mean_elapsed_seconds: float | None = None
     mean_live_calls: float | None = None
@@ -356,6 +358,10 @@ def _summarize_paper_repeats(
     cost_complete = len(eff) == len(reports) and all(
         e.cost_tracking_complete and e.cost_usd is not None for e in eff
     )
+    token_complete = len(eff) == len(reports) and all(
+        e.token_tracking_complete is not False for e in eff
+    )
+    valid_token_eff = [e for e in eff if e.token_tracking_complete is not False]
     truth_facts_avg = sum(r.core_facts.micro.truth for r in reports) / len(reports)
     pred_facts_avg = sum(r.core_facts.micro.predicted for r in reports) / len(reports)
     extra_preds_avg = sum(
@@ -411,10 +417,15 @@ def _summarize_paper_repeats(
         group_recall=group_recall,
         cost_usd=_mean([e.cost_usd for e in eff]) if eff else None,
         cost_tracking_complete=cost_complete,
-        total_tokens=_mean([float(e.total_tokens) for e in eff]) if eff else None,
-        prompt_tokens=_mean([float(e.prompt_tokens) for e in eff]) if eff else None,
-        completion_tokens=_mean([float(e.completion_tokens) for e in eff])
-        if eff
+        token_tracking_complete=token_complete,
+        total_tokens=_mean([float(e.total_tokens) for e in valid_token_eff])
+        if valid_token_eff
+        else None,
+        prompt_tokens=_mean([float(e.prompt_tokens) for e in valid_token_eff])
+        if valid_token_eff
+        else None,
+        completion_tokens=_mean([float(e.completion_tokens) for e in valid_token_eff])
+        if valid_token_eff
         else None,
         elapsed_seconds=_mean([e.elapsed_seconds for e in eff]) if eff else None,
         live_calls=_mean([float(e.live_calls) for e in eff]) if eff else None,
@@ -472,10 +483,11 @@ def _error_decomposition(
         inv_k = 1.0 / len(reps)
         for rep in reps:
             cf = rep.core_facts
-            strict_paths = {m.truth_path for m in cf.matches}
-            recovery_paths = {m.truth_path for m in cf.recovery.matches}
-            n_strict = len(strict_paths)
-            n_attr_err = len(recovery_paths - strict_paths)
+            # Use exact matched-count difference so independent strict vs. recovery
+            # assignments on duplicate-value truth facts never fabricate phantom
+            # attribution-only errors (consistent_views guarantees recovery >= strict).
+            n_strict = cf.micro.matched
+            n_attr_err = max(0, cf.recovery.micro.matched - n_strict)
 
             truth_total += cf.micro.truth * inv_k
             pred_total += cf.micro.predicted * inv_k
@@ -821,6 +833,7 @@ def compare_arms(
 
     paper_metrics_by_arm: dict[str, list[ArmPaperMetrics]] = {}
     cost_complete_by_arm: dict[str, bool] = {}
+    token_complete_by_arm: dict[str, bool] = {}
     for arm_id, papers in arm_reports.items():
         label = labels.get(arm_id, arm_id)
         rows = [
@@ -834,15 +847,26 @@ def compare_arms(
             for pid in shared_paper_ids
             for rep in papers[pid]
         )
+        token_complete_by_arm[arm_id] = all(
+            rep.run_efficiency is not None
+            and rep.run_efficiency.token_tracking_complete is not False
+            for pid in shared_paper_ids
+            for rep in papers[pid]
+        )
 
     baseline_rows = paper_metrics_by_arm[baseline_arm_id]
     baseline_by_pid = {row.paper_id: row for row in baseline_rows}
     baseline_cost_complete = cost_complete_by_arm[baseline_arm_id]
+    baseline_token_complete = token_complete_by_arm[baseline_arm_id]
     baseline_mean_f1 = _mean([r.core_macro_f1 for r in baseline_rows])
     baseline_mean_cost = (
         _mean([r.cost_usd for r in baseline_rows]) if baseline_cost_complete else None
     )
-    baseline_mean_tokens = _mean([r.total_tokens for r in baseline_rows])
+    baseline_mean_tokens = (
+        _mean([r.total_tokens for r in baseline_rows])
+        if baseline_token_complete
+        else None
+    )
 
     all_per_paper: list[ArmPaperMetrics] = []
     summaries: list[ArmComparisonSummary] = []
@@ -861,12 +885,20 @@ def compare_arms(
         )
         mean_f1 = _mean([r.core_macro_f1 for r in rows])
         arm_cost_complete = cost_complete_by_arm[arm_id]
-        observed_costs = [r.cost_usd for r in rows if r.cost_usd is not None]
+        arm_token_complete = token_complete_by_arm[arm_id]
+        # Exclude $0.00 incomplete/untracked runs so they never dilute observed cost
+        observed_costs = [
+            r.cost_usd
+            for r in rows
+            if r.cost_usd is not None and (r.cost_tracking_complete or r.cost_usd > 0.0)
+        ]
         observed_mean_cost = _mean(observed_costs) if observed_costs else None
         observed_total_cost = sum(observed_costs) if observed_costs else None
         mean_cost = observed_mean_cost if arm_cost_complete else None
         total_cost = observed_total_cost if arm_cost_complete else None
-        mean_tokens = _mean([r.total_tokens for r in rows])
+        mean_tokens = (
+            _mean([r.total_tokens for r in rows]) if arm_token_complete else None
+        )
         mean_elapsed = _mean([r.elapsed_seconds for r in rows])
         mean_calls = _mean([r.live_calls for r in rows])
 
@@ -1008,8 +1040,14 @@ def compare_arms(
                 ),
                 (
                     "total_tokens",
-                    [r.total_tokens for r in baseline_rows],
-                    [r.total_tokens for r in rows],
+                    [
+                        r.total_tokens if r.token_tracking_complete else None
+                        for r in baseline_rows
+                    ],
+                    [
+                        r.total_tokens if r.token_tracking_complete else None
+                        for r in rows
+                    ],
                     None,
                 ),
                 (
@@ -1125,6 +1163,7 @@ def compare_arms(
                 observed_mean_cost_usd=observed_mean_cost,
                 observed_total_cost_usd=observed_total_cost,
                 cost_tracking_complete=arm_cost_complete,
+                token_tracking_complete=arm_token_complete,
                 mean_total_tokens=mean_tokens,
                 mean_elapsed_seconds=mean_elapsed,
                 mean_live_calls=mean_calls,
@@ -1247,6 +1286,7 @@ def export_source_data(
                 "observed_mean_cost_usd": arm.observed_mean_cost_usd,
                 "observed_total_cost_usd": arm.observed_total_cost_usd,
                 "cost_tracking_complete": arm.cost_tracking_complete,
+                "token_tracking_complete": arm.token_tracking_complete,
                 "mean_total_tokens": arm.mean_total_tokens,
                 "mean_elapsed_seconds": arm.mean_elapsed_seconds,
                 "mean_live_calls": arm.mean_live_calls,

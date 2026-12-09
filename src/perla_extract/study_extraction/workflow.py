@@ -75,7 +75,7 @@ from .transport import (
     expand_span_citations,
     span_citation_schema,
 )
-from .validation import validate_study
+from .validation import validate_study, validate_unique_record_ids
 from .workflow_results import (
     BuiltStudy,
     CorrectedStudy,
@@ -167,6 +167,8 @@ def _assemble_and_refine(
                 response_model=StudyExtraction,
                 request_schema=span_citation_schema(StudyExtraction, spans),
                 decode=lambda payload: expand_span_citations(payload, spans),
+                validate=validate_unique_record_ids,
+                validation_contract="unique_record_ids_v1",
             )
         except ModelCallError as exc:
             errors.append(str(exc))

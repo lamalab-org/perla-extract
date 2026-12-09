@@ -14,6 +14,7 @@ from .transport import (
     expand_span_citations,
     span_citation_schema,
 )
+from .validation import validate_unique_record_ids
 
 REFINEMENT_PROMPT = """Audit the supplied draft against all supplied evidence and
 return a complete corrected StudyExtraction.
@@ -131,6 +132,8 @@ def refine_draft(
             reasoning_effort=reasoning_effort,
             request_schema=span_citation_schema(StudyExtraction, citation_spans),
             decode=lambda payload: expand_span_citations(payload, citation_spans),
+            validate=validate_unique_record_ids,
+            validation_contract="unique_record_ids_v1",
         )
     except ModelCallError as exc:
         return draft, str(exc)

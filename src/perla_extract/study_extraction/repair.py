@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
@@ -53,6 +54,7 @@ RepairReason = Literal[
     "shared_quantity_scope",
     "validation_issue",
     "absorber_scope",
+    "duplicate_id",
 ]
 
 REPAIR_SYSTEM_PROMPT = """Repair only the supplied extraction records using only the
@@ -171,7 +173,9 @@ def repair_request_schema(worklist: RepairWorklist, spans: list[EvidenceSpan]) -
         if not items:
             continue
         allowed.add(collection)
-        if all(item.record_ids for item in items):
+        if all(
+            item.record_ids and item.reason != "duplicate_id" for item in items
+        ):
             reference = schema["properties"][collection]["items"]["$ref"].rsplit(
                 "/", 1
             )[-1]
@@ -261,6 +265,100 @@ def _record_for_path(study: StudyExtraction, path: str) -> tuple[str, object] | 
     return kind, collection[index]
 
 
+def _collection_records_for_finding(
+    study: StudyExtraction, path: str, reason: str
+) -> tuple[str, list[object], list[str], RepairReason] | None:
+    """Resolve collection-level validation findings (e.g. duplicate IDs or records)."""
+
+    match = re.match(r"^\$\.([a-z_]+)$", path)
+    if not match or not hasattr(study, match.group(1)):
+        return None
+    collection_name = match.group(1)
+    collection = getattr(study, collection_name)
+    if not isinstance(collection, list) or not collection:
+        return None
+    kind_entry = next(
+        (
+            (candidate, id_field)
+            for candidate, (name, id_field) in _COLLECTIONS.items()
+            if name == collection_name
+        ),
+        None,
+    )
+    if kind_entry is None:
+        return None
+    kind, id_field = kind_entry
+
+    if reason == f"duplicate {id_field}":
+        counts = Counter(str(getattr(record, id_field)) for record in collection)
+        dup_ids = {key for key, count in counts.items() if count > 1}
+        records: list[object] = [
+            record
+            for record in collection
+            if str(getattr(record, id_field)) in dup_ids
+        ]
+        if records:
+            return kind, records, sorted(dup_ids), "duplicate_id"
+    if collection_name == "device_families" and reason == "duplicate absorber_id":
+        counts = Counter(
+            str(absorber.absorber_id)
+            for family in study.device_families
+            for absorber in family.absorbers
+        )
+        dup_ids = {key for key, count in counts.items() if count > 1}
+        fam_records: list[object] = [
+            family
+            for family in study.device_families
+            if any(str(a.absorber_id) in dup_ids for a in family.absorbers)
+        ]
+        if fam_records:
+            return (
+                kind,
+                fam_records,
+                sorted({str(getattr(r, id_field)) for r in fam_records}),
+                "validation_issue",
+            )
+    if collection_name == "device_families" and reason == "duplicate step_id":
+        counts = Counter(
+            str(step.step_id)
+            for family in study.device_families
+            for step in family.processing_steps
+        )
+        dup_ids = {key for key, count in counts.items() if count > 1}
+        step_records: list[object] = [
+            family
+            for family in study.device_families
+            if any(str(s.step_id) in dup_ids for s in family.processing_steps)
+        ]
+        if step_records:
+            return (
+                kind,
+                step_records,
+                sorted({str(getattr(r, id_field)) for r in step_records}),
+                "validation_issue",
+            )
+    idx_match = re.match(
+        r"^exact duplicate record content at indexes ([0-9, ]+)$", reason
+    )
+    if idx_match:
+        indexes = [
+            int(tok.strip())
+            for tok in idx_match.group(1).split(",")
+            if tok.strip().isdigit()
+        ]
+        exact_records: list[object] = [
+            collection[i] for i in indexes if 0 <= i < len(collection)
+        ]
+        if exact_records:
+            return (
+                kind,
+                exact_records,
+                sorted({str(getattr(r, id_field)) for r in exact_records}),
+                "validation_issue",
+            )
+    return None
+
+
 def build_repair_worklist(
     study: StudyExtraction,
     coverage: dict[str, Any] | None,
@@ -333,8 +431,29 @@ def build_repair_worklist(
         if not isinstance(finding, dict):
             continue
         path = str(finding.get("path", ""))
+        reason_text = str(finding.get("reason", ""))
         resolved = _record_for_path(study, path)
         if resolved is None:
+            col_resolved = _collection_records_for_finding(study, path, reason_text)
+            if col_resolved is None:
+                continue
+            kind, records, record_ids, work_reason = col_resolved
+            block_ids = sorted(
+                {
+                    block_id
+                    for record in records
+                    for block_id in _citation_block_ids(record)
+                }
+            )
+            items.append(
+                RepairWorkItem(
+                    reason=work_reason,
+                    record_kind=kind,
+                    record_ids=record_ids,
+                    block_ids=block_ids,
+                    detail=f"{path}: {reason_text}",
+                )
+            )
             continue
         kind, record = resolved
         identifier = _COLLECTIONS.get(kind)
@@ -343,13 +462,13 @@ def build_repair_worklist(
             RepairWorkItem(
                 reason=(
                     "absorber_scope"
-                    if "absorber" in str(finding.get("reason", ""))
+                    if "absorber" in reason_text
                     else "validation_issue"
                 ),
                 record_kind=kind,
                 record_ids=[record_id] if record_id else [],
                 block_ids=sorted(_citation_block_ids(record)),
-                detail=f"{path}: {finding.get('reason')}",
+                detail=f"{path}: {reason_text}",
             )
         )
     unique: dict[tuple[object, ...], RepairWorkItem] = {}
@@ -362,10 +481,20 @@ def build_repair_worklist(
 def _upsert(
     current: list[object], proposed: list[object], id_field: str
 ) -> list[object]:
-    """Replace matching IDs and append new IDs while preserving untouched records."""
+    """Replace matching IDs (collapsing duplicate occurrences) and append new IDs."""
 
     replacements = {str(getattr(item, id_field)): item for item in proposed}
-    merged = [replacements.pop(str(getattr(item, id_field)), item) for item in current]
+    replaced_ids: set[str] = set()
+    merged: list[object] = []
+    for item in current:
+        item_id = str(getattr(item, id_field))
+        if item_id in replacements:
+            merged.append(replacements.pop(item_id))
+            replaced_ids.add(item_id)
+        elif item_id in replaced_ids:
+            continue
+        else:
+            merged.append(item)
     merged.extend(replacements.values())
     return merged
 
@@ -528,7 +657,10 @@ def _scope_repair_to_worklist(
     for item in worklist.items:
         if item.reason == "unclaimed_record" or item.record_kind not in _COLLECTIONS:
             continue
-        if item.record_ids:
+        if item.reason == "duplicate_id":
+            permits_new.add(item.record_kind)
+            permitted_ids[item.record_kind].update(item.record_ids)
+        elif item.record_ids:
             permitted_ids[item.record_kind].update(item.record_ids)
         else:
             permits_new.add(item.record_kind)

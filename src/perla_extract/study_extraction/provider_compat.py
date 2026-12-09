@@ -31,10 +31,6 @@ _FENCED_JSON_RE = re.compile(
     r"^\s*```(?:json)?\s*\n(.*?)\n?\s*```\s*$",
     re.DOTALL | re.IGNORECASE,
 )
-_INLINE_FENCED_JSON_RE = re.compile(
-    r"```(?:json)?\s*\n(.*?)\n?\s*```",
-    re.DOTALL | re.IGNORECASE,
-)
 
 
 def resolve_provider(model: str) -> tuple[str, str] | None:
@@ -385,7 +381,37 @@ def extract_raw_json_content(message: object) -> object:
                     return args
                 if isinstance(args, str) and args.strip():
                     return args
+    if isinstance(content, list):
+        return extract_message_text(content)
     return content
+
+
+def _extract_fenced_blocks(text: str) -> list[tuple[bool, str]]:
+    """Extract Markdown code blocks line-by-line without fence-parity desync.
+
+    Returns ``(is_json_tagged, body)`` pairs.
+    """
+
+    blocks: list[tuple[bool, str]] = []
+    in_fence = False
+    is_json_tag = False
+    buf: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not in_fence:
+            if stripped.startswith("```"):
+                lang = stripped[3:].strip().casefold()
+                in_fence = True
+                is_json_tag = lang in {"", "json"}
+                buf = []
+        else:
+            if stripped == "```":
+                blocks.append((is_json_tag, "\n".join(buf)))
+                in_fence = False
+                buf = []
+            else:
+                buf.append(line)
+    return blocks
 
 
 def parse_json_content(content: object) -> Any:
@@ -411,15 +437,31 @@ def parse_json_content(content: object) -> Any:
                 pass
         # Schema-prompted models (e.g. Anthropic when strict json_schema exceeds
         # union caps) often emit a short preamble sentence before a ```json fence
-        # or bare JSON object. Extract a valid fenced block or top-level JSON object.
-        fenced = _INLINE_FENCED_JSON_RE.findall(text)
-        for candidate in reversed(fenced):
+        # or bare JSON object. Prefer the largest valid json/untagged fenced dict.
+        best_fenced: Any = None
+        best_fenced_rank = (-1, -1)
+        for is_json_tag, candidate in _extract_fenced_blocks(text):
+            if not is_json_tag:
+                continue
             try:
                 parsed = json.loads(candidate)
-                if isinstance(parsed, dict):
-                    return parsed
             except json.JSONDecodeError:
                 continue
+            if isinstance(parsed, dict):
+                rank = (1, len(candidate))
+                if rank > best_fenced_rank:
+                    best_fenced = parsed
+                    best_fenced_rank = rank
+        if best_fenced is not None:
+            return best_fenced
+
+        # Bare JSON object after prose preamble: scan only top-level '{' spans
+        # and refuse to descend into an unclosed/truncated root JSON object.
+        stripped = text.lstrip()
+        if stripped.startswith("{"):
+            # Root JSON itself failed json.loads (e.g. truncated output); never
+            # step inside and return a nested child dict.
+            raise
         decoder = json.JSONDecoder()
         best_obj: Any = None
         best_span = -1
@@ -431,7 +473,11 @@ def parse_json_content(content: object) -> Any:
                     best_obj = obj
                     best_span = end - pos
                 pos = text.find("{", end)
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                # If the JSON object extends to the end of the text (truncation),
+                # stop rather than descending into nested child dicts.
+                if exc.pos >= len(text) - 2:
+                    break
                 pos = text.find("{", pos + 1)
         if best_obj is not None:
             return best_obj

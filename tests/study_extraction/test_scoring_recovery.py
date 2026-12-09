@@ -248,4 +248,35 @@ def test_relabeling_an_individual_measurement_as_population_is_not_correct():
     prediction.performance_observations.clear()
     score = evaluate_study(truth, prediction).core_facts
     assert score.groups["performance"].matched == 0
-    assert score.groups["performance"].matched == 0
+
+
+def test_film_suffix_common_pv_aliases_and_non_sample_codes():
+    from perla_extract.study_extraction.models import IndividualDevice
+    from perla_extract.study_extraction.scoring_identity import sample_code
+
+    assert material_name("TiO2 film") == material_name("TiO2")
+    assert material_name("FAPbI3 thin film") == material_name(
+        "formamidinium lead triiodide"
+    )
+    assert material_name("bathocuproine") == material_name("BCP")
+    assert material_name("spiro-OMeTAD") == material_name("spiro-MeOTAD")
+    assert material_name("nickel oxide coating") == material_name("NiOx")
+    assert material_name("CoO") != material_name("COO")
+
+    def dev(label: str, variant: str | None = None) -> IndividualDevice:
+        return IndividualDevice(
+            device_id="d1",
+            family_id="f1",
+            label=label,
+            variant=variant,
+            champion_status="not_reported",
+            selection_basis="not_reported",
+            reported_properties=[],
+            evidence=EVIDENCE,
+        )
+
+    assert sample_code(dev("2D/3D perovskite cell", variant="2D")) is None
+    assert sample_code(dev("Cell 3D", variant="1-sun")) is None
+    assert sample_code(dev("Device A", variant="2D/3D")) == "A"
+    assert sample_code(dev("Sample 12")) == "12"
+

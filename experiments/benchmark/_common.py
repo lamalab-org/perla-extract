@@ -230,9 +230,18 @@ def normalize_pv_metric(
     if canonical == "Jsc":
         if "%" in u or "percent" in u_norm:
             return None
+        # Microampere per cm^2 (e.g. indoor/low-light or dark current) -> mA cm^-2
+        if "uacm" in u_norm or ("ua" in u_norm and "cm" in u_norm):
+            return val / 1000.0
+        # Ampere per m^2 (1 A m^-2 = 0.1 mA cm^-2)
+        if "am2" in u_norm and "cm" not in u_norm and "ma" not in u_norm:
+            return val / 10.0
         if "ma" in u_norm:
+            # Reject bare mA (short-circuit current Isc of a module) without area denominator
+            if u_norm in {"ma", "milliampere", "milliamperes"}:
+                return None
             return val
-        # A/cm2, A cm-2, A·cm^-2 without milli prefix
+        # A/cm2, A cm-2, A·cm^-2 without milli/micro prefix
         if ("acm2" in u_norm or "acm" in u_norm) and val < 0.2:
             return val * 1000.0
         return val
@@ -267,6 +276,27 @@ def extract_pv_metrics(items: list[dict[str, Any]]) -> dict[str, float]:
     return out
 
 
+def _hours_from_unit_token(val: float, unit_text: str) -> float | None:
+    u = unit_text.strip().casefold()
+    if not u:
+        return None
+    if re.search(r"(?<![a-z])(?:hours?|hrs?|h)(?![a-z])", u):
+        return val
+    if re.search(r"(?<![a-z])(?:days?|d)(?![a-z])", u):
+        return val * 24.0
+    if re.search(r"(?<![a-z])(?:weeks?|wks?)(?![a-z])", u):
+        return val * 168.0
+    if re.search(r"(?<![a-z])(?:months?|mos?)(?![a-z])", u):
+        return val * 720.0
+    if re.search(r"(?<![a-z])(?:years?|yrs?)(?![a-z])", u):
+        return val * 8760.0
+    if re.search(r"(?<![a-z])(?:minutes?|mins?)(?![a-z])", u):
+        return val / 60.0
+    if re.search(r"(?<![a-z])(?:seconds?|secs?|s)(?![a-z])", u):
+        return val / 3600.0
+    return None
+
+
 def hours_from_value(rv: dict[str, Any] | None) -> float | None:
     """Parse a positive duration ReportedValue into hours (requires explicit time unit)."""
 
@@ -280,21 +310,22 @@ def hours_from_value(rv: dict[str, Any] | None) -> float | None:
     val = to_float(raw_v)
     if val is None or val <= 0:
         return None
-    unit = str(rv.get("unit") or rv.get("raw_value") or "").casefold()
-    if "day" in unit or re.search(r"(?<![a-z])d(?![a-z])", unit):
-        return val * 24.0
-    if "week" in unit:
-        return val * 168.0
-    if "month" in unit:
-        return val * 720.0
-    if "year" in unit or re.search(r"(?<![a-z])yr(?![a-z])", unit):
-        return val * 8760.0
-    if "min" in unit:
-        return val / 60.0
-    if "sec" in unit or re.search(r"(?<![a-z])s(?![a-z])", unit):
-        return val / 3600.0
-    if "hour" in unit or re.search(r"(?<![a-z])hr?s?(?![a-z])", unit):
-        return val
+    # Prefer the structured unit field first; when falling back to prose raw_value,
+    # anchor the time unit immediately after a number so tokens like "ISOS-D-1" or
+    # "minimum 500 h" never corrupt hours into days or minutes.
+    explicit_unit = str(rv.get("unit") or "").strip()
+    if explicit_unit:
+        parsed = _hours_from_unit_token(val, explicit_unit)
+        if parsed is not None:
+            return parsed
+    raw_str = str(rv.get("raw_value") or "")
+    m = re.search(
+        r"\d(?:\.\d+)?\s*(hours?|hrs?|h|days?|d|weeks?|wks?|months?|mos?|years?|yrs?|minutes?|mins?|seconds?|secs?|s)(?![a-z])",
+        raw_str,
+        re.IGNORECASE,
+    )
+    if m:
+        return _hours_from_unit_token(val, m.group(1))
     return None
 
 

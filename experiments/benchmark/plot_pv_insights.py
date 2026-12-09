@@ -98,12 +98,37 @@ def _classify_intervention(text: str) -> str:
     return "Other modification"
 
 
+_NON_CONTROL_WITHOUT_RE = re.compile(
+    r"\b(?:without|w/o)\s+(?:any\s+)?"
+    r"(?:air|ambient|moisture|humidity|oxygen|water|light|illumination|uv|"
+    r"encapsulat\w*|sealing|packaging|cover|glass|mask|aperture|"
+    r"aging|stress|bias|load|heating|cooling|hysteresis|degradation|exposure)\b"
+)
+_ELEVATED_TEMP_RE = re.compile(
+    r"(?<!\d)(?:[5-9]\d|1\d\d)(?:\.\d+)?\s*(?:°\s*c|℃|deg\s*c|c\b)"
+)
+_HEAT_85_RE = re.compile(
+    r"(?<!\d)85\s*(?:°\s*c|℃|deg\s*c|c\b|/85)"
+)
+_UNENCAPSULATED_RE = re.compile(
+    r"\b(?:unencap\w*|non[\s-]*encap\w*|(?:without|w/o|no|not)\s+(?:any\s+)?encap\w*)\b"
+)
+
+
 def _is_control_label(text: str) -> bool:
     low = text.casefold()
     if any(re.search(rf"\b{re.escape(tok)}\b", low) for tok in CONTROL_KEYWORDS):
         return True
-    # Match "without X" / "w/o X" only when not describing a substrate like "bare ITO"
-    return bool(re.search(r"\b(?:without|w/o)\b", low))
+    # Match "without X" / "w/o X" only when X is not a test environment or encapsulation phrase.
+    stripped = _NON_CONTROL_WITHOUT_RE.sub(" ", low)
+    return bool(re.search(r"\b(?:without|w/o)\b", stripped))
+
+
+def _is_encapsulated(text: str) -> bool:
+    low = text.casefold()
+    if _UNENCAPSULATED_RE.search(low):
+        return False
+    return bool(re.search(r"\bencap\w*\b", low))
 
 
 def _extract_year(paper_id: str, metadata_years: dict[str, int]) -> int | None:
@@ -126,9 +151,26 @@ def _classify_isos(text: str) -> str:
     low = text.casefold().strip()
     if not low:
         return "Unreported protocol"
-    if "isos-d-2" in low or "isos-d-3" in low or ("85" in low and ("rh" in low or "humidity" in low or "damp" in low)):
+    has_elevated_temp = bool(_ELEVATED_TEMP_RE.search(low)) or "elevated" in low
+    if (
+        "isos-d-2" in low
+        or "isos-d-3" in low
+        or "damp heat" in low
+        or "damp-heat" in low
+        or (
+            bool(_HEAT_85_RE.search(low))
+            and ("rh" in low or "humidity" in low or "damp" in low or "85/85" in low)
+        )
+    ):
         return "ISOS-D-2/3 (heat/RH)"
-    if "isos-l-2" in low or "isos-l-3" in low or (("mpp" in low or "illumination" in low or "sun" in low) and any(t in low for t in ("65", "85", "60", "55", "elevated"))):
+    if (
+        "isos-l-2" in low
+        or "isos-l-3" in low
+        or (
+            ("mpp" in low or "illumination" in low or "sun" in low)
+            and has_elevated_temp
+        )
+    ):
         return "ISOS-L-2/3 (light+heat)"
     if "isos-l-1" in low or "mpp" in low or "1 sun" in low or "1-sun" in low or "illumination" in low or "light" in low:
         return "ISOS-L-1 (1-sun MPP)"
@@ -330,12 +372,12 @@ def extract_pv_insights(studies_dir: Path, output_dir: Path) -> dict[str, list[d
             link_status = str(st.get("link_status") or "not_reported")
             dev_id = str(st.get("device_id") or "")
             fam_id = str(st.get("family_id") or "")
-            ref_pce = (
+            linked_pce = (
                 dev_best_pce.get(dev_id)
                 if dev_id
                 else fam_best_pce.get(fam_id)
                 if fam_id
-                else study_best_pce
+                else None
             )
             explicit_t80_hours: float | None = None
             max_checkpoint_hours: float | None = None
@@ -358,13 +400,18 @@ def extract_pv_insights(studies_dir: Path, output_dir: Path) -> dict[str, list[d
                 if explicit_t80_hours is not None
                 else max_checkpoint_hours
             )
-            if reported_hours is not None and reported_hours >= 1.0 and ref_pce is not None:
+            # Keep every stability test with >= 1 h duration regardless of whether a
+            # direct JV efficiency exists, so attribution tier shares are unbiased.
+            # Store study_best_pce consistently across all tiers alongside linked_pce
+            # so tiers never compare dev_best <= fam_best <= study_best mechanically.
+            if reported_hours is not None and reported_hours >= 1.0:
                 stability_rows.append(
                     {
                         "paper_id": paper_id,
                         "test_id": str(st.get("test_id") or ""),
                         "link_status": link_status,
-                        "champion_pce": round(ref_pce, 4),
+                        "study_best_pce": round(study_best_pce, 4) if study_best_pce is not None else "",
+                        "linked_pce": round(linked_pce, 4) if linked_pce is not None else "",
                         "duration_hours": round(reported_hours, 2),
                         "is_explicit_t80": int(explicit_t80_hours is not None),
                     }
@@ -418,7 +465,8 @@ def extract_scientific_extended_datasets(
         devices = {str(d.get("device_id")): d for d in (study.get("individual_devices") or []) if isinstance(d, dict)}
 
         dev_metrics: dict[str, dict[str, float]] = defaultdict(dict)
-        dev_certified: dict[str, bool] = defaultdict(bool)
+        dev_certified_pce: dict[str, float] = {}
+        dev_certified_area: dict[str, float] = {}
         dev_area: dict[str, float] = {}
         fam_best_pce: dict[str, float] = {}
 
@@ -426,14 +474,21 @@ def extract_scientific_extended_datasets(
             if not isinstance(obs, dict) or not obs.get("device_id"):
                 continue
             did = str(obs["device_id"])
-            if str(obs.get("measurement_type") or "") == "certified_measurement":
-                dev_certified[did] = True
-            for k, v in extract_pv_metrics(obs.get("metrics") or []).items():
+            is_cert_obs = str(obs.get("measurement_type") or "") == "certified_measurement"
+            obs_metrics = extract_pv_metrics(obs.get("metrics") or [])
+            for k, v in obs_metrics.items():
                 dev_metrics[did][k] = max(dev_metrics[did].get(k, -1.0), v)
+            if is_cert_obs and "PCE" in obs_metrics:
+                dev_certified_pce[did] = max(
+                    dev_certified_pce.get(did, -1.0), obs_metrics["PCE"]
+                )
             for cond in obs.get("measurement_conditions") or []:
                 ar = area_cm2_from_value(cond)
-                if ar is not None and did not in dev_area:
-                    dev_area[did] = ar
+                if ar is not None:
+                    if is_cert_obs and did not in dev_certified_area:
+                        dev_certified_area[did] = ar
+                    if did not in dev_area:
+                        dev_area[did] = ar
 
         for did, d in devices.items():
             for prop in d.get("reported_properties") or []:
@@ -444,14 +499,17 @@ def extract_scientific_extended_datasets(
             pce = dev_metrics[did].get("PCE")
             if fid and pce is not None:
                 fam_best_pce[fid] = max(fam_best_pce.get(fid, -1.0), pce)
-            if did in dev_area and pce is not None:
+            has_cert = did in dev_certified_pce
+            plot_pce = dev_certified_pce[did] if has_cert else pce
+            plot_area = dev_certified_area.get(did, dev_area.get(did))
+            if plot_area is not None and plot_pce is not None:
                 area_rows.append(
                     {
                         "paper_id": paper_id,
                         "device_id": did,
-                        "active_area_cm2": round(dev_area[did], 4),
-                        "champion_pce": round(pce, 4),
-                        "is_certified": int(dev_certified[did]),
+                        "active_area_cm2": round(plot_area, 4),
+                        "champion_pce": round(plot_pce, 4),
+                        "is_certified": int(has_cert),
                     }
                 )
 
@@ -597,7 +655,7 @@ def extract_scientific_extended_datasets(
                         "paper_id": paper_id,
                         "test_id": str(st.get("test_id") or ""),
                         "isos_regime": _classify_isos(cond_txt),
-                        "encapsulated": int("encap" in cond_txt.casefold() and "unencap" not in cond_txt.casefold()),
+                        "encapsulated": int(_is_encapsulated(cond_txt)),
                         "duration_hours": round(best_t, 2),
                         "champion_pce": round(fam_best_pce[fid], 4) if fid in fam_best_pce else "",
                     }
@@ -768,7 +826,6 @@ def plot_fig5_pv_insights(
         log_rail = log_data_hi + 1.45
         for i, (_key, _lbl, col, sub_s) in enumerate(present_tiers):
             hrs = np.asarray([max(1.0, float(r["duration_hours"])) for r in sub_s], dtype=float)
-            pces = [float(r["champion_pce"]) for r in sub_s if r.get("champion_pce") not in ("", None)]
             ax_d.scatter(
                 hrs,
                 i + rng.uniform(-0.14, 0.14, size=len(hrs)),
@@ -780,11 +837,11 @@ def plot_fig5_pv_insights(
             q25, med_h, q75 = np.percentile(hrs, [25, 50, 75])
             ax_d.hlines(i, q25, q75, color=col, lw=2.1, zorder=4)
             ax_d.scatter(med_h, i, s=38, color=col, zorder=5)
-            eff_str = f" · {float(np.median(pces)):.1f}% eff." if pces else ""
+            pct_1000 = 100.0 * float(np.mean(hrs >= 1000.0))
             ax_d.text(
                 10.0**log_rail,
                 i,
-                f"med {med_h:,.0f} h{eff_str}",
+                f"med {med_h:,.0f} h · {pct_1000:.0f}% ≥ 1,000 h",
                 va="center",
                 ha="right",
                 fontsize=6.5,
