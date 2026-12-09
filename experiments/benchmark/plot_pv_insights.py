@@ -728,45 +728,91 @@ def plot_fig5_pv_insights(
         ax_c.legend(loc="lower right", frameon=False, fontsize=6.5)
     else:
         ax_c.text(0.5, 0.5, "No family-linked PopulationStatistic pairs", transform=ax_c.transAxes, ha="center", va="center", fontsize=7.4, color=MUTED)
-    ax_c.set_xlabel("Batch mean PCE (%, PopulationStatistic)", fontsize=7.4, color=SUB)
-    ax_c.set_ylabel("Champion PCE (%)", fontsize=7.4, color=SUB)
+    ax_c.set_xlabel("Batch average efficiency (%)", fontsize=7.4, color=SUB)
+    ax_c.set_ylabel("Best single-cell efficiency (%)", fontsize=7.4, color=SUB)
     ax_c.set_title("Champion inflation & reproducibility", loc="left", fontsize=8.3, color=INK, pad=6)
     clean_spines(ax_c)
     ax_c.text(-0.18, 1.08, "c", transform=ax_c.transAxes, fontsize=10.5, fontweight="bold", color=INK)
 
-    # Panel d: Stability attribution stratified by link_status (>= 1 h)
+    # Panel d: Stability duration & efficiency stratified by specimen linking provenance
+    from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
+
     stab = datasets.get("stability_attribution") or []
-    style_map = {
-        "explicit_device_link": ("D", AMBER, AMBER, "Explicit champion device"),
-        "explicit_family_link": ("o", TEAL, TEAL, "Same family (SI/main)"),
-        "stability_specimen_only": ("o", "white", MUTED, "Separate specimen"),
-        "not_reported": ("s", "white", LINE, "Unattributed"),
-    }
-    if stab:
-        for lstat, (mk, fc, ec, lbl) in style_map.items():
-            sub_s = [r for r in stab if r["link_status"] == lstat]
-            if not sub_s:
-                continue
+    tier_spec = [
+        ("explicit_device_link", "Same individual cell", BLUE),
+        ("explicit_family_link", "Same recipe family", TEAL),
+        ("stability_specimen_only", "Unlinked specimen", AMBER),
+        ("not_reported", "Unattributed", MUTED),
+    ]
+    present_tiers = [
+        (key, lbl, col, [r for r in stab if r["link_status"] == key])
+        for key, lbl, col in tier_spec
+    ]
+    present_tiers = [t for t in present_tiers if t[3]]
+    if present_tiers:
+        total_stab = sum(len(t[3]) for t in present_tiers)
+        all_h = [max(1.0, float(r["duration_hours"])) for t in present_tiers for r in t[3]]
+        ax_d.axvline(1000.0, color=LINE, ls="--", lw=0.85, zorder=1)
+        ax_d.text(
+            1000.0,
+            -0.50,
+            "1,000 h",
+            ha="center",
+            va="bottom",
+            fontsize=6.3,
+            color=MUTED,
+        )
+        max_h = max(max(all_h), 3000.0)
+        log_lo = float(np.floor(np.log10(max(1.0, min(all_h))))) - 0.15
+        log_data_hi = float(np.log10(max_h)) + 0.18
+        log_rail = log_data_hi + 1.45
+        for i, (_key, _lbl, col, sub_s) in enumerate(present_tiers):
+            hrs = np.asarray([max(1.0, float(r["duration_hours"])) for r in sub_s], dtype=float)
+            pces = [float(r["champion_pce"]) for r in sub_s if r.get("champion_pce") not in ("", None)]
             ax_d.scatter(
-                [float(r["champion_pce"]) for r in sub_s],
-                [float(r["duration_hours"]) for r in sub_s],
-                s=24 if mk == "D" else 18,
-                marker=mk,
-                facecolors=fc,
-                edgecolors=ec,
-                lw=0.9,
-                alpha=0.85,
-                label=f"{lbl} (n={len(sub_s)})",
+                hrs,
+                i + rng.uniform(-0.14, 0.14, size=len(hrs)),
+                s=13,
+                color=col,
+                alpha=0.40,
+                zorder=3,
             )
-        ax_d.set_yscale("log")
-        ax_d.legend(loc="lower left", frameon=False, fontsize=6.4, handletextpad=0.3)
+            q25, med_h, q75 = np.percentile(hrs, [25, 50, 75])
+            ax_d.hlines(i, q25, q75, color=col, lw=2.1, zorder=4)
+            ax_d.scatter(med_h, i, s=38, color=col, zorder=5)
+            eff_str = f" · {float(np.median(pces)):.1f}% eff." if pces else ""
+            ax_d.text(
+                10.0**log_rail,
+                i,
+                f"med {med_h:,.0f} h{eff_str}",
+                va="center",
+                ha="right",
+                fontsize=6.5,
+                color=col,
+                fontweight="bold" if i in (0, len(present_tiers) - 1) else "normal",
+            )
+        ax_d.set_xscale("log")
+        ax_d.set_xlim(10.0**log_lo, 10.0 ** (log_rail + 0.10))
+        ax_d.xaxis.set_major_locator(FixedLocator([10, 100, 1000, 10000]))
+        ax_d.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{int(x):,}"))
+        ax_d.xaxis.set_minor_formatter(NullFormatter())
+        ax_d.set_yticks(np.arange(len(present_tiers)))
+        ax_d.set_yticklabels(
+            [
+                f"{lbl}\n({100.0 * len(sub_s) / total_stab:.0f}%, n={len(sub_s)})"
+                for _k, lbl, _c, sub_s in present_tiers
+            ],
+            fontsize=7.0,
+            color=INK,
+        )
+        ax_d.set_ylim(len(present_tiers) - 0.45, -0.62)
     else:
         ax_d.text(0.5, 0.5, "No stability tracks >= 1 h", transform=ax_d.transAxes, ha="center", va="center", fontsize=7.5, color=MUTED)
-    ax_d.set_xlabel("Linked / study champion PCE (%)", fontsize=7.4, color=SUB)
-    ax_d.set_ylabel(r"Stability duration / $T_{80}$ (h, log scale)", fontsize=7.4, color=SUB)
-    ax_d.set_title("Stability attribution (link_status + SI)", loc="left", fontsize=8.3, color=INK, pad=6)
-    clean_spines(ax_d)
-    ax_d.text(-0.18, 1.08, "d", transform=ax_d.transAxes, fontsize=10.5, fontweight="bold", color=INK)
+    ax_d.set_xlabel("Aging test duration (hours, log scale)", fontsize=7.4, color=SUB)
+    ax_d.set_title("Durability tests by specimen link", loc="left", fontsize=8.3, color=INK, pad=6)
+    clean_spines(ax_d, left=False)
+    ax_d.tick_params(axis="y", length=0)
+    ax_d.text(-0.42, 1.08, "d", transform=ax_d.transAxes, fontsize=10.5, fontweight="bold", color=INK)
 
     return save_figure_all(fig, output_dir, "fig5_pv_insights")
 
