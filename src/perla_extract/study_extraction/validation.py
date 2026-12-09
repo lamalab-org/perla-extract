@@ -401,6 +401,41 @@ def validate_study_details(
     )
 
 
+def validate_unique_record_ids(extraction: StudyExtraction) -> None:
+    """Reject duplicate top-level entity IDs during model-call validation repair.
+
+    Duplicate IDs cannot be represented in evaluation identity maps and previously
+    survived assembly into extraction.json, crashing downstream scoring. Raising
+    ValueError inside ModelClient.complete triggers the built-in validation-repair
+    retry so the model deduplicates or renames colliding IDs before saving.
+    """
+
+    collections = (
+        ("device_families", "family_id"),
+        ("individual_devices", "device_id"),
+        ("performance_observations", "observation_id"),
+        ("population_statistics", "population_id"),
+        ("stability_tests", "test_id"),
+    )
+    problems: list[str] = []
+    for collection_name, id_field in collections:
+        counts = Counter(
+            str(getattr(record, id_field))
+            for record in getattr(extraction, collection_name)
+        )
+        duplicates = sorted(key for key, count in counts.items() if count > 1)
+        if duplicates:
+            problems.append(
+                f"{collection_name} contains duplicate {id_field}(s): "
+                + ", ".join(duplicates)
+            )
+    if problems:
+        raise ValueError(
+            "Every record in a collection must have a unique ID; "
+            + "; ".join(problems)
+        )
+
+
 def validate_study(
     extraction: StudyExtraction, blocks: list[EvidenceBlock]
 ) -> dict[str, Any]:

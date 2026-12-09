@@ -31,6 +31,30 @@ from .scoring_layers import ordered_layers, stack_similarity
 from .scoring_protocol import canonical_conditions
 from .scoring_vocabulary import material_name, material_stage, property_name
 
+# Physical dimensionality, polarity, and illumination tokens that contain digits or
+# hyphens but describe device physics rather than sample/batch codes.
+_NON_SAMPLE_CODES = frozenset(
+    {
+        "0d",
+        "1d",
+        "2d",
+        "3d",
+        "2d/3d",
+        "3d/2d",
+        "1d/3d",
+        "2d-3d",
+        "3d-2d",
+        "1-sun",
+        "1sun",
+        "am1.5",
+        "am1.5g",
+        "p-i-n",
+        "n-i-p",
+        "pin",
+        "nip",
+    }
+)
+
 
 def sample_code(
     record: DeviceFamily | IndividualDevice | PopulationStatistic,
@@ -53,6 +77,8 @@ def sample_code(
         if re.fullmatch(token, text):
             candidates.append(text)
         for code in candidates:
+            if code.casefold() in _NON_SAMPLE_CODES:
+                continue
             if re.fullmatch(r"[A-Za-z](?:[-_/][A-Za-z])*", code) or any(
                 c.isdigit() for c in code
             ):

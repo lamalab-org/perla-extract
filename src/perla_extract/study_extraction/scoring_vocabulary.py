@@ -192,6 +192,8 @@ MATERIAL_NAMES = {
     "aluminum": "Al",
     "copper": "Cu",
     "nickel": "Ni",
+    "nickel oxide": "NiOx",
+    "nickel(ii) oxide": "NiOx",
     "titanium dioxide": "TiO2",
     "tin dioxide": "SnO2",
     "zinc oxide": "ZnO",
@@ -200,15 +202,43 @@ MATERIAL_NAMES = {
     "poly(3-hexylthiophene)": "P3HT",
     "poly-3-hexylthiophene": "P3HT",
     "methylammonium lead triiodide": "MAPbI3",
+    "methylammonium lead iodide": "MAPbI3",
+    "formamidinium lead triiodide": "FAPbI3",
+    "formamidinium lead iodide": "FAPbI3",
+    "cesium lead triiodide": "CsPbI3",
     "poly(3,4-ethylenedioxythiophene)": "PEDOT",
+    "pedot:pss": "PEDOT:PSS",
+    "poly(3,4-ethylenedioxythiophene):poly(styrenesulfonate)": "PEDOT:PSS",
+    "poly(3,4-ethylenedioxythiophene) polystyrene sulfonate": "PEDOT:PSS",
     "glass": "glass",
     "spiro-meotad": "spiro-MeOTAD",
     "spiromeotad": "spiro-MeOTAD",
+    "spiro-ometad": "spiro-MeOTAD",
+    "spiroometad": "spiro-MeOTAD",
     "pc61bm": "PC61BM",
+    "pcbm": "PC61BM",
+    "bathocuproine": "BCP",
+    "bcp": "BCP",
+    "buckminsterfullerene": "C60",
+    "fullerene c60": "C60",
+    "poly[bis(4-phenyl)(2,4,6-trimethylphenyl)amine]": "PTAA",
+    "ptaa": "PTAA",
+    "me-4pacz": "Me-4PACz",
+    "meo-2pacz": "MeO-2PACz",
+    "2pacz": "2PACz",
+    "4pacz": "4PACz",
     "fluorinedoped tin oxide conducting glass": "FTO",
 }
 _SYMBOLS = set(MATERIAL_NAMES.values())
-_CONTAINERS = (" layer", " electrode", " contact", " substrate")
+_CONTAINERS = (
+    " thin film",
+    " layer",
+    " electrode",
+    " contact",
+    " substrate",
+    " film",
+    " coating",
+)
 _DASHES = str.maketrans({c: "-" for c in "‐‑‒–"})
 
 

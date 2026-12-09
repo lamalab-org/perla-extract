@@ -199,6 +199,7 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
     inc_arm = {a.arm_id: a for a in inc_res.arms}["inc"]
     assert inc_arm.cost_tracking_complete is False
     assert inc_arm.mean_cost_usd is None
+    assert inc_arm.observed_mean_cost_usd == pytest.approx(0.05)
     assert inc_arm.pareto_optimal is False
 
     written = export_source_data(result, tmp_path / "source_data")
@@ -209,9 +210,17 @@ def test_compare_arms_paired_noninferiority_pareto_and_csv_export(
         "per_paper_scores",
         "paired_deltas",
         "error_decomposition",
+        "important_field_scores",
     } <= set(written)
     for path in written.values():
         assert path.exists() and path.stat().st_size > 0
+    # Verify important-field and core PV4 metrics are populated on the baseline arm
+    base_arm = by_id["gpt54_2pass"]
+    assert base_arm.important_fields_strict_f1 == pytest.approx(1.0)
+    assert base_arm.important_fields_recovery_f1 == pytest.approx(1.0)
+    assert base_arm.pv_metrics_strict_f1 == pytest.approx(1.0)
+    assert base_arm.pv_metrics_recovery_f1 == pytest.approx(1.0)
+    assert any(item.field_key == "measurement:pce" for item in base_arm.important_fields)
 
 
 def test_toml_benchmark_promote_teacher_and_inprocess_run(
@@ -385,3 +394,60 @@ model = "openai/gpt-5-mini"
     # Verify Cyclopts plotting & offline audit scripts compile cleanly
     py_compile.compile("experiments/benchmark/plot.py", doraise=True)
     py_compile.compile("experiments/benchmark/offline_audit.py", doraise=True)
+
+
+def test_observed_cost_excludes_incomplete_zero_runs_and_tracks_tokens():
+    from perla_extract.study_extraction.evaluation import RunEfficiency, evaluate_study
+    from perla_extract.study_extraction.multi_arm_comparison import compare_arms
+    from tests.study_extraction.test_evaluation import study
+
+    truth = study()
+    pred = truth.model_copy(deep=True)
+    eff_complete = RunEfficiency(
+        status="complete",
+        live_calls=2,
+        cache_hits=0,
+        prompt_tokens=1000,
+        completion_tokens=200,
+        total_tokens=1200,
+        cost_usd=0.20,
+        provider_requests=2,
+        cost_tracking_complete=True,
+        token_tracking_complete=True,
+        elapsed_seconds=5.0,
+    )
+    eff_incomplete_zero = RunEfficiency(
+        status="complete",
+        live_calls=2,
+        cache_hits=0,
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_tokens=0,
+        cost_usd=0.0,
+        provider_requests=2,
+        cost_tracking_complete=False,
+        token_tracking_complete=False,
+        elapsed_seconds=4.0,
+    )
+    r_base_1 = evaluate_study(truth, pred, run_efficiency=eff_complete)
+    r_base_2 = evaluate_study(truth, pred, run_efficiency=eff_complete)
+    r_cand_1 = evaluate_study(truth, pred, run_efficiency=eff_complete)
+    r_cand_2 = evaluate_study(truth, pred, run_efficiency=eff_incomplete_zero)
+
+    report = compare_arms(
+        {
+            "base": {"p1": [r_base_1], "p2": [r_base_2]},
+            "cand": {"p1": [r_cand_1], "p2": [r_cand_2]},
+        },
+        baseline_arm_id="base",
+        bootstrap_samples=50,
+        permutation_samples=50,
+    )
+    cand = next(a for a in report.arms if a.arm_id == "cand")
+    assert cand.cost_tracking_complete is False
+    assert cand.mean_cost_usd is None
+    # $0.00 incomplete run must NOT dilute observed_mean_cost_usd down to $0.10
+    assert cand.observed_mean_cost_usd == pytest.approx(0.20)
+    assert cand.token_tracking_complete is False
+    assert cand.mean_total_tokens is None
+

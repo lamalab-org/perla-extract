@@ -235,7 +235,11 @@ def test_anthropic_http_contract_with_study_schema(
         assert body["thinking"]["type"] == "adaptive"
         assert body["output_config"]["effort"] == reasoning_effort
         assert "temperature" not in body
-    assert "output_format" in body or "tools" in body
+    # StudyExtraction exceeds Anthropic's 16-union strict json_schema cap, so it must
+    # downgrade to schema-prompted JSON (preserving full Pydantic validation + repair).
+    assert "output_format" not in body
+    sys_text = json.dumps(body.get("system", ""))
+    assert "strictly conforms to this JSON Schema" in sys_text
     usage = client.calls[0]["usage"]
     assert usage["total_tokens"] == 720
     assert usage["cost"] is not None and usage["cost"] > 0
@@ -372,7 +376,12 @@ def test_gemini_http_contract_with_study_schema(
     assert ("seed" in gen_cfg) == model_supports_param(model, "seed")
     assert gen_cfg["max_output_tokens"] == default_max_output_tokens(model, 80_000)
     assert gen_cfg["response_mime_type"] == "application/json"
-    assert "response_json_schema" in gen_cfg
+    # StudyExtraction exceeds Gemini's strict json_schema FSM state limit, so it uses
+    # application/json mode with the full JSON Schema embedded in the system instruction.
+    assert "response_json_schema" not in gen_cfg
+    assert "strictly conforms to this JSON Schema" in json.dumps(
+        body.get("system_instruction") or body.get("systemInstruction") or ""
+    )
     if reasoning_effort is not None:
         assert "thinkingConfig" in gen_cfg
     usage = client.calls[0]["usage"]
@@ -623,3 +632,47 @@ def test_vlm_page_transcription_handles_anthropic_gemini_and_openai(
             assert sent[0].get("temperature") == 0
         else:
             assert "temperature" not in sent[0]
+
+
+def test_parse_json_content_recovers_preamble_wrapped_anthropic_json() -> None:
+    # Exact Claude schema-prompted failure pattern: 1-line preamble + ```json fence
+    fenced_with_preamble = (
+        "I'll systematically extract all device-centered data from the supplied evidence.\n\n"
+        "```json\n"
+        '{"paper": {"title": "Test"}, "device_families": []}\n'
+        "```\n"
+        "Done."
+    )
+    assert parse_json_content(fenced_with_preamble) == {
+        "paper": {"title": "Test"},
+        "device_families": [],
+    }
+
+    # Preamble + bare JSON object + trailing note
+    bare_with_preamble = (
+        "Here is the JSON output:\n"
+        '{"value": 42, "nested": {"ok": true}}\n'
+        "Hope this helps."
+    )
+    assert parse_json_content(bare_with_preamble) == {
+        "value": 42,
+        "nested": {"ok": True},
+    }
+
+    # Truncated / genuinely invalid JSON must still fail loudly (never return nested child dict)
+    with pytest.raises(json.JSONDecodeError):
+        parse_json_content('{"paper": {"title": "Real"}, "device_families": [{"id": "F1"}')
+    with pytest.raises(json.JSONDecodeError):
+        parse_json_content("I'll extract it now:\n```json\n{\"paper\": {\"title\": \"cut off")
+
+    # Preceding non-JSON fence must not desynchronize ```json extraction, and largest dict wins
+    multi_fence = (
+        "```python\nx = 1\n```\n"
+        "Here is the extraction:\n"
+        '```json\n{"paper": {"title": "Real Study"}, "device_families": [{"id": "F1"}]}\n```\n'
+        'Note: ignored tiny example ```json\n{"bad": true}\n```'
+    )
+    assert parse_json_content(multi_fence) == {
+        "paper": {"title": "Real Study"},
+        "device_families": [{"id": "F1"}],
+    }

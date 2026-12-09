@@ -40,6 +40,12 @@ from .reference_io import (
     read_json,
     reference_content_digest,
 )
+from .resource_exports import (
+    aggregate_stage_efficiency_rows,
+    build_paper_complexity_rows,
+    extract_physical_parity_rows,
+    write_tidy_csv,
+)
 from .run_artifacts import load_run_efficiency, verify_run_manifest
 from .validation import validate_study
 from .workflow import run_extraction
@@ -163,13 +169,22 @@ def _arm_options(
     arm_id: str,
     raw_arm: dict[str, Any],
     directory: Path,
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, bool, dict[str, Any]]:
     overrides = dict(raw_arm)
     label = str(overrides.pop("label", arm_id))
+    raw_include_supp = overrides.pop(
+        "include_supplement",
+        settings.extraction.get("include_supplement", True),
+    )
+    if not isinstance(raw_include_supp, bool):
+        raise ValueError(f"arms.{arm_id}.include_supplement must be a boolean")
     arm_stages = overrides.pop("stages", {})
     if not isinstance(arm_stages, dict):
         raise ValueError(f"arms.{arm_id}.stages must contain stage tables")
-    options = settings.extraction | overrides
+    base_extraction = {
+        k: v for k, v in settings.extraction.items() if k != "include_supplement"
+    }
+    options = base_extraction | overrides
     if forbidden := _MANAGED_SETTINGS & options.keys():
         raise ValueError(
             f"Put sources in [[papers]]; run paths and caches are automatic: {', '.join(sorted(forbidden))}"
@@ -187,7 +202,7 @@ def _arm_options(
         {"extraction": options, "stages": stages, "tracing": settings.tracing},
         directory,
     )
-    return label, parsed
+    return label, raw_include_supp, parsed
 
 
 def prepare_benchmark(path: Path) -> PreparedBenchmark:
@@ -206,10 +221,12 @@ def prepare_benchmark(path: Path) -> PreparedBenchmark:
         )
 
     arm_labels: dict[str, str] = {}
+    arm_include_supp: dict[str, bool] = {}
     arm_methods: dict[str, dict[str, Any]] = {}
     for arm_id, raw_arm in settings.arms.items():
-        label, parsed = _arm_options(settings, arm_id, raw_arm, path.parent)
+        label, include_supp, parsed = _arm_options(settings, arm_id, raw_arm, path.parent)
         arm_labels[arm_id] = label
+        arm_include_supp[arm_id] = include_supp
         arm_methods[arm_id] = parsed
 
     resolved_papers: list[ResolvedPaper] = []
@@ -278,7 +295,9 @@ def prepare_benchmark(path: Path) -> PreparedBenchmark:
                 config = resolve_config(
                     **arm_methods[arm_id],
                     pdf=paper.pdf,
-                    supplement=paper.supplement,
+                    supplement=(
+                        paper.supplement if arm_include_supp[arm_id] else None
+                    ),
                     output_dir=run_dir,
                     document_cache_dir=doc_cache,
                     model_cache_dir=run_dir / "model-cache",
@@ -375,8 +394,11 @@ def _verify_reusable_run(job: BenchmarkJob) -> None:
         )
         if isinstance(recorded_hashes, list) and recorded_hashes:
             expected_hashes = [_sha256_file(job.paper.pdf)]
-            if job.paper.supplement is not None and job.paper.supplement.is_file():
-                expected_hashes.append(_sha256_file(job.paper.supplement))
+            if (
+                job.config.supplement is not None
+                and job.config.supplement.is_file()
+            ):
+                expected_hashes.append(_sha256_file(job.config.supplement))
             if sorted(str(h) for h in recorded_hashes) != sorted(expected_hashes):
                 raise ValueError(
                     f"Existing completed run in {job.run_dir} used different source PDF(s) "
@@ -503,7 +525,100 @@ def analyze_benchmark(
         seed=seed,
     )
     target = output_dir if output_dir is not None else (prepared.output / "analysis")
-    return export_source_data(comparison, target)
+    written = export_source_data(comparison, target)
+
+    # Resource-level exports: physical parity, paper complexity, stage efficiency, per-repeat scores.
+    truth_cache: dict[str, StudyExtraction] = {}
+    truth_fact_counts: dict[str, int] = {}
+    parity_rows: list[dict[str, object]] = []
+    per_repeat_rows: list[dict[str, object]] = []
+    run_specs: list[tuple[str, str, str, int, Path]] = []
+
+    for job in prepared.jobs:
+        run_specs.append(
+            (job.arm_id, job.arm_label, job.paper.paper_id, job.repeat, job.run_dir)
+        )
+        if job.paper.reference is None or not job.evaluation_path.is_file():
+            continue
+        pid = job.paper.paper_id
+        if pid not in truth_cache:
+            truth_study, _ = load_reference(job.paper.reference)
+            truth_cache[pid] = truth_study
+        rep = EvaluationReport.model_validate_json(
+            job.evaluation_path.read_text(encoding="utf-8")
+        )
+        truth_fact_counts.setdefault(pid, rep.core_facts.micro.truth)
+        group_f1s = [
+            score.f1 for score in rep.core_facts.groups.values() if score.f1 is not None
+        ]
+        core_macro_f1 = (sum(group_f1s) / len(group_f1s)) if group_f1s else None
+        per_repeat_rows.append(
+            {
+                "arm_id": job.arm_id,
+                "arm_label": job.arm_label,
+                "paper_id": pid,
+                "repeat": job.repeat,
+                "core_macro_f1": round(core_macro_f1, 6) if core_macro_f1 is not None else "",
+                "core_micro_f1": round(rep.core_facts.micro.f1, 6),
+            }
+        )
+        pred_path = job.run_dir / "extraction.json"
+        if pred_path.is_file():
+            pred_study = StudyExtraction.model_validate(read_json(pred_path))
+            parity_rows.extend(
+                extract_physical_parity_rows(
+                    arm_id=job.arm_id,
+                    arm_label=job.arm_label,
+                    paper_id=pid,
+                    repeat=job.repeat,
+                    truth=truth_cache[pid],
+                    prediction=pred_study,
+                    report=rep,
+                )
+            )
+
+    if parity_rows:
+        written["physical_parity"] = write_tidy_csv(
+            target / "physical_parity.csv", list(parity_rows[0].keys()), parity_rows
+        )
+    if per_repeat_rows:
+        written["per_repeat_scores"] = write_tidy_csv(
+            target / "per_repeat_scores.csv",
+            list(per_repeat_rows[0].keys()),
+            per_repeat_rows,
+        )
+
+    complexity_inputs = [
+        (
+            paper.paper_id,
+            paper.supplement is not None,
+            truth_cache[paper.paper_id],
+            truth_fact_counts.get(paper.paper_id, 0),
+        )
+        for paper in prepared.papers
+        if paper.paper_id in truth_cache
+    ]
+    complexity_rows = build_paper_complexity_rows(complexity_inputs)
+    if complexity_rows:
+        written["paper_complexity"] = write_tidy_csv(
+            target / "paper_complexity.csv",
+            list(complexity_rows[0].keys()),
+            complexity_rows,
+        )
+
+    stage_rows, distill_rows = aggregate_stage_efficiency_rows(run_specs)
+    if stage_rows:
+        written["stage_efficiency"] = write_tidy_csv(
+            target / "stage_efficiency.csv", list(stage_rows[0].keys()), stage_rows
+        )
+    if distill_rows:
+        written["distillation_summary"] = write_tidy_csv(
+            target / "distillation_summary.csv",
+            list(distill_rows[0].keys()),
+            distill_rows,
+        )
+
+    return written
 
 
 def run_benchmark(

@@ -59,8 +59,82 @@ def _is_anthropic_model(model_name: str, provider: str) -> bool:
 
 def _is_gemini_model(model_name: str, provider: str) -> bool:
     return provider == "gemini" or (
-        provider == "vertex_ai" and "gemini" in model_name.lower()
+        provider in {"vertex_ai", "openrouter"} and "gemini" in model_name.lower()
     )
+
+
+_SCHEMA_COMPLEXITY_PATTERNS = (
+    "too many states for serving",
+    "too many parameters with union types",
+    "constraint that has too many states",
+    "exceeds the maximum number of grammar states",
+)
+
+
+def _count_schema_unions(node: Any) -> int:
+    """Count union/nullable constructs (anyOf, oneOf, or multi-type arrays) in a JSON Schema."""
+
+    if isinstance(node, list):
+        return sum(_count_schema_unions(item) for item in node)
+    if not isinstance(node, dict):
+        return 0
+    total = 0
+    if "anyOf" in node or "oneOf" in node:
+        total += 1
+    if isinstance(node.get("type"), list) and len(node["type"]) > 1:
+        total += 1
+    for value in node.values():
+        total += _count_schema_unions(value)
+    return total
+
+
+def is_schema_complexity_error(message: str) -> bool:
+    """Return True when a provider rejects strict json_schema compilation due to schema size."""
+
+    low = message.casefold()
+    return any(pat in low for pat in _SCHEMA_COMPLEXITY_PATTERNS)
+
+
+def downgrade_complex_json_schema(body: dict[str, Any], *, model: str) -> dict[str, Any]:
+    """Return a copy of ``body`` downgraded from strict json_schema to schema-prompted JSON."""
+
+    updated = dict(body)
+    rf = updated.get("response_format")
+    if not isinstance(rf, dict) or rf.get("type") != "json_schema":
+        return updated
+    js = rf.get("json_schema")
+    schema = js.get("schema") if isinstance(js, dict) else None
+    if not isinstance(schema, dict):
+        return updated
+
+    schema_instruction = (
+        "\n\nReturn ONLY one valid JSON object that strictly conforms to this JSON Schema "
+        "(no markdown code fences, no prose):\n"
+        + json.dumps(schema, separators=(",", ":"), ensure_ascii=False)
+    )
+    messages = updated.get("messages")
+    if isinstance(messages, list):
+        new_msgs = list(messages)
+        for idx, msg in enumerate(new_msgs):
+            if (
+                isinstance(msg, dict)
+                and msg.get("role") == "system"
+                and isinstance(msg.get("content"), str)
+            ):
+                if "strictly conforms to this JSON Schema" not in msg["content"]:
+                    new_msgs[idx] = {**msg, "content": msg["content"] + schema_instruction}
+                break
+        updated["messages"] = new_msgs
+
+    resolved = resolve_provider(model)
+    use_json_object = bool(
+        resolved is not None and _is_gemini_model(resolved[0], resolved[1])
+    )
+    if use_json_object:
+        updated["response_format"] = {"type": "json_object"}
+    else:
+        updated.pop("response_format", None)
+    return updated
 
 
 def model_supports_param(model: str, param: str) -> bool:
@@ -257,6 +331,22 @@ def normalize_provider_request(
     ):
         body.pop("temperature", None)
 
+    # Anthropic enforces a hard 16-union cap and Gemini enforces a finite-state-machine
+    # state cap on strict json_schema compilation (StudyExtraction/StudyRepair have >20
+    # union definitions, ~58 expanded nullable fields). Downgrading oversized schemas up
+    # front avoids wasted 400 preflights and preserves full 2-attempt validation-repair
+    # parity across OpenAI, Anthropic, and Gemini while keeping strict json_schema for
+    # smaller schemas (e.g. claim ledger, enrichment).
+    if _is_gemini_model(model_name, provider) or _is_anthropic_model(model_name, provider):
+        rf = body.get("response_format")
+        if isinstance(rf, dict) and rf.get("type") == "json_schema":
+            js = rf.get("json_schema")
+            schema = js.get("schema") if isinstance(js, dict) else None
+            if isinstance(schema, dict) and _count_schema_unions(schema) > 15:
+                downgraded = downgrade_complex_json_schema(body, model=model)
+                body.clear()
+                body.update(downgraded)
+
 
 def extract_raw_json_content(message: object) -> object:
     """Return raw JSON text (or tool-call dict) from an OpenAI/Anthropic/Gemini message."""
@@ -291,11 +381,41 @@ def extract_raw_json_content(message: object) -> object:
                     return args
                 if isinstance(args, str) and args.strip():
                     return args
+    if isinstance(content, list):
+        return extract_message_text(content)
     return content
 
 
+def _extract_fenced_blocks(text: str) -> list[tuple[bool, str]]:
+    """Extract Markdown code blocks line-by-line without fence-parity desync.
+
+    Returns ``(is_json_tagged, body)`` pairs.
+    """
+
+    blocks: list[tuple[bool, str]] = []
+    in_fence = False
+    is_json_tag = False
+    buf: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not in_fence:
+            if stripped.startswith("```"):
+                lang = stripped[3:].strip().casefold()
+                in_fence = True
+                is_json_tag = lang in {"", "json"}
+                buf = []
+        else:
+            if stripped == "```":
+                blocks.append((is_json_tag, "\n".join(buf)))
+                in_fence = False
+                buf = []
+            else:
+                buf.append(line)
+    return blocks
+
+
 def parse_json_content(content: object) -> Any:
-    """Parse structured JSON from raw text (tolerating a single Markdown JSON fence)."""
+    """Parse structured JSON from raw text, tolerating prose preambles and Markdown fences."""
 
     if isinstance(content, dict):
         return content
@@ -315,6 +435,52 @@ def parse_json_content(content: object) -> Any:
                 return json.loads(match.group(1))
             except json.JSONDecodeError:
                 pass
+        # Schema-prompted models (e.g. Anthropic when strict json_schema exceeds
+        # union caps) often emit a short preamble sentence before a ```json fence
+        # or bare JSON object. Prefer the largest valid json/untagged fenced dict.
+        best_fenced: Any = None
+        best_fenced_rank = (-1, -1)
+        for is_json_tag, candidate in _extract_fenced_blocks(text):
+            if not is_json_tag:
+                continue
+            try:
+                parsed = json.loads(candidate)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict):
+                rank = (1, len(candidate))
+                if rank > best_fenced_rank:
+                    best_fenced = parsed
+                    best_fenced_rank = rank
+        if best_fenced is not None:
+            return best_fenced
+
+        # Bare JSON object after prose preamble: scan only top-level '{' spans
+        # and refuse to descend into an unclosed/truncated root JSON object.
+        stripped = text.lstrip()
+        if stripped.startswith("{"):
+            # Root JSON itself failed json.loads (e.g. truncated output); never
+            # step inside and return a nested child dict.
+            raise
+        decoder = json.JSONDecoder()
+        best_obj: Any = None
+        best_span = -1
+        pos = text.find("{")
+        while pos != -1:
+            try:
+                obj, end = decoder.raw_decode(text, pos)
+                if isinstance(obj, dict) and (end - pos) > best_span:
+                    best_obj = obj
+                    best_span = end - pos
+                pos = text.find("{", end)
+            except json.JSONDecodeError as exc:
+                # If the JSON object extends to the end of the text (truncation),
+                # stop rather than descending into nested child dicts.
+                if exc.pos >= len(text) - 2:
+                    break
+                pos = text.find("{", pos + 1)
+        if best_obj is not None:
+            return best_obj
         raise
 
 

@@ -12,6 +12,7 @@ import base64
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
 from collections import Counter
 from functools import lru_cache
@@ -534,7 +535,12 @@ def _docling_runtime() -> tuple[Any, Any, Any]:
     except ImportError as exc:
         raise RuntimeError("Docling is not installed; reinstall perla-extract") from exc
 
-    pipeline_options = PdfPipelineOptions()
+    artifacts_env = os.environ.get("DOCLING_ARTIFACTS_PATH", "").strip()
+    pipeline_options = (
+        PdfPipelineOptions(artifacts_path=Path(artifacts_env))
+        if artifacts_env
+        else PdfPipelineOptions()
+    )
     pipeline_options.do_table_structure = True
     pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
     pipeline_options.table_structure_options.do_cell_matching = True

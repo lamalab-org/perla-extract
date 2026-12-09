@@ -21,6 +21,40 @@ from pydantic import Field
 from .evaluation import EvaluationReport, FactScoreView
 from .models import StrictModel
 from .scoring_coverage import FACT_GROUPS, FactGroup
+from .scoring_fields import IMPORTANT_FIELDS
+
+CORE_PV_METRIC_KEYS: tuple[str, ...] = (
+    "measurement:pce",
+    "measurement:voc",
+    "measurement:jsc",
+    "measurement:ff",
+)
+
+# Canonical benchmark important-field specs: (id, label, keys, is_subfield)
+# Includes all IMPORTANT_FIELDS (merging processing:spinspeed with processing:speed)
+# plus the stability_outcomes subfield for T80 / retention tracking.
+IMPORTANT_FIELD_SPECS: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
+    *(
+        (
+            key,
+            label,
+            ("processing:spinspeed", "processing:speed")
+            if key == "processing:speed"
+            else (key,),
+            False,
+        )
+        for key, label in IMPORTANT_FIELDS.items()
+    ),
+    ("subfield:stability_outcomes", "Stability outcomes", ("stability_outcomes",), True),
+)
+_IMPORTANT_FIELD_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        k
+        for _, _, keys, is_sf in IMPORTANT_FIELD_SPECS
+        if not is_sf
+        for k in keys
+    )
+)
 
 
 class PairedMetricComparison(StrictModel):
@@ -63,7 +97,7 @@ class ErrorDecomposition(StrictModel):
 
 
 class GroupSummary(StrictModel):
-    """Micro and macro P/R/F1 for one scientific fact group across an arm."""
+    """Micro and macro P/R/F1 (with paper-level bootstrap 95% CIs) for one scientific fact group."""
 
     group: FactGroup
     predicted: int = Field(ge=0)
@@ -73,8 +107,31 @@ class GroupSummary(StrictModel):
     micro_recall: float | None = None
     micro_f1: float | None = None
     macro_precision: float | None = None
+    macro_precision_ci95_lower: float | None = None
+    macro_precision_ci95_upper: float | None = None
     macro_recall: float | None = None
+    macro_recall_ci95_lower: float | None = None
+    macro_recall_ci95_upper: float | None = None
     macro_f1: float | None = None
+    macro_f1_ci95_lower: float | None = None
+    macro_f1_ci95_upper: float | None = None
+
+
+class ImportantFieldSummary(StrictModel):
+    """Pooled strict and value-recovery P/R/F1 for one high-priority PV field."""
+
+    field_key: str
+    field_label: str
+    strict_predicted: int = Field(ge=0)
+    strict_truth: int = Field(ge=0)
+    strict_matched: int = Field(ge=0)
+    strict_precision: float | None = None
+    strict_recall: float | None = None
+    strict_f1: float | None = None
+    recovery_matched: int = Field(ge=0)
+    recovery_precision: float | None = None
+    recovery_recall: float | None = None
+    recovery_f1: float | None = None
 
 
 class ArmPaperMetrics(StrictModel):
@@ -84,17 +141,25 @@ class ArmPaperMetrics(StrictModel):
     arm_label: str
     paper_id: str
     repeat_count: int = Field(ge=1)
+    truth_fact_count: float = 0.0
+    predicted_fact_count: float = 0.0
+    extra_predictions: float = 0.0
     core_macro_f1: float | None = None
     core_micro_f1: float | None = None
     core_micro_precision: float | None = None
     core_micro_recall: float | None = None
     recovery_macro_f1: float | None = None
+    important_fields_strict_f1: float | None = None
+    important_fields_recovery_f1: float | None = None
+    pv_metrics_strict_f1: float | None = None
+    pv_metrics_recovery_f1: float | None = None
     group_f1: dict[FactGroup, float | None] = Field(default_factory=dict)
     group_precision: dict[FactGroup, float | None] = Field(default_factory=dict)
     group_recall: dict[FactGroup, float | None] = Field(default_factory=dict)
     delta_core_macro_f1: float | None = None
     cost_usd: float | None = None
     cost_tracking_complete: bool = False
+    token_tracking_complete: bool = False
     total_tokens: float | None = None
     prompt_tokens: float | None = None
     completion_tokens: float | None = None
@@ -118,12 +183,30 @@ class ArmComparisonSummary(StrictModel):
     core_micro_recall: float | None = None
     core_micro_f1: float | None = None
     recovery_macro_f1: float | None = None
+    important_fields_strict_f1: float | None = None
+    important_fields_recovery_f1: float | None = None
+    important_fields_mean_strict_f1: float | None = None
+    important_fields_strict_f1_ci95_lower: float | None = None
+    important_fields_strict_f1_ci95_upper: float | None = None
+    important_fields_mean_recovery_f1: float | None = None
+    important_fields_recovery_f1_ci95_lower: float | None = None
+    important_fields_recovery_f1_ci95_upper: float | None = None
+    pv_metrics_strict_f1: float | None = None
+    pv_metrics_recovery_f1: float | None = None
+    pv_metrics_mean_recovery_f1: float | None = None
+    pv_metrics_recovery_f1_ci95_lower: float | None = None
+    pv_metrics_recovery_f1_ci95_upper: float | None = None
     mean_cost_usd: float | None = None
     total_cost_usd: float | None = None
+    observed_mean_cost_usd: float | None = None
+    observed_total_cost_usd: float | None = None
     cost_tracking_complete: bool = False
+    token_tracking_complete: bool = False
     mean_total_tokens: float | None = None
     mean_elapsed_seconds: float | None = None
     mean_live_calls: float | None = None
+    mean_verified_rate: float | None = None
+    extra_prediction_rate: float | None = None
     cost_reduction_pct: float | None = None
     token_reduction_pct: float | None = None
     f1_retention_pct: float | None = None
@@ -132,6 +215,7 @@ class ArmComparisonSummary(StrictModel):
         "baseline", "pass", "fail", "inconclusive"
     ] = "inconclusive"
     groups: dict[FactGroup, GroupSummary]
+    important_fields: list[ImportantFieldSummary] = Field(default_factory=list)
     error_decomposition: ErrorDecomposition
     paired_deltas: list[PairedMetricComparison] = Field(default_factory=list)
 
@@ -157,6 +241,27 @@ def _mean(values: Sequence[float | None]) -> float | None:
 
 def _view_macro_f1(view: FactScoreView) -> float | None:
     return _mean([score.f1 for score in view.groups.values()])
+
+
+def _subset_view_micro_f1(
+    view: FactScoreView, keys: Sequence[str], *, include_stability_outcomes: bool = False
+) -> float | None:
+    predicted = 0
+    truth = 0
+    matched = 0
+    for key in keys:
+        score = view.fields.get(key)
+        if score is not None:
+            predicted += score.predicted
+            truth += score.truth
+            matched += score.matched
+    if include_stability_outcomes:
+        stab = view.subfields.get("stability_outcomes")
+        if stab is not None:
+            predicted += stab.predicted
+            truth += stab.truth
+            matched += stab.matched
+    return 2.0 * matched / (predicted + truth) if (predicted + truth) > 0 else None
 
 
 def _bootstrap_ci95(
@@ -253,11 +358,24 @@ def _summarize_paper_repeats(
     cost_complete = len(eff) == len(reports) and all(
         e.cost_tracking_complete and e.cost_usd is not None for e in eff
     )
+    token_complete = len(eff) == len(reports) and all(
+        e.token_tracking_complete is not False for e in eff
+    )
+    valid_token_eff = [e for e in eff if e.token_tracking_complete is not False]
+    truth_facts_avg = sum(r.core_facts.micro.truth for r in reports) / len(reports)
+    pred_facts_avg = sum(r.core_facts.micro.predicted for r in reports) / len(reports)
+    extra_preds_avg = sum(
+        max(0, r.core_facts.micro.predicted - r.core_facts.micro.matched)
+        for r in reports
+    ) / len(reports)
     return ArmPaperMetrics(
         arm_id=arm_id,
         arm_label=arm_label,
         paper_id=paper_id,
         repeat_count=len(reports),
+        truth_fact_count=truth_facts_avg,
+        predicted_fact_count=pred_facts_avg,
+        extra_predictions=extra_preds_avg,
         core_macro_f1=_mean([_view_macro_f1(r.core_facts) for r in reports]),
         core_micro_f1=_mean([r.core_facts.micro.f1 for r in reports]),
         core_micro_precision=_mean([r.core_facts.micro.precision for r in reports]),
@@ -265,15 +383,49 @@ def _summarize_paper_repeats(
         recovery_macro_f1=_mean(
             [_view_macro_f1(r.core_facts.recovery) for r in reports]
         ),
+        important_fields_strict_f1=_mean(
+            [
+                _subset_view_micro_f1(
+                    r.core_facts,
+                    _IMPORTANT_FIELD_KEYS,
+                    include_stability_outcomes=True,
+                )
+                for r in reports
+            ]
+        ),
+        important_fields_recovery_f1=_mean(
+            [
+                _subset_view_micro_f1(
+                    r.core_facts.recovery,
+                    _IMPORTANT_FIELD_KEYS,
+                    include_stability_outcomes=True,
+                )
+                for r in reports
+            ]
+        ),
+        pv_metrics_strict_f1=_mean(
+            [_subset_view_micro_f1(r.core_facts, CORE_PV_METRIC_KEYS) for r in reports]
+        ),
+        pv_metrics_recovery_f1=_mean(
+            [
+                _subset_view_micro_f1(r.core_facts.recovery, CORE_PV_METRIC_KEYS)
+                for r in reports
+            ]
+        ),
         group_f1=group_f1,
         group_precision=group_precision,
         group_recall=group_recall,
         cost_usd=_mean([e.cost_usd for e in eff]) if eff else None,
         cost_tracking_complete=cost_complete,
-        total_tokens=_mean([float(e.total_tokens) for e in eff]) if eff else None,
-        prompt_tokens=_mean([float(e.prompt_tokens) for e in eff]) if eff else None,
-        completion_tokens=_mean([float(e.completion_tokens) for e in eff])
-        if eff
+        token_tracking_complete=token_complete,
+        total_tokens=_mean([float(e.total_tokens) for e in valid_token_eff])
+        if valid_token_eff
+        else None,
+        prompt_tokens=_mean([float(e.prompt_tokens) for e in valid_token_eff])
+        if valid_token_eff
+        else None,
+        completion_tokens=_mean([float(e.completion_tokens) for e in valid_token_eff])
+        if valid_token_eff
         else None,
         elapsed_seconds=_mean([e.elapsed_seconds for e in eff]) if eff else None,
         live_calls=_mean([float(e.live_calls) for e in eff]) if eff else None,
@@ -331,10 +483,11 @@ def _error_decomposition(
         inv_k = 1.0 / len(reps)
         for rep in reps:
             cf = rep.core_facts
-            strict_paths = {m.truth_path for m in cf.matches}
-            recovery_paths = {m.truth_path for m in cf.recovery.matches}
-            n_strict = len(strict_paths)
-            n_attr_err = len(recovery_paths - strict_paths)
+            # Use exact matched-count difference so independent strict vs. recovery
+            # assignments on duplicate-value truth facts never fabricate phantom
+            # attribution-only errors (consistent_views guarantees recovery >= strict).
+            n_strict = cf.micro.matched
+            n_attr_err = max(0, cf.recovery.micro.matched - n_strict)
 
             truth_total += cf.micro.truth * inv_k
             pred_total += cf.micro.predicted * inv_k
@@ -378,11 +531,14 @@ def _group_summaries(
     reports_by_paper: Mapping[str, Sequence[EvaluationReport]],
     paper_rows: Sequence[ArmPaperMetrics],
     shared_paper_ids: Sequence[str],
+    *,
+    bootstrap_samples: int = 0,
+    seed: int = 42,
 ) -> dict[FactGroup, GroupSummary]:
-    """Pool micro counts across all repeats (weighted equally per paper)."""
+    """Pool micro counts across all repeats (weighted equally per paper) + macro 95% CIs."""
 
     result: dict[FactGroup, GroupSummary] = {}
-    for group in FACT_GROUPS:
+    for g_idx, group in enumerate(FACT_GROUPS):
         predicted_f = 0.0
         truth_f = 0.0
         matched_f = 0.0
@@ -401,6 +557,30 @@ def _group_summaries(
             if (predicted_f + truth_f) > 0
             else None
         )
+        p_vals = [
+            v
+            for v in (r.group_precision[group] for r in paper_rows)
+            if v is not None and math.isfinite(v)
+        ]
+        r_vals = [
+            v
+            for v in (r.group_recall[group] for r in paper_rows)
+            if v is not None and math.isfinite(v)
+        ]
+        f1_vals = [
+            v
+            for v in (r.group_f1[group] for r in paper_rows)
+            if v is not None and math.isfinite(v)
+        ]
+        p_lo, p_hi = _bootstrap_ci95(
+            p_vals, n_samples=bootstrap_samples, seed=seed + g_idx * 17 + 1
+        )
+        r_lo, r_hi = _bootstrap_ci95(
+            r_vals, n_samples=bootstrap_samples, seed=seed + g_idx * 17 + 2
+        )
+        f1_lo, f1_hi = _bootstrap_ci95(
+            f1_vals, n_samples=bootstrap_samples, seed=seed + g_idx * 17 + 3
+        )
         result[group] = GroupSummary(
             group=group,
             predicted=round(predicted_f),
@@ -409,11 +589,105 @@ def _group_summaries(
             micro_precision=micro_p,
             micro_recall=micro_r,
             micro_f1=micro_f1,
-            macro_precision=_mean([r.group_precision[group] for r in paper_rows]),
-            macro_recall=_mean([r.group_recall[group] for r in paper_rows]),
-            macro_f1=_mean([r.group_f1[group] for r in paper_rows]),
+            macro_precision=_mean(p_vals),
+            macro_precision_ci95_lower=p_lo,
+            macro_precision_ci95_upper=p_hi,
+            macro_recall=_mean(r_vals),
+            macro_recall_ci95_lower=r_lo,
+            macro_recall_ci95_upper=r_hi,
+            macro_f1=_mean(f1_vals),
+            macro_f1_ci95_lower=f1_lo,
+            macro_f1_ci95_upper=f1_hi,
         )
     return result
+
+
+def _important_field_summaries(
+    reports_by_paper: Mapping[str, Sequence[EvaluationReport]],
+    shared_paper_ids: Sequence[str],
+) -> tuple[
+    list[ImportantFieldSummary],
+    float | None,
+    float | None,
+    float | None,
+    float | None,
+]:
+    """Pool strict and recovery P/R/F1 for each high-priority PV field and core PV4."""
+
+    items: list[ImportantFieldSummary] = []
+    imp_s = [0.0, 0.0, 0.0]
+    imp_r = [0.0, 0.0, 0.0]
+    pv_s = [0.0, 0.0, 0.0]
+    pv_r = [0.0, 0.0, 0.0]
+
+    def _f1_ratio(pred: float, truth: float, matched: float) -> float | None:
+        return 2.0 * matched / (pred + truth) if (pred + truth) > 0 else None
+
+    for field_id, label, keys, is_subfield in IMPORTANT_FIELD_SPECS:
+        s_pred = s_truth = s_matched = 0.0
+        r_pred = r_truth = r_matched = 0.0
+        for pid in shared_paper_ids:
+            reps = reports_by_paper[pid]
+            inv_k = 1.0 / len(reps)
+            for rep in reps:
+                strict_map = (
+                    {str(k): v for k, v in rep.core_facts.subfields.items()}
+                    if is_subfield
+                    else rep.core_facts.fields
+                )
+                rec_map = (
+                    {str(k): v for k, v in rep.core_facts.recovery.subfields.items()}
+                    if is_subfield
+                    else rep.core_facts.recovery.fields
+                )
+                for key in keys:
+                    sv = strict_map.get(key)
+                    if sv is not None:
+                        s_pred += sv.predicted * inv_k
+                        s_truth += sv.truth * inv_k
+                        s_matched += sv.matched * inv_k
+                    rv = rec_map.get(key)
+                    if rv is not None:
+                        r_pred += rv.predicted * inv_k
+                        r_truth += rv.truth * inv_k
+                        r_matched += rv.matched * inv_k
+        imp_s[0] += s_pred
+        imp_s[1] += s_truth
+        imp_s[2] += s_matched
+        imp_r[0] += r_pred
+        imp_r[1] += r_truth
+        imp_r[2] += r_matched
+        if field_id in CORE_PV_METRIC_KEYS:
+            pv_s[0] += s_pred
+            pv_s[1] += s_truth
+            pv_s[2] += s_matched
+            pv_r[0] += r_pred
+            pv_r[1] += r_truth
+            pv_r[2] += r_matched
+        items.append(
+            ImportantFieldSummary(
+                field_key=field_id,
+                field_label=label,
+                strict_predicted=round(s_pred),
+                strict_truth=round(s_truth),
+                strict_matched=round(s_matched),
+                strict_precision=s_matched / s_pred if s_pred > 0 else None,
+                strict_recall=s_matched / s_truth if s_truth > 0 else None,
+                strict_f1=_f1_ratio(s_pred, s_truth, s_matched),
+                recovery_matched=round(r_matched),
+                recovery_precision=r_matched / r_pred if r_pred > 0 else None,
+                recovery_recall=r_matched / r_truth if r_truth > 0 else None,
+                recovery_f1=_f1_ratio(r_pred, r_truth, r_matched),
+            )
+        )
+
+    return (
+        items,
+        _f1_ratio(*imp_s),
+        _f1_ratio(*imp_r),
+        _f1_ratio(*pv_s),
+        _f1_ratio(*pv_r),
+    )
 
 
 def _compare_paired_series(
@@ -561,6 +835,7 @@ def compare_arms(
 
     paper_metrics_by_arm: dict[str, list[ArmPaperMetrics]] = {}
     cost_complete_by_arm: dict[str, bool] = {}
+    token_complete_by_arm: dict[str, bool] = {}
     for arm_id, papers in arm_reports.items():
         label = labels.get(arm_id, arm_id)
         rows = [
@@ -574,15 +849,26 @@ def compare_arms(
             for pid in shared_paper_ids
             for rep in papers[pid]
         )
+        token_complete_by_arm[arm_id] = all(
+            rep.run_efficiency is not None
+            and rep.run_efficiency.token_tracking_complete is not False
+            for pid in shared_paper_ids
+            for rep in papers[pid]
+        )
 
     baseline_rows = paper_metrics_by_arm[baseline_arm_id]
     baseline_by_pid = {row.paper_id: row for row in baseline_rows}
     baseline_cost_complete = cost_complete_by_arm[baseline_arm_id]
+    baseline_token_complete = token_complete_by_arm[baseline_arm_id]
     baseline_mean_f1 = _mean([r.core_macro_f1 for r in baseline_rows])
     baseline_mean_cost = (
         _mean([r.cost_usd for r in baseline_rows]) if baseline_cost_complete else None
     )
-    baseline_mean_tokens = _mean([r.total_tokens for r in baseline_rows])
+    baseline_mean_tokens = (
+        _mean([r.total_tokens for r in baseline_rows])
+        if baseline_token_complete
+        else None
+    )
 
     all_per_paper: list[ArmPaperMetrics] = []
     summaries: list[ArmComparisonSummary] = []
@@ -601,15 +887,54 @@ def compare_arms(
         )
         mean_f1 = _mean([r.core_macro_f1 for r in rows])
         arm_cost_complete = cost_complete_by_arm[arm_id]
-        mean_cost = _mean([r.cost_usd for r in rows]) if arm_cost_complete else None
-        total_cost = (
-            sum(r.cost_usd for r in rows if r.cost_usd is not None)
-            if arm_cost_complete
-            else None
+        arm_token_complete = token_complete_by_arm[arm_id]
+        # Exclude $0.00 incomplete/untracked runs so they never dilute observed cost
+        observed_costs = [
+            r.cost_usd
+            for r in rows
+            if r.cost_usd is not None and (r.cost_tracking_complete or r.cost_usd > 0.0)
+        ]
+        observed_mean_cost = _mean(observed_costs) if observed_costs else None
+        observed_total_cost = sum(observed_costs) if observed_costs else None
+        mean_cost = observed_mean_cost if arm_cost_complete else None
+        total_cost = observed_total_cost if arm_cost_complete else None
+        mean_tokens = (
+            _mean([r.total_tokens for r in rows]) if arm_token_complete else None
         )
-        mean_tokens = _mean([r.total_tokens for r in rows])
         mean_elapsed = _mean([r.elapsed_seconds for r in rows])
         mean_calls = _mean([r.live_calls for r in rows])
+
+        (
+            important_fields,
+            imp_strict_f1,
+            imp_rec_f1,
+            pv_strict_f1,
+            pv_rec_f1,
+        ) = _important_field_summaries(arm_reports[arm_id], shared_paper_ids)
+        imp_s_vals = [
+            r.important_fields_strict_f1
+            for r in rows
+            if r.important_fields_strict_f1 is not None
+        ]
+        imp_r_vals = [
+            r.important_fields_recovery_f1
+            for r in rows
+            if r.important_fields_recovery_f1 is not None
+        ]
+        pv_r_vals = [
+            r.pv_metrics_recovery_f1
+            for r in rows
+            if r.pv_metrics_recovery_f1 is not None
+        ]
+        imp_s_lo, imp_s_hi = _bootstrap_ci95(
+            imp_s_vals, n_samples=bootstrap_samples, seed=seed + arm_index * 101 + 11
+        )
+        imp_r_lo, imp_r_hi = _bootstrap_ci95(
+            imp_r_vals, n_samples=bootstrap_samples, seed=seed + arm_index * 101 + 13
+        )
+        pv_r_lo, pv_r_hi = _bootstrap_ci95(
+            pv_r_vals, n_samples=bootstrap_samples, seed=seed + arm_index * 101 + 17
+        )
 
         cost_reduction_pct = (
             (1.0 - mean_cost / baseline_mean_cost) * 100.0
@@ -642,7 +967,19 @@ def compare_arms(
         error_decomp, micro_pred, micro_truth, micro_matched = _error_decomposition(
             arm_id, arm_reports[arm_id], shared_paper_ids
         )
-        groups = _group_summaries(arm_reports[arm_id], rows, shared_paper_ids)
+        groups = _group_summaries(
+            arm_reports[arm_id],
+            rows,
+            shared_paper_ids,
+            bootstrap_samples=bootstrap_samples,
+            seed=seed + arm_index * 313,
+        )
+        mean_verified_rate = _mean([r.verified_rate for r in rows])
+        extra_prediction_rate = (
+            error_decomp.extra_predictions / error_decomp.predicted_facts
+            if error_decomp.predicted_facts > 0
+            else None
+        )
 
         paired_deltas: list[PairedMetricComparison] = []
         verdict: Literal["baseline", "pass", "fail", "inconclusive"] = (
@@ -671,6 +1008,30 @@ def compare_arms(
                     margin_macro_f1,
                 ),
                 (
+                    "important_fields_strict_f1",
+                    [r.important_fields_strict_f1 for r in baseline_rows],
+                    [r.important_fields_strict_f1 for r in rows],
+                    margin_macro_f1,
+                ),
+                (
+                    "important_fields_recovery_f1",
+                    [r.important_fields_recovery_f1 for r in baseline_rows],
+                    [r.important_fields_recovery_f1 for r in rows],
+                    margin_macro_f1,
+                ),
+                (
+                    "pv_metrics_strict_f1",
+                    [r.pv_metrics_strict_f1 for r in baseline_rows],
+                    [r.pv_metrics_strict_f1 for r in rows],
+                    margin_macro_f1,
+                ),
+                (
+                    "pv_metrics_recovery_f1",
+                    [r.pv_metrics_recovery_f1 for r in baseline_rows],
+                    [r.pv_metrics_recovery_f1 for r in rows],
+                    margin_macro_f1,
+                ),
+                (
                     "cost_usd",
                     [
                         r.cost_usd if r.cost_tracking_complete else None
@@ -681,8 +1042,14 @@ def compare_arms(
                 ),
                 (
                     "total_tokens",
-                    [r.total_tokens for r in baseline_rows],
-                    [r.total_tokens for r in rows],
+                    [
+                        r.total_tokens if r.token_tracking_complete else None
+                        for r in baseline_rows
+                    ],
+                    [
+                        r.total_tokens if r.token_tracking_complete else None
+                        for r in rows
+                    ],
                     None,
                 ),
                 (
@@ -780,17 +1147,36 @@ def compare_arms(
                 ),
                 core_micro_f1=error_decomp.strict_f1,
                 recovery_macro_f1=_mean([r.recovery_macro_f1 for r in rows]),
+                important_fields_strict_f1=imp_strict_f1,
+                important_fields_recovery_f1=imp_rec_f1,
+                important_fields_mean_strict_f1=_mean(imp_s_vals),
+                important_fields_strict_f1_ci95_lower=imp_s_lo,
+                important_fields_strict_f1_ci95_upper=imp_s_hi,
+                important_fields_mean_recovery_f1=_mean(imp_r_vals),
+                important_fields_recovery_f1_ci95_lower=imp_r_lo,
+                important_fields_recovery_f1_ci95_upper=imp_r_hi,
+                pv_metrics_strict_f1=pv_strict_f1,
+                pv_metrics_recovery_f1=pv_rec_f1,
+                pv_metrics_mean_recovery_f1=_mean(pv_r_vals),
+                pv_metrics_recovery_f1_ci95_lower=pv_r_lo,
+                pv_metrics_recovery_f1_ci95_upper=pv_r_hi,
                 mean_cost_usd=mean_cost,
                 total_cost_usd=total_cost,
+                observed_mean_cost_usd=observed_mean_cost,
+                observed_total_cost_usd=observed_total_cost,
                 cost_tracking_complete=arm_cost_complete,
+                token_tracking_complete=arm_token_complete,
                 mean_total_tokens=mean_tokens,
                 mean_elapsed_seconds=mean_elapsed,
                 mean_live_calls=mean_calls,
+                mean_verified_rate=mean_verified_rate,
+                extra_prediction_rate=extra_prediction_rate,
                 cost_reduction_pct=cost_reduction_pct,
                 token_reduction_pct=token_reduction_pct,
                 f1_retention_pct=f1_retention_pct,
                 non_inferiority_verdict=verdict,
                 groups=groups,
+                important_fields=important_fields,
                 error_decomposition=error_decomp,
                 paired_deltas=paired_deltas,
             )
@@ -884,12 +1270,30 @@ def export_source_data(
                 "core_micro_recall": arm.core_micro_recall,
                 "core_micro_f1": arm.core_micro_f1,
                 "recovery_macro_f1": arm.recovery_macro_f1,
+                "important_fields_strict_f1": arm.important_fields_strict_f1,
+                "important_fields_recovery_f1": arm.important_fields_recovery_f1,
+                "important_fields_mean_strict_f1": arm.important_fields_mean_strict_f1,
+                "important_fields_strict_f1_ci95_lower": arm.important_fields_strict_f1_ci95_lower,
+                "important_fields_strict_f1_ci95_upper": arm.important_fields_strict_f1_ci95_upper,
+                "important_fields_mean_recovery_f1": arm.important_fields_mean_recovery_f1,
+                "important_fields_recovery_f1_ci95_lower": arm.important_fields_recovery_f1_ci95_lower,
+                "important_fields_recovery_f1_ci95_upper": arm.important_fields_recovery_f1_ci95_upper,
+                "pv_metrics_strict_f1": arm.pv_metrics_strict_f1,
+                "pv_metrics_recovery_f1": arm.pv_metrics_recovery_f1,
+                "pv_metrics_mean_recovery_f1": arm.pv_metrics_mean_recovery_f1,
+                "pv_metrics_recovery_f1_ci95_lower": arm.pv_metrics_recovery_f1_ci95_lower,
+                "pv_metrics_recovery_f1_ci95_upper": arm.pv_metrics_recovery_f1_ci95_upper,
                 "mean_cost_usd": arm.mean_cost_usd,
                 "total_cost_usd": arm.total_cost_usd,
+                "observed_mean_cost_usd": arm.observed_mean_cost_usd,
+                "observed_total_cost_usd": arm.observed_total_cost_usd,
                 "cost_tracking_complete": arm.cost_tracking_complete,
+                "token_tracking_complete": arm.token_tracking_complete,
                 "mean_total_tokens": arm.mean_total_tokens,
                 "mean_elapsed_seconds": arm.mean_elapsed_seconds,
                 "mean_live_calls": arm.mean_live_calls,
+                "mean_verified_rate": arm.mean_verified_rate,
+                "extra_prediction_rate": arm.extra_prediction_rate,
                 "cost_reduction_pct": arm.cost_reduction_pct,
                 "token_reduction_pct": arm.token_reduction_pct,
                 "f1_retention_pct": arm.f1_retention_pct,
@@ -919,8 +1323,14 @@ def export_source_data(
                     "micro_recall": g.micro_recall,
                     "micro_f1": g.micro_f1,
                     "macro_precision": g.macro_precision,
+                    "macro_precision_ci95_lower": g.macro_precision_ci95_lower,
+                    "macro_precision_ci95_upper": g.macro_precision_ci95_upper,
                     "macro_recall": g.macro_recall,
+                    "macro_recall_ci95_lower": g.macro_recall_ci95_lower,
+                    "macro_recall_ci95_upper": g.macro_recall_ci95_upper,
                     "macro_f1": g.macro_f1,
+                    "macro_f1_ci95_lower": g.macro_f1_ci95_lower,
+                    "macro_f1_ci95_upper": g.macro_f1_ci95_upper,
                 }
             )
     written["group_radar_metrics"] = _write_csv(
@@ -935,10 +1345,17 @@ def export_source_data(
             "arm_label": row.arm_label,
             "paper_id": row.paper_id,
             "repeat_count": row.repeat_count,
+            "truth_fact_count": row.truth_fact_count,
+            "predicted_fact_count": row.predicted_fact_count,
+            "extra_predictions": row.extra_predictions,
             "core_macro_f1": row.core_macro_f1,
             "delta_core_macro_f1": row.delta_core_macro_f1,
             "core_micro_f1": row.core_micro_f1,
             "recovery_macro_f1": row.recovery_macro_f1,
+            "important_fields_strict_f1": row.important_fields_strict_f1,
+            "important_fields_recovery_f1": row.important_fields_recovery_f1,
+            "pv_metrics_strict_f1": row.pv_metrics_strict_f1,
+            "pv_metrics_recovery_f1": row.pv_metrics_recovery_f1,
             "cost_usd": row.cost_usd,
             "total_tokens": row.total_tokens,
             "elapsed_seconds": row.elapsed_seconds,
@@ -986,5 +1403,22 @@ def export_source_data(
     written["error_decomposition"] = _write_csv(
         root / "error_decomposition.csv", list(error_rows[0].keys()), error_rows
     )
+
+    # 6. Per-important-field strict & recovery metrics (PCE, Voc, Jsc, FF, stack, area, ...)
+    imp_rows = []
+    for arm in report.arms:
+        for item in arm.important_fields:
+            imp_rows.append(
+                {
+                    "arm_id": arm.arm_id,
+                    "arm_label": arm.arm_label,
+                    "is_baseline": arm.is_baseline,
+                    **item.model_dump(),
+                }
+            )
+    if imp_rows:
+        written["important_field_scores"] = _write_csv(
+            root / "important_field_scores.csv", list(imp_rows[0].keys()), imp_rows
+        )
 
     return written
