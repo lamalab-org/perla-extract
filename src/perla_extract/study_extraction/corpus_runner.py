@@ -38,7 +38,7 @@ from .cli import _load_env
 from .configuration import ExtractionConfig, resolve_config
 from .corpus_store import CorpusCircuitBreaker, CorpusStore, PaperRow, classify_error
 from .logging import configure_logging, logger
-from .preflight import scan_corpus
+from .preflight import load_doi_set, scan_corpus
 from .source import parse_documents
 from .workflow import run_extraction
 
@@ -1125,8 +1125,11 @@ def main() -> None:
 @main.command("preflight")
 @click.option(
     "--pdf-root",
+    "pdf_roots",
     type=click.Path(path_type=Path, exists=True, file_okay=False),
     required=True,
+    multiple=True,
+    help="Corpus PDF directory (repeat to scan and merge across multiple directories).",
 )
 @click.option(
     "--db", "db_path", type=click.Path(path_type=Path, dir_okay=False), required=True
@@ -1134,25 +1137,43 @@ def main() -> None:
 @click.option(
     "--merged-si-dir", type=click.Path(path_type=Path, file_okay=False), default=None
 )
+@click.option(
+    "--include-dois-file",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    default=None,
+    help="Optional TXT/CSV file of DOIs to include exclusively.",
+)
+@click.option(
+    "--exclude-dois-file",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    default=None,
+    help="Optional TXT/CSV file of DOIs to exclude (e.g. non-perovskite papers).",
+)
 @click.option("--require-si/--allow-main-only", default=False)
 @click.option("--verify-si-content/--no-verify-si-content", default=True)
 @click.option("--log-level", default="INFO")
 def cmd_preflight(
-    pdf_root: Path,
+    pdf_roots: tuple[Path, ...],
     db_path: Path,
     merged_si_dir: Path | None,
+    include_dois_file: Path | None,
+    exclude_dois_file: Path | None,
     require_si: bool,
     verify_si_content: bool,
     log_level: str,
 ) -> None:
-    """Verify PDF readability, content-match Main <-> SI, deduplicate, and populate SQLite."""
+    """Verify PDF/DOCX readability, content-match Main <-> SI, deduplicate, and populate SQLite."""
     configure_logging(level=log_level)
     si_dir = merged_si_dir or (db_path.parent / "merged_supplements")
+    inc = load_doi_set(include_dois_file) if include_dois_file else None
+    exc = load_doi_set(exclude_dois_file) if exclude_dois_file else None
     records = scan_corpus(
-        pdf_root,
+        list(pdf_roots),
         merged_si_dir=si_dir,
         require_supplement=require_si,
         verify_si_content=verify_si_content,
+        include_dois=inc,
+        exclude_dois=exc,
     )
     store = CorpusStore(db_path)
     counts = store.upsert_preflight(records)
