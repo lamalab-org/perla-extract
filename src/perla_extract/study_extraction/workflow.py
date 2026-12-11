@@ -333,6 +333,8 @@ def run_extraction(
     try:
         report = _run_extraction(config, journal, state, on_cache_miss=on_cache_miss)
     except BaseException as error:
+        if getattr(error, "_skip_failure_report", False):
+            raise
         client = state.client
         calls = client.calls if client is not None else []
         report = {

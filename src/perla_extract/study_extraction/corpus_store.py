@@ -1,16 +1,19 @@
 """SQLite WAL corpus registry, job state machine, and provider circuit breaker.
 
 Designed for 1,000-50,000+ paper extraction runs with safe concurrent access across
-workers, deterministic sharding, OpenAI Batch API wave tracking, and automatic pause
-on credit exhaustion or authentication failure.
+workers, stable hash-based sharding, OpenAI Batch API wave tracking, idempotent
+transactional cost accounting, and automatic pause on credit exhaustion or auth failure.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,6 +59,8 @@ CREATE TABLE IF NOT EXISTS batches (
     batch_id TEXT PRIMARY KEY,
     wave INTEGER NOT NULL,
     tier TEXT NOT NULL,
+    shard_index INTEGER NOT NULL DEFAULT 0,
+    shard_count INTEGER NOT NULL DEFAULT 1,
     model TEXT NOT NULL,
     jsonl_path TEXT NOT NULL,
     input_file_id TEXT,
@@ -79,15 +84,29 @@ CREATE TABLE IF NOT EXISTS batch_items (
     stage TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'queued',
     error TEXT,
+    cost_usd REAL NOT NULL DEFAULT 0.0,
+    cost_recorded INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (batch_id, custom_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_batch_items_paper ON batch_items(paper_id);
 """
 
+_PRESERVED_PREFLIGHT_STATUSES = frozenset(
+    {"verified", "escalated", "parsed", "needs_escalation"}
+)
+
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def paper_shard(paper_id: str, shard_count: int) -> int:
+    """Stable hash-based shard assignment invariant to corpus additions or completions."""
+    if shard_count <= 1:
+        return 0
+    digest = hashlib.sha256(paper_id.encode("utf-8")).hexdigest()[:16]
+    return int(digest, 16) % shard_count
 
 
 def classify_error(exc: BaseException | str) -> str:
@@ -102,6 +121,7 @@ def classify_error(exc: BaseException | str) -> str:
             "payment required",
             "status_code=402",
             "error code: 402",
+            "http 402",
             "exceeded your current quota",
         )
     ):
@@ -114,7 +134,9 @@ def classify_error(exc: BaseException | str) -> str:
             "incorrect api key",
             "status_code=401",
             "error code: 401",
+            "http 401",
             "unauthorized",
+            "missing credential environment variable",
         )
     ):
         return "circuit_breaker_auth"
@@ -171,9 +193,7 @@ class CorpusCircuitBreaker:
             elif err_class == "retryable_rate_limit":
                 self._consecutive_rate_limits += 1
                 if self._consecutive_rate_limits >= self._max_consecutive_rate_limits:
-                    self._tripped_reason = (
-                        f"sustained rate limiting ({self._consecutive_rate_limits} consecutive 429s)"
-                    )
+                    self._tripped_reason = f"sustained rate limiting ({self._consecutive_rate_limits} consecutive 429s)"
             else:
                 self._consecutive_rate_limits = 0
         return err_class
@@ -205,38 +225,75 @@ class CorpusStore:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.executescript(SCHEMA_SQL)
+            self._migrate_schema(conn)
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _migrate_schema(conn: sqlite3.Connection) -> None:
+        batch_cols = {
+            r["name"] for r in conn.execute("PRAGMA table_info(batches)").fetchall()
+        }
+        if "shard_index" not in batch_cols:
+            conn.execute(
+                "ALTER TABLE batches ADD COLUMN shard_index INTEGER NOT NULL DEFAULT 0"
+            )
+        if "shard_count" not in batch_cols:
+            conn.execute(
+                "ALTER TABLE batches ADD COLUMN shard_count INTEGER NOT NULL DEFAULT 1"
+            )
+        item_cols = {
+            r["name"] for r in conn.execute("PRAGMA table_info(batch_items)").fetchall()
+        }
+        if "cost_usd" not in item_cols:
+            conn.execute(
+                "ALTER TABLE batch_items ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0.0"
+            )
+        if "cost_recorded" not in item_cols:
+            conn.execute(
+                "ALTER TABLE batch_items ADD COLUMN cost_recorded INTEGER NOT NULL DEFAULT 0"
+            )
 
     def upsert_preflight(self, records: list[PreflightRecord]) -> dict[str, int]:
-        """Insert or update pre-flight records without overwriting already-verified papers."""
+        """Insert or update pre-flight records without clobbering progressed papers."""
         now = _utcnow()
         counts: Counter[str] = Counter()
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connection() as conn:
             for rec in records:
                 existing = conn.execute(
                     "SELECT status FROM papers WHERE paper_id = ?", (rec.paper_id,)
                 ).fetchone()
-                if existing and existing["status"] in {"verified", "escalated", "parsed"}:
-                    counts["preserved_existing"] += 1
-                    continue
-                status = (
-                    "pending"
-                    if rec.status == "preflight_ok"
-                    else rec.status
-                )
+                if existing:
+                    if existing["status"] in _PRESERVED_PREFLIGHT_STATUSES:
+                        counts["preserved_existing"] += 1
+                        continue
+                    # Never let a duplicate_skipped record overwrite a pending/non-duplicate row
+                    if (
+                        rec.status == "duplicate_skipped"
+                        and existing["status"] != "duplicate_skipped"
+                    ):
+                        counts["preserved_existing"] += 1
+                        continue
+                status = "pending" if rec.status == "preflight_ok" else rec.status
                 conn.execute(
                     """
                     INSERT INTO papers (
                         paper_id, doi, main_pdf, main_sha256, supplement_pdf, supplement_sha256,
                         si_match_status, si_match_score, title_fingerprint, publisher, status,
-                        last_error, duplicate_of, warnings_json, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        tier, last_error, duplicate_of, warnings_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'primary', ?, ?, ?, ?)
                     ON CONFLICT(paper_id) DO UPDATE SET
                         doi=excluded.doi,
                         main_pdf=excluded.main_pdf,
@@ -248,6 +305,7 @@ class CorpusStore:
                         title_fingerprint=excluded.title_fingerprint,
                         publisher=excluded.publisher,
                         status=excluded.status,
+                        tier='primary',
                         last_error=excluded.last_error,
                         duplicate_of=excluded.duplicate_of,
                         warnings_json=excluded.warnings_json,
@@ -258,7 +316,9 @@ class CorpusStore:
                         rec.doi,
                         str(rec.main_pdf),
                         rec.main_sha256,
-                        str(rec.merged_supplement_pdf) if rec.merged_supplement_pdf else None,
+                        str(rec.merged_supplement_pdf)
+                        if rec.merged_supplement_pdf
+                        else None,
                         rec.supplement_sha256,
                         rec.si_match_status,
                         rec.si_match_score,
@@ -283,6 +343,10 @@ class CorpusStore:
         shard_count: int = 1,
         limit: int | None = None,
     ) -> list[PaperRow]:
+        if shard_count < 1 or not (0 <= shard_index < shard_count):
+            raise ValueError(
+                f"Invalid shard configuration: shard_index={shard_index}, shard_count={shard_count}"
+            )
         placeholders = ",".join("?" for _ in statuses)
         params: list[Any] = list(statuses)
         sql = f"SELECT * FROM papers WHERE status IN ({placeholders})"
@@ -290,9 +354,13 @@ class CorpusStore:
             sql += " AND tier = ?"
             params.append(tier)
         sql += " ORDER BY paper_id"
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connection() as conn:
             rows = conn.execute(sql, params).fetchall()
-        selected = rows[shard_index::shard_count]
+        selected = [
+            r
+            for r in rows
+            if paper_shard(str(r["paper_id"]), shard_count) == shard_index
+        ]
         if limit is not None:
             selected = selected[:limit]
         return [
@@ -301,7 +369,9 @@ class CorpusStore:
                 doi=r["doi"],
                 main_pdf=Path(r["main_pdf"]),
                 main_sha256=r["main_sha256"],
-                supplement_pdf=Path(r["supplement_pdf"]) if r["supplement_pdf"] else None,
+                supplement_pdf=Path(r["supplement_pdf"])
+                if r["supplement_pdf"]
+                else None,
                 supplement_sha256=r["supplement_sha256"],
                 si_match_status=r["si_match_status"],
                 publisher=r["publisher"],
@@ -320,7 +390,7 @@ class CorpusStore:
         self,
         paper_id: str,
         *,
-        status: str,
+        status: str | None = None,
         tier: str | None = None,
         add_cost_usd: float = 0.0,
         increment_attempt: bool = False,
@@ -329,38 +399,85 @@ class CorpusStore:
         error_class: str | None = None,
         last_error: str | None = None,
         run_dir: Path | None = None,
+        clear_error: bool = False,
     ) -> None:
         now = _utcnow()
-        with self._lock, self._connect() as conn:
-            conn.execute(
+        set_error = clear_error or error_class is not None or last_error is not None
+        with self._lock, self._connection() as conn:
+            if set_error:
+                conn.execute(
+                    """
+                    UPDATE papers SET
+                        status = COALESCE(?, status),
+                        tier = COALESCE(?, tier),
+                        cost_usd = cost_usd + ?,
+                        attempt_count = attempt_count + ?,
+                        validation_issues = COALESCE(?, validation_issues),
+                        physics_max_err_pp = COALESCE(?, physics_max_err_pp),
+                        error_class = ?,
+                        last_error = ?,
+                        run_dir = COALESCE(?, run_dir),
+                        updated_at = ?
+                    WHERE paper_id = ?
+                    """,
+                    (
+                        status,
+                        tier,
+                        float(add_cost_usd),
+                        1 if increment_attempt else 0,
+                        validation_issues,
+                        physics_max_err_pp,
+                        error_class,
+                        last_error,
+                        str(run_dir) if run_dir else None,
+                        now,
+                        paper_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE papers SET
+                        status = COALESCE(?, status),
+                        tier = COALESCE(?, tier),
+                        cost_usd = cost_usd + ?,
+                        attempt_count = attempt_count + ?,
+                        validation_issues = COALESCE(?, validation_issues),
+                        physics_max_err_pp = COALESCE(?, physics_max_err_pp),
+                        run_dir = COALESCE(?, run_dir),
+                        updated_at = ?
+                    WHERE paper_id = ?
+                    """,
+                    (
+                        status,
+                        tier,
+                        float(add_cost_usd),
+                        1 if increment_attempt else 0,
+                        validation_issues,
+                        physics_max_err_pp,
+                        str(run_dir) if run_dir else None,
+                        now,
+                        paper_id,
+                    ),
+                )
+
+    def next_wave(
+        self,
+        *,
+        tier: str,
+        shard_index: int = 0,
+        shard_count: int = 1,
+    ) -> int:
+        with self._lock, self._connection() as conn:
+            row = conn.execute(
                 """
-                UPDATE papers SET
-                    status = ?,
-                    tier = COALESCE(?, tier),
-                    cost_usd = cost_usd + ?,
-                    attempt_count = attempt_count + ?,
-                    validation_issues = COALESCE(?, validation_issues),
-                    physics_max_err_pp = COALESCE(?, physics_max_err_pp),
-                    error_class = ?,
-                    last_error = ?,
-                    run_dir = COALESCE(?, run_dir),
-                    updated_at = ?
-                WHERE paper_id = ?
+                SELECT COALESCE(MAX(wave), 0) AS max_wave
+                FROM batches
+                WHERE tier = ? AND shard_index = ? AND shard_count = ?
                 """,
-                (
-                    status,
-                    tier,
-                    float(add_cost_usd),
-                    1 if increment_attempt else 0,
-                    validation_issues,
-                    physics_max_err_pp,
-                    error_class,
-                    last_error,
-                    str(run_dir) if run_dir else None,
-                    now,
-                    paper_id,
-                ),
-            )
+                (tier, shard_index, shard_count),
+            ).fetchone()
+        return int(row["max_wave"]) + 1 if row else 1
 
     def register_batch(
         self,
@@ -372,23 +489,39 @@ class CorpusStore:
         jsonl_path: Path,
         input_file_id: str | None,
         items: list[dict[str, str]],
+        shard_index: int = 0,
+        shard_count: int = 1,
     ) -> None:
         now = _utcnow()
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connection() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO batches (
-                    batch_id, wave, tier, model, jsonl_path, input_file_id,
-                    status, request_count, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?)
+                    batch_id, wave, tier, shard_index, shard_count, model,
+                    jsonl_path, input_file_id, status, request_count,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?)
                 """,
-                (batch_id, wave, tier, model, str(jsonl_path), input_file_id, len(items), now, now),
+                (
+                    batch_id,
+                    wave,
+                    tier,
+                    shard_index,
+                    shard_count,
+                    model,
+                    str(jsonl_path),
+                    input_file_id,
+                    len(items),
+                    now,
+                    now,
+                ),
             )
             conn.executemany(
                 """
                 INSERT OR REPLACE INTO batch_items (
-                    batch_id, custom_id, paper_id, cache_key, cache_path, slug, stage, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')
+                    batch_id, custom_id, paper_id, cache_key, cache_path,
+                    slug, stage, status, cost_usd, cost_recorded
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0.0, 0)
                 """,
                 [
                     (
@@ -414,7 +547,7 @@ class CorpusStore:
         completed_count: int = 0,
         failed_count: int = 0,
     ) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connection() as conn:
             conn.execute(
                 """
                 UPDATE batches SET
@@ -426,37 +559,149 @@ class CorpusStore:
                     updated_at = ?
                 WHERE batch_id = ?
                 """,
-                (status, output_file_id, error_file_id, completed_count, failed_count, _utcnow(), batch_id),
+                (
+                    status,
+                    output_file_id,
+                    error_file_id,
+                    completed_count,
+                    failed_count,
+                    _utcnow(),
+                    batch_id,
+                ),
             )
 
-    def active_batches(self) -> list[dict[str, Any]]:
-        with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM batches WHERE status NOT IN ('hydrated', 'failed', 'expired', 'cancelled') ORDER BY created_at"
-            ).fetchall()
+    def record_batch_hydration(
+        self,
+        batch_id: str,
+        *,
+        item_updates: list[tuple[str, str, str | None, float]],
+        batch_status: str,
+        output_file_id: str | None,
+        error_file_id: str | None,
+        completed_count: int,
+        failed_count: int,
+    ) -> float:
+        """Atomically record batch item statuses and idempotent per-paper spend.
+
+        Never mutates ``papers.status`` or ``papers.tier``, preserving escalation state.
+        """
+        now = _utcnow()
+        added_cost_total = 0.0
+        with self._lock, self._connection() as conn:
+            cost_by_paper: dict[str, float] = {}
+            for custom_id, item_status, item_error, item_cost in item_updates:
+                existing = conn.execute(
+                    "SELECT paper_id, cost_recorded FROM batch_items WHERE batch_id = ? AND custom_id = ?",
+                    (batch_id, custom_id),
+                ).fetchone()
+                if existing is None:
+                    continue
+                should_add_cost = (
+                    int(existing["cost_recorded"]) == 0 and item_cost > 0.0
+                )
+                conn.execute(
+                    """
+                    UPDATE batch_items
+                    SET status = ?,
+                        error = ?,
+                        cost_usd = CASE WHEN cost_recorded = 0 THEN ? ELSE cost_usd END,
+                        cost_recorded = CASE WHEN ? THEN 1 ELSE cost_recorded END
+                    WHERE batch_id = ? AND custom_id = ?
+                    """,
+                    (
+                        item_status,
+                        item_error,
+                        float(item_cost),
+                        1 if should_add_cost else 0,
+                        batch_id,
+                        custom_id,
+                    ),
+                )
+                if should_add_cost:
+                    pid = str(existing["paper_id"])
+                    cost_by_paper[pid] = cost_by_paper.get(pid, 0.0) + float(item_cost)
+                    added_cost_total += float(item_cost)
+
+            for pid, delta in cost_by_paper.items():
+                conn.execute(
+                    "UPDATE papers SET cost_usd = cost_usd + ?, updated_at = ? WHERE paper_id = ?",
+                    (delta, now, pid),
+                )
+
+            conn.execute(
+                """
+                UPDATE batches SET
+                    status = ?,
+                    output_file_id = COALESCE(?, output_file_id),
+                    error_file_id = COALESCE(?, error_file_id),
+                    completed_count = ?,
+                    failed_count = ?,
+                    updated_at = ?
+                WHERE batch_id = ?
+                """,
+                (
+                    batch_status,
+                    output_file_id,
+                    error_file_id,
+                    completed_count,
+                    failed_count,
+                    now,
+                    batch_id,
+                ),
+            )
+        return added_cost_total
+
+    def active_batches(
+        self,
+        *,
+        tier: str | None = None,
+        shard_index: int | None = None,
+        shard_count: int | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT * FROM batches "
+            "WHERE status NOT IN ('hydrated', 'failed', 'expired', 'cancelled')"
+        )
+        params: list[Any] = []
+        if tier is not None:
+            sql += " AND tier = ?"
+            params.append(tier)
+        if shard_index is not None:
+            sql += " AND shard_index = ?"
+            params.append(shard_index)
+        if shard_count is not None:
+            sql += " AND shard_count = ?"
+            params.append(shard_count)
+        sql += " ORDER BY created_at"
+        with self._lock, self._connection() as conn:
+            rows = conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
     def batch_items(self, batch_id: str) -> dict[str, dict[str, Any]]:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM batch_items WHERE batch_id = ?", (batch_id,)
             ).fetchall()
         return {r["custom_id"]: dict(r) for r in rows}
 
-    def mark_batch_item(self, batch_id: str, custom_id: str, status: str, error: str | None = None) -> None:
-        with self._lock, self._connect() as conn:
+    def mark_batch_item(
+        self, batch_id: str, custom_id: str, status: str, error: str | None = None
+    ) -> None:
+        with self._lock, self._connection() as conn:
             conn.execute(
                 "UPDATE batch_items SET status = ?, error = ? WHERE batch_id = ? AND custom_id = ?",
                 (status, error, batch_id, custom_id),
             )
 
     def total_cost_usd(self) -> float:
-        with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT COALESCE(SUM(cost_usd), 0.0) AS tot FROM papers").fetchone()
+        with self._lock, self._connection() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0.0) AS tot FROM papers"
+            ).fetchone()
         return float(row["tot"]) if row else 0.0
 
     def summary(self) -> dict[str, Any]:
-        with self._lock, self._connect() as conn:
+        with self._lock, self._connection() as conn:
             by_status = {
                 r["status"]: int(r["cnt"])
                 for r in conn.execute(

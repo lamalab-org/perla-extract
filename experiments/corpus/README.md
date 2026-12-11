@@ -20,8 +20,8 @@ perla-corpus preflight \
 ```
 
 ### 2. Isolated Docling parsing pool (CPU/GPU node, `$0` API spend)
-Runs Docling in a `ProcessPoolExecutor` with a hard per-PDF timeout so pathological PDFs
-are quarantined cleanly without crashing LLM workers:
+Runs Docling in killable spawned subprocesses with a hard per-PDF timeout so pathological
+or OOM PDFs are terminated and quarantined cleanly without affecting healthy papers or LLM workers:
 
 ```bash
 perla-corpus parse \
