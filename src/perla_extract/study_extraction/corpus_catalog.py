@@ -160,7 +160,15 @@ def fetch_openalex_perovskite_catalog(
     cache_jsonl: Path | None = None,
     timeout_seconds: float = 30.0,
 ) -> dict[str, dict[str, Any]]:
-    """Fetch perovskite solar cell works from OpenAlex via cursor pagination."""
+    """Fetch perovskite solar cell works from OpenAlex.
+
+    Uses cursor pagination when ``api_key`` (or ``OPENALEX_API_KEY``) is supplied, and
+    automatically uses year-windowed ``page=1..50`` pagination when running without an
+    OpenAlex API key (OpenAlex's documented unauthenticated pagination mode).
+    """
+    import os
+    from datetime import date
+
     if (
         cache_jsonl is not None
         and cache_jsonl.is_file()
@@ -182,104 +190,155 @@ def fetch_openalex_perovskite_catalog(
             )
             return cached
 
-    filter_parts = [
-        OPENALEX_DEFAULT_SEARCH,
-        "type:article",
-        "has_doi:true",
-        f"from_publication_date:{from_date}",
-    ]
-    if to_date:
-        filter_parts.append(f"to_publication_date:{to_date}")
-    filter_expr = ",".join(filter_parts)
-
+    resolved_key = api_key or os.environ.get("OPENALEX_API_KEY", "").strip() or None
     headers = {
         "User-Agent": (
             f"perla-extract/0.1 (mailto:{email})" if email else "perla-extract/0.1"
         )
     }
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    if resolved_key:
+        headers["Authorization"] = f"Bearer {resolved_key}"
+
+    def _get_json(params: dict[str, str], label: str) -> dict[str, Any]:
+        if email:
+            params["mailto"] = email
+        if resolved_key:
+            params["api_key"] = resolved_key
+        url = f"{OPENALEX_WORKS_URL}?{urllib.parse.urlencode(params)}"
+        for attempt in range(5):
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                    return dict(json.loads(resp.read().decode("utf-8")))
+            except urllib.error.HTTPError as exc:
+                if exc.code in (400, 401, 403, 404):
+                    raise
+                if attempt == 4:
+                    raise
+                delay = 2.0 * (2**attempt)
+                logger.warning(
+                    "OpenAlex {} HTTP {}; retrying in {:.0f}s", label, exc.code, delay
+                )
+                time.sleep(delay)
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                if attempt == 4:
+                    raise
+                delay = 2.0 * (2**attempt)
+                logger.warning(
+                    "OpenAlex {} error ({}); retrying in {:.0f}s", label, exc, delay
+                )
+                time.sleep(delay)
+        raise RuntimeError(f"OpenAlex request failed for {label}")
 
     by_doi: dict[str, dict[str, Any]] = {}
-    cursor: str | None = "*"
-    seen_cursors: set[str] = set()
-    page = 0
-
     tmp_cache = cache_jsonl.with_suffix(".tmp.jsonl") if cache_jsonl else None
     if tmp_cache is not None:
         tmp_cache.parent.mkdir(parents=True, exist_ok=True)
     out_fh = tmp_cache.open("w", encoding="utf-8") if tmp_cache else None
 
+    def _ingest_results(results: list[Any]) -> None:
+        for work in results:
+            if not isinstance(work, dict):
+                continue
+            parsed = _parse_openalex_work(work)
+            if parsed is None:
+                continue
+            doi = parsed["doi"]
+            if doi not in by_doi:
+                by_doi[doi] = parsed
+                if out_fh is not None:
+                    out_fh.write(json.dumps(parsed, ensure_ascii=False) + "\n")
+
     try:
-        while cursor:
-            if cursor in seen_cursors:
-                break
-            seen_cursors.add(cursor)
-            page += 1
-            if max_pages is not None and page > max_pages:
-                break
-
-            params: dict[str, str] = {
-                "filter": filter_expr,
-                "select": OPENALEX_CATALOG_FIELDS,
-                "per-page": str(per_page),
-                "cursor": cursor,
-            }
-            if email:
-                params["mailto"] = email
-            url = f"{OPENALEX_WORKS_URL}?{urllib.parse.urlencode(params)}"
-
-            payload: dict[str, Any] | None = None
-            for attempt in range(5):
-                try:
-                    req = urllib.request.Request(url, headers=headers)
-                    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-                        payload = json.loads(resp.read().decode("utf-8"))
+        if resolved_key:
+            filter_parts = [
+                OPENALEX_DEFAULT_SEARCH,
+                "type:article",
+                "has_doi:true",
+                f"from_publication_date:{from_date}",
+            ]
+            if to_date:
+                filter_parts.append(f"to_publication_date:{to_date}")
+            filter_expr = ",".join(filter_parts)
+            cursor: str | None = "*"
+            seen_cursors: set[str] = set()
+            page = 0
+            while cursor and cursor not in seen_cursors:
+                seen_cursors.add(cursor)
+                page += 1
+                if max_pages is not None and page > max_pages:
                     break
-                except (
-                    urllib.error.HTTPError,
-                    urllib.error.URLError,
-                    TimeoutError,
-                    OSError,
-                ) as exc:
-                    if attempt == 4:
-                        raise
-                    delay = 2.0 * (2**attempt)
-                    logger.warning(
-                        "OpenAlex page {} error ({}); retrying in {:.0f}s",
-                        page,
-                        exc,
-                        delay,
-                    )
-                    time.sleep(delay)
-
-            assert payload is not None
-            results = payload.get("results") or []
-            meta = payload.get("meta") or {}
-            if not results:
-                break
-
-            for work in results:
-                if not isinstance(work, dict):
-                    continue
-                parsed = _parse_openalex_work(work)
-                if parsed is None:
-                    continue
-                doi = parsed["doi"]
-                if doi not in by_doi:
-                    by_doi[doi] = parsed
-                    if out_fh is not None:
-                        out_fh.write(json.dumps(parsed, ensure_ascii=False) + "\n")
-
-            if page == 1 or page % 25 == 0:
-                logger.info(
-                    "OpenAlex page {}: collected {} / {} unique works",
-                    page,
-                    len(by_doi),
-                    meta.get("count", "?"),
+                payload = _get_json(
+                    {
+                        "filter": filter_expr,
+                        "select": OPENALEX_CATALOG_FIELDS,
+                        "per-page": str(per_page),
+                        "cursor": cursor,
+                    },
+                    f"cursor page {page}",
                 )
-            next_cursor = meta.get("next_cursor")
-            cursor = str(next_cursor) if next_cursor else None
+                results = payload.get("results") or []
+                meta = payload.get("meta") or {}
+                if not results:
+                    break
+                _ingest_results(results)
+                if page == 1 or page % 25 == 0:
+                    logger.info(
+                        "OpenAlex page {}: collected {} / {} unique works",
+                        page,
+                        len(by_doi),
+                        meta.get("count", "?"),
+                    )
+                next_cursor = meta.get("next_cursor")
+                cursor = str(next_cursor) if next_cursor else None
+        else:
+            start_year = int(from_date[:4])
+            end_year = int(to_date[:4]) if to_date else date.today().year + 1
+            total_pages_fetched = 0
+            for yr in range(start_year, end_year + 1):
+                yr_from = from_date if yr == start_year else f"{yr}-01-01"
+                yr_to = to_date if (to_date and yr == end_year) else f"{yr}-12-31"
+                filter_expr = ",".join(
+                    [
+                        OPENALEX_DEFAULT_SEARCH,
+                        "type:article",
+                        "has_doi:true",
+                        f"from_publication_date:{yr_from}",
+                        f"to_publication_date:{yr_to}",
+                    ]
+                )
+                page = 1
+                while page <= 50:
+                    if max_pages is not None and total_pages_fetched >= max_pages:
+                        break
+                    payload = _get_json(
+                        {
+                            "filter": filter_expr,
+                            "select": OPENALEX_CATALOG_FIELDS,
+                            "per-page": str(per_page),
+                            "page": str(page),
+                        },
+                        f"year {yr} page {page}",
+                    )
+                    total_pages_fetched += 1
+                    results = payload.get("results") or []
+                    meta = payload.get("meta") or {}
+                    if not results:
+                        break
+                    _ingest_results(results)
+                    yr_count = int(meta.get("count") or 0)
+                    if page == 1:
+                        logger.info(
+                            "OpenAlex year {}: {} works (cumulative unique={})",
+                            yr,
+                            yr_count,
+                            len(by_doi),
+                        )
+                    if page * per_page >= yr_count:
+                        break
+                    page += 1
+                if max_pages is not None and total_pages_fetched >= max_pages:
+                    break
     finally:
         if out_fh is not None:
             out_fh.close()

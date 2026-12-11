@@ -1560,6 +1560,11 @@ def cmd_qc(
 )
 @click.option("--email", default=None, help="Polite-pool contact email for OpenAlex.")
 @click.option(
+    "--openalex-api-key",
+    default=None,
+    help="Optional OpenAlex API key (enables cursor paging; otherwise year-windowed page=1..50 is used).",
+)
+@click.option(
     "--disk-dois",
     "disk_dois_files",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
@@ -1586,6 +1591,7 @@ def cmd_discover(
     from_date: str,
     to_date: str | None,
     email: str | None,
+    openalex_api_key: str | None,
     disk_dois_files: tuple[Path, ...],
     existing_labels_files: tuple[Path, ...],
     chunk_size: int,
@@ -1615,6 +1621,7 @@ def cmd_discover(
             from_date=from_date,
             to_date=to_date,
             email=email,
+            api_key=openalex_api_key,
             cache_jsonl=output_dir / "openalex_raw_cache.jsonl",
         )
 
