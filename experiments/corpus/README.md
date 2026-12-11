@@ -52,7 +52,26 @@ perla-corpus run \
 
 Use `--submit-only` for cron/SLURM-friendly non-blocking submission, or `--shard-index 0 --shard-count 4` to split across multiple machines.
 
-### 4. Inspect live corpus status & spend
+### 4. Live monitoring, scientific QC & stratified human-audit export
+Inspect throughput, ETA, spend projection, publisher-level quarantine spikes, PV physics
+error quantiles (`median`, `p95`, outliers), physical-bound flags (`PCE`/`Voc`/`Jsc`/`FF`),
+rolling-window drift, stalled OpenAI batches, and export a standalone HTML dashboard plus
+a deterministic stratified domain-expert audit checklist:
+
+```bash
+perla-corpus qc \
+  --db runs/big_corpus/corpus.sqlite \
+  --budget-usd 500 \
+  --json-out runs/big_corpus/qc_report.json \
+  --html-out runs/big_corpus/qc_dashboard.html \
+  --audit-csv runs/big_corpus/human_audit_sample.csv \
+  --audit-size 30 \
+  --compact
+```
+
+Add `--watch 60` for continuous live dashboard refreshes or `--fail-on-alert critical` inside
+cron / CI supervision jobs. For quick JSON counts only:
+
 ```bash
 perla-corpus status --db runs/big_corpus/corpus.sqlite
 ```
