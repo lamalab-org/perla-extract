@@ -1396,5 +1396,126 @@ def cmd_status(db_path: Path) -> None:
     click.echo(json.dumps(store.summary(), indent=2))
 
 
+@main.command("qc")
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    required=True,
+)
+@click.option(
+    "--json-out",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="Write full JSON QC report atomically to this path.",
+)
+@click.option(
+    "--html-out",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="Write standalone HTML QC dashboard atomically to this path.",
+)
+@click.option(
+    "--audit-csv",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="Export stratified human-audit checklist CSV to this path.",
+)
+@click.option("--audit-size", type=click.IntRange(min=0), default=25)
+@click.option("--audit-seed", type=int, default=42)
+@click.option("--budget-usd", type=click.FloatRange(min=0.01), default=None)
+@click.option(
+    "--watch",
+    "watch_seconds",
+    type=click.FloatRange(min=5.0),
+    default=None,
+    help="Continuously refresh QC outputs every N seconds until interrupted.",
+)
+@click.option(
+    "--fail-on-alert",
+    type=click.Choice(("none", "warning", "critical")),
+    default="none",
+    help="Exit non-zero when overall health meets or exceeds this alert severity.",
+)
+@click.option("--compact/--json", "compact_stdout", default=False)
+def cmd_qc(
+    db_path: Path,
+    json_out: Path | None,
+    html_out: Path | None,
+    audit_csv: Path | None,
+    audit_size: int,
+    audit_seed: int,
+    budget_usd: float | None,
+    watch_seconds: float | None,
+    fail_on_alert: str,
+    compact_stdout: bool,
+) -> None:
+    """Run live operational monitoring, scientific quality control, and audit sampling."""
+    import os
+    import time
+    import uuid
+
+    from .artifacts import write_json_atomic
+    from .corpus_qc import (
+        export_audit_sample_csv,
+        format_qc_terminal_summary,
+        render_qc_html,
+        run_corpus_qc,
+    )
+
+    store = CorpusStore(db_path)
+
+    def _run_once() -> dict[str, Any]:
+        report = run_corpus_qc(
+            store,
+            audit_sample_size=audit_size,
+            audit_seed=audit_seed,
+            budget_usd=budget_usd,
+        )
+        if json_out is not None:
+            write_json_atomic(json_out, report)
+        if html_out is not None:
+            html_out.parent.mkdir(parents=True, exist_ok=True)
+            html_text = render_qc_html(
+                report,
+                auto_refresh_seconds=int(watch_seconds) if watch_seconds else 0,
+            )
+            tmp_html = (
+                html_out.parent
+                / f".{html_out.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.html"
+            )
+            try:
+                tmp_html.write_text(html_text, encoding="utf-8")
+                tmp_html.replace(html_out)
+            finally:
+                if tmp_html.exists():
+                    try:
+                        tmp_html.unlink()
+                    except OSError:
+                        pass
+        if audit_csv is not None:
+            export_audit_sample_csv(report["audit_sample"], audit_csv)
+        if compact_stdout:
+            click.echo(format_qc_terminal_summary(report))
+        else:
+            click.echo(json.dumps(report, indent=2))
+        return report
+
+    if watch_seconds is not None:
+        try:
+            while True:
+                _run_once()
+                time.sleep(watch_seconds)
+        except KeyboardInterrupt:
+            return
+    else:
+        report = _run_once()
+        health = str(report["overall_health"])
+        if fail_on_alert == "critical" and health == "critical":
+            raise click.exceptions.Exit(2)
+        if fail_on_alert == "warning" and health in {"warning", "critical"}:
+            raise click.exceptions.Exit(2)
+
+
 if __name__ == "__main__":
     main()

@@ -700,6 +700,18 @@ class CorpusStore:
             ).fetchone()
         return float(row["tot"]) if row else 0.0
 
+    def fetch_all_papers(self) -> list[dict[str, Any]]:
+        """Return a snapshot of all rows in ``papers`` ordered by ``paper_id``."""
+        with self._lock, self._connection() as conn:
+            rows = conn.execute("SELECT * FROM papers ORDER BY paper_id").fetchall()
+        return [dict(r) for r in rows]
+
+    def fetch_all_batches(self) -> list[dict[str, Any]]:
+        """Return a snapshot of all rows in ``batches`` ordered by ``created_at``."""
+        with self._lock, self._connection() as conn:
+            rows = conn.execute("SELECT * FROM batches ORDER BY created_at").fetchall()
+        return [dict(r) for r in rows]
+
     def summary(self) -> dict[str, Any]:
         with self._lock, self._connection() as conn:
             by_status = {
