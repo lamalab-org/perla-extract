@@ -68,6 +68,7 @@ analysis = [
 [project.scripts]
 perla-extract = "perla_extract.study_extraction.cli:main"
 perla-extract-cohort = "perla_extract.study_extraction.cohort:main"
+perla-corpus = "perla_extract.study_extraction.corpus_runner:main"
 perla-extract-revalidate = "perla_extract.study_extraction.revalidate:main"
 perla-compare = "perla_extract.study_extraction.comparison:main"
 perla-experiment = "perla_extract.study_extraction.experiment:main"

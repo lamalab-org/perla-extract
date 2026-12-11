@@ -1,0 +1,19 @@
+# Primary corpus extraction tier: GPT-5.6 Luna end-to-end (~$0.035/paper via OpenAI Batch API).
+# Pair with hybrid_luna_54_escalation.toml via `perla-corpus run --mode batch --escalate-config ...`
+# to automatically escalate only papers with validation issues or PV physics errors (>0.5 pp).
+
+parser = "docling"
+use_claim_ledger = true
+claim_mode = "auto"
+claim_recall_passes = 1
+distill_backmatter = true
+use_refinement = true
+adaptive_refinement = true
+use_targeted_repair = true
+use_enrichment = true
+max_model_calls = 14
+max_cost_usd = 1.00
+
+[stages.default]
+model = "openai/gpt-5.6-luna"
+temperature = 0

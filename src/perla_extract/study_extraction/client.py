@@ -221,6 +221,7 @@ class ModelClient:
         deployments: dict[str, DeploymentSettings] | None = None,
         journal: EventJournal | None = None,
         stage_policies: dict[str, ResolvedStagePolicy] | None = None,
+        on_cache_miss: Callable[[_PreparedCall], None] | None = None,
     ) -> None:
         self.cache_dir = Path(cache_dir)
         self.output_dir = Path(output_dir)
@@ -233,6 +234,7 @@ class ModelClient:
         self.max_elapsed_seconds = max_elapsed_seconds
         self.deployments = deployments or {}
         self.stage_policies = stage_policies or {}
+        self.on_cache_miss = on_cache_miss
         self.journal = journal or EventJournal(self.output_dir)
         self.accounting = CallAccounting()
         self._started = getattr(self.journal, "started_at", time.monotonic())
@@ -599,12 +601,46 @@ class ModelClient:
         call: _PreparedCall,
         response_model: type[ResponseModel],
         validate: Callable[[ResponseModel], None] | None,
+        decode: Callable[[object], object] | None = None,
     ) -> ResponseModel | None:
-        if not call.cache_path.exists():
+        if call.cache_path.exists():
+            try:
+                cached = json.loads(call.cache_path.read_text(encoding="utf-8"))
+                validated = response_model.model_validate(cached["result"])
+                if validate:
+                    validate(validated)
+            except (
+                OSError,
+                TypeError,
+                json.JSONDecodeError,
+                KeyError,
+                ValidationError,
+                ValueError,
+            ):
+                logger.warning(
+                    "Ignoring invalid model cache entry {}", call.cache_path.name
+                )
+                return None
+            call.record.cache_hit = True
+            call.record.status = "local_cache_hit"
+            call.record.cached_response_usage = cached.get("usage", {})
+            call.record.cache_origin = cached.get("origin")
+            self._record_call(call.record)
+            logger.info("{}: local response cache hit", call.record.kind)
+            return validated
+
+        batch_path = call.cache_path.with_suffix(".batch.json")
+        if not batch_path.exists():
             return None
         try:
-            cached = json.loads(call.cache_path.read_text(encoding="utf-8"))
-            validated = response_model.model_validate(cached["result"])
+            staged = json.loads(batch_path.read_text(encoding="utf-8"))
+            raw_obj: object = (
+                parse_json_content(staged["raw_batch_content"])
+                if "raw_batch_content" in staged
+                else staged["result"]
+            )
+            decoded = decode(raw_obj) if decode is not None else raw_obj
+            validated = response_model.model_validate(decoded)
             if validate:
                 validate(validated)
         except (
@@ -614,17 +650,40 @@ class ModelClient:
             KeyError,
             ValidationError,
             ValueError,
-        ):
+        ) as exc:
             logger.warning(
-                "Ignoring invalid model cache entry {}", call.cache_path.name
+                "{}: staged Batch API response {} failed validation ({}); falling back",
+                call.record.kind,
+                batch_path.name,
+                type(exc).__name__,
             )
+            try:
+                batch_path.replace(call.cache_path.with_suffix(".batch.invalid.json"))
+            except OSError:
+                pass
             return None
+        batch_usage = staged.get("usage") or {}
+        batch_origin = staged.get("origin") or {"source": "openai_batch_api"}
+        try:
+            write_json_atomic(
+                call.cache_path,
+                {
+                    "request_sha256": call.record.request_sha256,
+                    "cache_key_sha256": call.record.cache_key_sha256,
+                    "result": validated.model_dump(mode="json"),
+                    "usage": batch_usage,
+                    "origin": batch_origin,
+                },
+            )
+            batch_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         call.record.cache_hit = True
         call.record.status = "local_cache_hit"
-        call.record.cached_response_usage = cached.get("usage", {})
-        call.record.cache_origin = cached.get("origin")
+        call.record.cached_response_usage = batch_usage
+        call.record.cache_origin = batch_origin
         self._record_call(call.record)
-        logger.info("{}: local response cache hit", call.record.kind)
+        logger.info("{}: hydrated OpenAI Batch API response", call.record.kind)
         return validated
 
     def _reserve_attempt(
@@ -1039,9 +1098,11 @@ class ModelClient:
                     request_sha256=call.record.request_sha256,
                     cache_key_sha256=call.record.cache_key_sha256,
                 )
-                cached = self._replay_cache(call, response_model, validate)
+                cached = self._replay_cache(call, response_model, validate, decode)
                 if cached is not None:
                     return cached
+                if self.on_cache_miss is not None:
+                    self.on_cache_miss(call)
                 return self._complete_live(
                     call,
                     system=system,
