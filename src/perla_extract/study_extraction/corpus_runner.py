@@ -1538,5 +1538,212 @@ def cmd_qc(
             raise click.exceptions.Exit(2)
 
 
+@main.command("discover")
+@click.option(
+    "--output-dir",
+    type=click.Path(path_type=Path, file_okay=False),
+    required=True,
+    help="Destination directory for master_catalog.csv and publisher-split harvest queues.",
+)
+@click.option(
+    "--perovskite-db",
+    "perovskite_db_path",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=None,
+    help="Path to Perovskite Database CSV or Zenodo ZIP (downloads Zenodo 5837035 if omitted).",
+)
+@click.option(
+    "--from-date", default="2020-01-01", help="OpenAlex start date (YYYY-MM-DD)."
+)
+@click.option(
+    "--to-date", default=None, help="Optional OpenAlex end date (YYYY-MM-DD)."
+)
+@click.option("--email", default=None, help="Polite-pool contact email for OpenAlex.")
+@click.option(
+    "--disk-dois",
+    "disk_dois_files",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    multiple=True,
+    help="TXT/CSV file(s) of DOIs already acquired on disk.",
+)
+@click.option(
+    "--existing-labels",
+    "existing_labels_files",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    multiple=True,
+    help="Prior classification CSV file(s) to merge (Error/false-negative rows are auto-cleared).",
+)
+@click.option("--chunk-size", type=click.IntRange(min=10), default=500)
+@click.option(
+    "--skip-openalex",
+    is_flag=True,
+    help="Only load Old Perovskite DB without querying OpenAlex.",
+)
+@click.option("--log-level", default="INFO")
+def cmd_discover(
+    output_dir: Path,
+    perovskite_db_path: Path | None,
+    from_date: str,
+    to_date: str | None,
+    email: str | None,
+    disk_dois_files: tuple[Path, ...],
+    existing_labels_files: tuple[Path, ...],
+    chunk_size: int,
+    skip_openalex: bool,
+    log_level: str,
+) -> None:
+    """Build the unified Old Perovskite DB + OpenAlex master catalog and harvest queues."""
+    from .corpus_catalog import (
+        build_master_catalog,
+        download_perovskite_database_archive,
+        export_master_catalog,
+        fetch_openalex_perovskite_catalog,
+        load_existing_labels_csv,
+        load_perovskite_database_dois,
+    )
+
+    configure_logging(level=log_level)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    pdb_file = perovskite_db_path or download_perovskite_database_archive(
+        output_dir / "perovskitedatabase_v1.0.1.zip"
+    )
+    pdb_map = load_perovskite_database_dois(pdb_file)
+
+    oa_map: dict[str, dict[str, Any]] = {}
+    if not skip_openalex:
+        oa_map = fetch_openalex_perovskite_catalog(
+            from_date=from_date,
+            to_date=to_date,
+            email=email,
+            cache_jsonl=output_dir / "openalex_raw_cache.jsonl",
+        )
+
+    disk_dois: set[str] = set()
+    for df in disk_dois_files:
+        disk_dois |= load_doi_set(df)
+
+    existing_labels: dict[str, dict[str, Any]] = {}
+    for lf in existing_labels_files:
+        existing_labels.update(load_existing_labels_csv(lf))
+
+    rows = build_master_catalog(
+        perovskite_db=pdb_map,
+        openalex_works=oa_map,
+        disk_dois=disk_dois,
+        existing_labels=existing_labels,
+    )
+    summary = export_master_catalog(rows, output_dir, chunk_size=chunk_size)
+    click.echo(json.dumps(summary, indent=2))
+
+
+@main.command("classify")
+@click.option(
+    "--catalog",
+    "catalog_csv",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    required=True,
+    help="Input master_catalog.csv produced by ``perla-corpus discover``.",
+)
+@click.option(
+    "--output-dir",
+    type=click.Path(path_type=Path, file_okay=False),
+    required=True,
+    help="Output directory for classified master catalog and updated harvest queues.",
+)
+@click.option("--model", default="openai/gpt-5.4-nano")
+@click.option("--mode", type=click.Choice(("batch", "live")), default="batch")
+@click.option("--poll-seconds", type=click.FloatRange(min=5.0), default=30.0)
+@click.option("--submit-only", is_flag=True)
+@click.option("--chunk-size", type=click.IntRange(min=10), default=500)
+@click.option(
+    "--env-file", type=click.Path(path_type=Path, dir_okay=False), default=None
+)
+@click.option("--log-level", default="INFO")
+def cmd_classify(
+    catalog_csv: Path,
+    output_dir: Path,
+    model: str,
+    mode: str,
+    poll_seconds: float,
+    submit_only: bool,
+    chunk_size: int,
+    env_file: Path | None,
+    log_level: str,
+) -> None:
+    """Screen unclassified rows in master_catalog.csv via OpenAI Batch API or live LiteLLM."""
+    import csv
+
+    from .corpus_catalog import export_master_catalog
+    from .paper_classifier import classify_paper, run_classifier_batch
+
+    configure_logging(level=log_level)
+    discovered = Path(".env.local")
+    _load_env(env_file if env_file else discovered if discovered.is_file() else None)
+
+    with catalog_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+        rows: list[dict[str, Any]] = [dict(r) for r in csv.DictReader(fh)]
+
+    unclassified = [
+        r for r in rows if (r.get("include_experimental_psc") or "").strip() == ""
+    ]
+    logger.info(
+        "Found {}/{} unclassified catalog rows to screen via {} ({})",
+        len(unclassified),
+        len(rows),
+        mode,
+        model,
+    )
+
+    if mode == "batch":
+        res = run_classifier_batch(
+            unclassified,
+            output_dir / "_classifier_batches",
+            model=model,
+            poll_seconds=poll_seconds,
+            submit_only=submit_only,
+        )
+        if submit_only:
+            click.echo(json.dumps({"submitted_batches": res["batch_ids"]}, indent=2))
+            return
+        classified_map = res["results"]
+        error_count = len(res["errors"])
+    else:
+        classified_map = {}
+        error_count = 0
+        for r in unclassified:
+            doi = str(r.get("doi") or "").strip().lower()
+            try:
+                classified_map[doi] = classify_paper(r, model=model)
+            except Exception as exc:
+                error_count += 1
+                logger.warning("Classifier error for {}: {}", doi, exc)
+
+    # Apply updated classifications cleanly
+    for r in rows:
+        doi = str(r.get("doi") or "").strip().lower()
+        cls = classified_map.get(doi)
+        if cls is None:
+            continue
+        r["include_experimental_psc"] = str(cls.include_experimental_psc)
+        r["architecture_scope"] = cls.architecture_scope
+        r["classification_reason"] = cls.reason
+        r["classification_source"] = f"classifier:{model}"
+        on_disk = str(r.get("on_disk") or "").lower() == "true"
+        if not cls.include_experimental_psc:
+            r["acquisition_status"] = "excluded_irrelevant"
+        elif on_disk:
+            r["acquisition_status"] = "already_on_disk"
+        else:
+            r["acquisition_status"] = "need_to_acquire_confirmed"
+            r["priority_rank"] = (
+                "1" if str(r.get("in_old_perovskite_db")).lower() == "true" else "2"
+            )
+
+    summary = export_master_catalog(rows, output_dir, chunk_size=chunk_size)
+    summary["newly_classified"] = len(classified_map)
+    summary["classifier_errors"] = error_count
+    click.echo(json.dumps(summary, indent=2))
+
+
 if __name__ == "__main__":
     main()
