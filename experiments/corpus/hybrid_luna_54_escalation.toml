@@ -1,0 +1,26 @@
+# Escalation tier: Hybrid (GPT-5.6 Luna read/repair/enrich -> GPT-5.4 assemble/refine).
+# Costs ~$0.29/paper via OpenAI Batch API (50% discount) and achieves 95.1% zero-issue validity.
+
+parser = "docling"
+use_claim_ledger = true
+claim_mode = "auto"
+claim_recall_passes = 1
+distill_backmatter = true
+use_refinement = true
+adaptive_refinement = true
+use_targeted_repair = true
+use_enrichment = true
+max_model_calls = 16
+max_cost_usd = 2.50
+
+[stages.default]
+model = "openai/gpt-5.6-luna"
+temperature = 0
+
+[stages.assemble]
+model = "openai/gpt-5.4"
+temperature = 0
+
+[stages.refine]
+model = "openai/gpt-5.4"
+temperature = 0

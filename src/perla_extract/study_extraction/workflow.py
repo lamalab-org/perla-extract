@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Any
 
@@ -278,7 +279,11 @@ def _plan_extraction(
     )["estimated_input_tokens"]
 
 
-def run_extraction(config: ExtractionConfig) -> dict[str, object]:
+def run_extraction(
+    config: ExtractionConfig,
+    *,
+    on_cache_miss: Callable[[Any], None] | None = None,
+) -> dict[str, object]:
     """Execute one immutable run, preserving failures and their known model charges.
 
     The destination must be absent or empty, including for dry runs. Each attempt
@@ -326,7 +331,7 @@ def run_extraction(config: ExtractionConfig) -> dict[str, object]:
     )
     state = RunState()
     try:
-        report = _run_extraction(config, journal, state)
+        report = _run_extraction(config, journal, state, on_cache_miss=on_cache_miss)
     except BaseException as error:
         client = state.client
         calls = client.calls if client is not None else []
@@ -852,7 +857,11 @@ def _finalize_study(
 
 
 def _run_extraction(
-    config: ExtractionConfig, journal: EventJournal, state: RunState
+    config: ExtractionConfig,
+    journal: EventJournal,
+    state: RunState,
+    *,
+    on_cache_miss: Callable[[Any], None] | None = None,
 ) -> dict[str, object]:
     """Execute operations in dependency order; each returns the next operation's input."""
     source = _prepare_source(config, journal, state)
@@ -870,6 +879,7 @@ def _run_extraction(
         max_elapsed_seconds=config.max_elapsed_seconds,
         stage_policies=config.stage_policies(claim_mode=source.claim_mode),
         journal=journal,
+        on_cache_miss=on_cache_miss,
     )
     state.client = client
     reading = _read_source(
