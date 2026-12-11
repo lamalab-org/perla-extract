@@ -13,10 +13,14 @@ Runs in milliseconds per paper with PyMuPDF before any Docling or LLM spend:
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import os
 import re
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -581,12 +585,14 @@ def normalize_doi(raw: str | None) -> str | None:
     if not raw:
         return None
     cleaned = raw.strip()
-    cleaned = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", cleaned, flags=re.IGNORECASE)
-    cleaned = (
-        cleaned.replace("--", "/", 1)
-        if cleaned.startswith("10.") and "/" not in cleaned and "--" in cleaned
-        else cleaned
+    cleaned = re.sub(
+        r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", cleaned, flags=re.IGNORECASE
     )
+    if cleaned.startswith("10.") and "/" not in cleaned:
+        if "--" in cleaned:
+            cleaned = cleaned.replace("--", "/")
+        elif re.match(r"^10\.\d{4,9}_", cleaned):
+            cleaned = cleaned.replace("_", "/", 1)
     match = DOI_RE.search(cleaned)
     if not match:
         return None
@@ -598,9 +604,32 @@ def normalize_paper_id(raw: str) -> str:
     cleaned = raw.strip()
     if cleaned.lower().endswith(".pdf"):
         cleaned = cleaned[:-4]
-    if "_" in cleaned and "--" not in cleaned and cleaned.startswith("10."):
+    if re.match(r"^10\.\d{4,9}_", cleaned) and "--" not in cleaned:
         cleaned = cleaned.replace("_", "--", 1)
     return cleaned
+
+
+def load_doi_set(path: Path) -> set[str]:
+    """Load a normalized set of article DOIs from a plain-text list or CSV file."""
+    dois: set[str] = set()
+    if path.suffix.lower() == ".csv":
+        with path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            reader = csv.DictReader(fh)
+            fields = list(reader.fieldnames or [])
+            doi_cols = [c for c in fields if "doi" in c.lower()] or fields
+            for row in reader:
+                for col in doi_cols:
+                    d = normalize_doi(row.get(col))
+                    if d:
+                        dois.add(d)
+                        break
+        return dois
+
+    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        d = normalize_doi(ln)
+        if d:
+            dois.add(d)
+    return dois
 
 
 def infer_publisher(paper_id: str, doi: str | None = None) -> str:
@@ -615,6 +644,10 @@ def infer_publisher(paper_id: str, doi: str | None = None) -> str:
         "10.1007": "Springer Nature",
         "10.1063": "AIP",
         "10.1088": "IOP",
+        "10.3390": "MDPI",
+        "10.3389": "Frontiers",
+        "10.1103": "APS",
+        "10.1109": "IEEE",
     }
     for pref, name in prefixes.items():
         if key.startswith(pref):
@@ -896,6 +929,104 @@ def _dedupe_paths(paths: list[Path]) -> list[Path]:
     return unique
 
 
+def probe_docx(path: Path, *, min_chars: int = 80) -> PdfProbe:
+    """Inspect an OOXML (.docx) Supporting Information file for integrity, DOIs, and title tokens."""
+    if not path.is_file():
+        return PdfProbe(
+            path=path,
+            sha256="",
+            page_count=0,
+            chars_first_two_pages=0,
+            total_sample_chars=0,
+            dois=(),
+            title_tokens=(),
+            surname_tokens=(),
+            first_two_tokens=(),
+            title_fingerprint="",
+            is_readable=False,
+            issue=f"file does not exist: {path}",
+        )
+    sha = _sha256_file(path)
+    try:
+        w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        with zipfile.ZipFile(path, "r") as zf:
+            if "word/document.xml" not in zf.namelist():
+                return PdfProbe(
+                    path=path,
+                    sha256=sha,
+                    page_count=0,
+                    chars_first_two_pages=0,
+                    total_sample_chars=0,
+                    dois=(),
+                    title_tokens=(),
+                    surname_tokens=(),
+                    first_two_tokens=(),
+                    title_fingerprint="",
+                    is_readable=False,
+                    issue="DOCX archive missing word/document.xml",
+                )
+            xml_bytes = zf.read("word/document.xml")
+        root = ET.fromstring(xml_bytes)
+        paragraphs: list[str] = []
+        for p_el in root.iter(f"{w_ns}p"):
+            txt = "".join(t.text for t in p_el.iter(f"{w_ns}t") if t.text).strip()
+            if txt:
+                paragraphs.append(txt)
+        full_text = "\n".join(paragraphs)
+    except Exception as exc:
+        return PdfProbe(
+            path=path,
+            sha256=sha,
+            page_count=0,
+            chars_first_two_pages=0,
+            total_sample_chars=0,
+            dois=(),
+            title_tokens=(),
+            surname_tokens=(),
+            first_two_tokens=(),
+            title_fingerprint="",
+            is_readable=False,
+            issue=f"DOCX failed to open: {type(exc).__name__}: {exc}",
+        )
+
+    lead = full_text[:8000]
+    raw_dois = (m.group(0).rstrip(".,;:)").lower() for m in DOI_RE.finditer(lead))
+    dois = tuple(dict.fromkeys(d for d in raw_dois if _is_article_doi(d)))
+    title_tokens, surname_tokens, fingerprint = _extract_title_and_surnames(
+        lead[:4000], lead[4000:8000]
+    )
+    first_two_tokens = tuple(dict.fromkeys(_extract_tokens(lead)))
+    total_chars = len(full_text.strip())
+    is_readable = total_chars >= min_chars
+    issue = (
+        None
+        if is_readable
+        else f"low extractable text density in DOCX ({total_chars} chars)"
+    )
+    est_pages = max(1, (total_chars + 2499) // 2500) if total_chars > 0 else 0
+    return PdfProbe(
+        path=path,
+        sha256=sha,
+        page_count=est_pages,
+        chars_first_two_pages=len(lead.strip()),
+        total_sample_chars=total_chars,
+        dois=dois,
+        title_tokens=title_tokens,
+        surname_tokens=surname_tokens,
+        first_two_tokens=first_two_tokens,
+        title_fingerprint=fingerprint,
+        is_readable=is_readable,
+        issue=issue,
+    )
+
+
+def probe_supplement(path: Path, *, min_chars_per_page: int = 80) -> PdfProbe:
+    """Probe either a PDF or OOXML (.docx) Supporting Information file."""
+    if path.suffix.lower() == ".docx":
+        return probe_docx(path, min_chars=min_chars_per_page)
+    return probe_pdf(path, min_chars_per_page=min_chars_per_page)
+
+
 def _list_pdfs_in_dir(directory: Path) -> list[Path]:
     return sorted(
         (p for p in directory.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"),
@@ -903,14 +1034,27 @@ def _list_pdfs_in_dir(directory: Path) -> list[Path]:
     )
 
 
+def _list_docx_in_dir(directory: Path) -> list[Path]:
+    return sorted(
+        (p for p in directory.iterdir() if p.is_file() and p.suffix.lower() == ".docx"),
+        key=lambda p: p.name.lower(),
+    )
+
+
 def _discover_raw_pairs(pdf_root: Path) -> list[tuple[str, Path, list[Path]]]:
-    """Discover (paper_id, main_pdf, candidate_si_pdfs) across folder and flat layouts."""
+    """Discover (paper_id, main_pdf, candidate_si_files) across folder and flat layouts.
+
+    Candidate SIs include both ``.pdf`` and ``.docx`` supporting-information files.
+    """
     discovered: list[tuple[str, Path, list[Path]]] = []
     if not pdf_root.is_dir():
         raise FileNotFoundError(f"PDF root directory does not exist: {pdf_root}")
 
     children = sorted(pdf_root.iterdir(), key=lambda p: p.name.lower())
     flat_pdfs = [c for c in children if c.is_file() and c.suffix.lower() == ".pdf"]
+    flat_si_files = [
+        c for c in children if c.is_file() and c.suffix.lower() in (".pdf", ".docx")
+    ]
 
     for child in children:
         if child.is_dir():
@@ -929,20 +1073,24 @@ def _discover_raw_pairs(pdf_root: Path) -> list[tuple[str, Path, list[Path]]]:
                 ]
                 main_pdf = non_si[0] if non_si else all_pdfs[0]
             main_ident = _file_identity(main_pdf)
-            supps = _dedupe_paths(
-                [
-                    p
-                    for p in all_pdfs
-                    if _file_identity(p) != main_ident
-                    and not NON_SI_FILENAME_RE.search(p.stem)
-                    and (SI_FILENAME_RE.search(p.stem) or len(all_pdfs) == 2)
-                ]
-            )
+            pdf_supps = [
+                p
+                for p in all_pdfs
+                if _file_identity(p) != main_ident
+                and not NON_SI_FILENAME_RE.search(p.stem)
+                and (SI_FILENAME_RE.search(p.stem) or len(all_pdfs) == 2)
+            ]
+            docx_supps = [
+                p
+                for p in _list_docx_in_dir(child)
+                if not NON_SI_FILENAME_RE.search(p.stem)
+            ]
+            supps = _dedupe_paths(pdf_supps + docx_supps)
             discovered.append(
                 (normalize_paper_id(child.name), main_pdf.resolve(), supps)
             )
 
-    # Flat layout: match <stem><sep><SI-pattern>.pdf case-insensitively with inode dedup
+    # Flat layout: match <stem><sep><SI-pattern>.{pdf,docx} case-insensitively with inode dedup
     for pdf in flat_pdfs:
         stem = pdf.stem
         if SI_FILENAME_RE.search(stem) or NON_SI_FILENAME_RE.search(stem):
@@ -951,7 +1099,7 @@ def _discover_raw_pairs(pdf_root: Path) -> list[tuple[str, Path, list[Path]]]:
         stem_low = stem.lower()
         main_ident = _file_identity(pdf)
         supps_raw: list[Path] = []
-        for other in flat_pdfs:
+        for other in flat_si_files:
             if _file_identity(other) == main_ident:
                 continue
             ostem = other.stem
@@ -970,22 +1118,73 @@ def _discover_raw_pairs(pdf_root: Path) -> list[tuple[str, Path, list[Path]]]:
     return discovered
 
 
+def _discover_raw_pairs_multi(
+    pdf_roots: Sequence[Path],
+) -> list[tuple[str, Path, list[Path]]]:
+    """Discover pairs across multiple corpus roots and pool sibling SI candidates by paper_id."""
+    all_pairs: list[tuple[str, Path, list[Path]]] = []
+    for root in pdf_roots:
+        all_pairs.extend(_discover_raw_pairs(root))
+    if len(pdf_roots) <= 1:
+        return all_pairs
+
+    # Pool SI candidates across roots sharing the same normalized paper_id (e.g. flat main + folder DOCX SI)
+    pooled_sis: dict[str, list[Path]] = {}
+    for pid, _main_pdf, supps in all_pairs:
+        if supps:
+            pooled_sis.setdefault(pid, []).extend(supps)
+    deduped_pool = {pid: _dedupe_paths(paths) for pid, paths in pooled_sis.items()}
+
+    merged: list[tuple[str, Path, list[Path]]] = []
+    for pid, main_pdf, supps in all_pairs:
+        combined = _dedupe_paths(supps + deduped_pool.get(pid, []))
+        merged.append((pid, main_pdf, combined))
+    return merged
+
+
 def scan_corpus(
-    pdf_root: Path,
+    pdf_root: Path | Sequence[Path],
     *,
     merged_si_dir: Path,
     require_supplement: bool = False,
     verify_si_content: bool = True,
+    include_dois: set[str] | None = None,
+    exclude_dois: set[str] | None = None,
 ) -> list[PreflightRecord]:
-    """Run full pre-flight scan: integrity, Main-SI content verification, and 3-level dedup."""
-    raw_pairs = _discover_raw_pairs(pdf_root)
+    """Run full pre-flight scan across one or more roots: PDF/DOCX SI verification & 3-level dedup."""
+    roots: list[Path] = [pdf_root] if isinstance(pdf_root, Path) else list(pdf_root)
+    if not roots:
+        raise ValueError("At least one pdf_root directory is required")
+    norm_include = (
+        {d for raw in include_dois if (d := normalize_doi(raw)) is not None}
+        if include_dois is not None
+        else None
+    )
+    norm_exclude = (
+        {d for raw in exclude_dois if (d := normalize_doi(raw)) is not None}
+        if exclude_dois is not None
+        else set()
+    )
+
+    raw_pairs = _discover_raw_pairs_multi(roots)
     probed: list[PreflightRecord] = []
 
     for pid, main_pdf, si_candidates in raw_pairs:
+        pid_doi = normalize_doi(pid)
+        if pid_doi and pid_doi in norm_exclude:
+            continue
+        if norm_include is not None and pid_doi and pid_doi not in norm_include:
+            continue
+
         main_probe = probe_pdf(main_pdf)
-        expected_doi = normalize_doi(pid) or (
-            main_probe.dois[0] if main_probe.dois else None
-        )
+        expected_doi = pid_doi or (main_probe.dois[0] if main_probe.dois else None)
+        if expected_doi and expected_doi in norm_exclude:
+            continue
+        if norm_include is not None and (
+            expected_doi is None or expected_doi not in norm_include
+        ):
+            continue
+
         pub = infer_publisher(pid, expected_doi)
         warnings: list[str] = []
 
@@ -1010,13 +1209,14 @@ def scan_corpus(
             )
             continue
 
-        verified_sis: list[Path] = []
+        verified_pdf_sis: list[Path] = []
+        verified_docx_sis: list[Path] = []
         best_status: SiMatchStatus = "no_si"
         best_score = 0.0
         rejected_statuses: list[SiMatchStatus] = []
 
         for si_path in si_candidates:
-            si_probe = probe_pdf(si_path)
+            si_probe = probe_supplement(si_path)
             st: SiMatchStatus
             sc: float
             if verify_si_content:
@@ -1028,31 +1228,36 @@ def scan_corpus(
             else:
                 st, sc = "corrupt_si_quarantined", 0.0
             if st in ("verified_doi", "verified_title", "verified_author"):
-                verified_sis.append(si_path)
+                if si_path.suffix.lower() == ".docx":
+                    verified_docx_sis.append(si_path)
+                else:
+                    verified_pdf_sis.append(si_path)
                 if (_SI_MATCH_RANK[st], sc) > (_SI_MATCH_RANK[best_status], best_score):
                     best_status, best_score = st, sc
             else:
                 rejected_statuses.append(st)
                 warnings.append(f"rejected SI {si_path.name}: {st} (score={sc:.2f})")
 
+        verified_all = verified_pdf_sis + verified_docx_sis
+
         # Preserve exact rejection status when all candidate SIs failed verification
         effective_si_status: SiMatchStatus = best_status
-        if not verified_sis and rejected_statuses:
+        if not verified_all and rejected_statuses:
             effective_si_status = (
                 "mismatch_quarantined"
                 if "mismatch_quarantined" in rejected_statuses
                 else "corrupt_si_quarantined"
             )
-        elif verified_sis and rejected_statuses:
+        elif verified_all and rejected_statuses:
             warnings.append(
-                f"partial_si_set: kept {len(verified_sis)}/{len(si_candidates)} SI file(s)"
+                f"partial_si_set: kept {len(verified_all)}/{len(si_candidates)} SI file(s)"
             )
 
-        if require_supplement and not verified_sis:
+        if require_supplement and not verified_all:
             reason = (
                 "; ".join(warnings)
                 if rejected_statuses
-                else "no verified supporting information PDF found"
+                else "no verified supporting information file found"
             )
             probed.append(
                 PreflightRecord(
@@ -1077,9 +1282,21 @@ def scan_corpus(
 
         merged_si: Path | None = None
         si_sha: str | None = None
-        if verified_sis:
-            merged_si = merge_supplement_pdfs(verified_sis, merged_si_dir, pid)
+        if verified_pdf_sis:
+            merged_si = merge_supplement_pdfs(verified_pdf_sis, merged_si_dir, pid)
             si_sha = _sha256_file(merged_si)
+        elif verified_docx_sis:
+            # Prefer the largest verified DOCX SI when no PDF SI is available
+            verified_docx_sis.sort(
+                key=lambda p: (-p.stat().st_size if p.is_file() else 0, p.name.lower())
+            )
+            merged_si = verified_docx_sis[0]
+            si_sha = _sha256_file(merged_si)
+            if len(verified_docx_sis) > 1:
+                warnings.append(
+                    f"multiple_docx_si: attached primary {merged_si.name} "
+                    f"({len(verified_docx_sis)} verified .docx files found)"
+                )
 
         probed.append(
             PreflightRecord(
@@ -1088,7 +1305,7 @@ def scan_corpus(
                 main_pdf=main_pdf,
                 main_sha256=main_probe.sha256,
                 main_pages=main_probe.page_count,
-                supplement_pdfs=tuple(verified_sis),
+                supplement_pdfs=tuple(verified_all),
                 merged_supplement_pdf=merged_si,
                 supplement_sha256=si_sha,
                 si_match_status=effective_si_status,

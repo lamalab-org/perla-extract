@@ -386,7 +386,9 @@ def _docling_bbox(item: object, document: object = None) -> list[float] | None:
         return None
     pages = getattr(document, "pages", None)
     page_no = getattr(prov, "page_no", None)
-    page = pages.get(page_no) if isinstance(pages, dict) and page_no is not None else None
+    page = (
+        pages.get(page_no) if isinstance(pages, dict) and page_no is not None else None
+    )
     page_size = getattr(page, "size", None)
     page_height = getattr(page_size, "height", None)
     if (
@@ -630,9 +632,7 @@ def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
             except Exception as exc:  # noqa: BLE001 - Docling APIs vary by release
                 logger.debug("Docling table export failed: {}", exc)
             if markdown_table:
-                text = (
-                    f"{caption}\n{markdown_table}" if caption else markdown_table
-                )
+                text = f"{caption}\n{markdown_table}" if caption else markdown_table
         if not text:
             continue
         bbox = _docling_bbox(item, document)
@@ -652,6 +652,8 @@ def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
     # Docling already classifies headings. Avoid replacing its labels by giving
     # non-heading layout_items no typography signal in _evidence_blocks_from_layout.
     blocks = _evidence_blocks_from_layout(layout_items, source, sort_geometry=False)
+    if path.suffix.lower() != ".pdf":
+        return blocks
     scientific_pages = {
         block.page
         for block in blocks
@@ -662,6 +664,92 @@ def _parse_docling(path: Path, source: str) -> list[EvidenceBlock]:
         path, source, len(blocks) + 1, included_pages=scientific_pages
     )
     return _interleave_typography_blocks(blocks, typography)
+
+
+def _parse_docx(path: Path, source: str) -> list[EvidenceBlock]:
+    """Zero-dependency OOXML (.docx) parser for Word Supporting Information files.
+
+    Extracts paragraphs, heading styles, and tables in document order so non-Docling
+    backends (e.g. ``pymupdf``) can still ingest ``.docx`` supplements cleanly.
+    """
+
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(path, "r") as zf:
+        xml_bytes = zf.read("word/document.xml")
+    root = ET.fromstring(xml_bytes)
+    body = root.find(f"{w_ns}body")
+    if body is None:
+        return []
+
+    layout_items: list[dict[str, Any]] = []
+    for child in list(body):
+        tag = child.tag
+        if tag == f"{w_ns}p":
+            texts = [t.text for t in child.iter(f"{w_ns}t") if t.text]
+            para = _normalize_layout_text("".join(texts))
+            if not para:
+                continue
+            style_el = child.find(f"{w_ns}pPr/{w_ns}pStyle")
+            style_val = (
+                style_el.attrib.get(f"{w_ns}val", "").lower()
+                if style_el is not None
+                else ""
+            )
+            is_heading = style_val.startswith("heading") or style_val == "title"
+            level = 1
+            if is_heading:
+                digits = "".join(ch for ch in style_val if ch.isdigit())
+                level = max(1, int(digits)) if digits else 1
+            layout_items.append(
+                {
+                    "page": 1,
+                    "bbox": None,
+                    "kind": "heading" if is_heading else "text",
+                    "text": para,
+                    "font_size": 0.0,
+                    "max_font_size": 0.0,
+                    "bold_fraction": 0.0,
+                    "level": level,
+                    "metadata": {"docx_style": style_val or "normal"},
+                }
+            )
+        elif tag == f"{w_ns}tbl":
+            rows: list[list[str]] = []
+            for tr in child.findall(f"{w_ns}tr"):
+                row_cells: list[str] = []
+                for tc in tr.findall(f"{w_ns}tc"):
+                    cell_text = _normalize_layout_text(
+                        " ".join(t.text for t in tc.iter(f"{w_ns}t") if t.text)
+                    )
+                    row_cells.append(cell_text)
+                if any(row_cells):
+                    rows.append(row_cells)
+            if not rows:
+                continue
+            max_cols = max(len(r) for r in rows)
+            padded = [r + [""] * (max_cols - len(r)) for r in rows]
+            md_lines = [
+                "| " + " | ".join(padded[0]) + " |",
+                "| " + " | ".join("---" for _ in range(max_cols)) + " |",
+                *["| " + " | ".join(r) + " |" for r in padded[1:]],
+            ]
+            layout_items.append(
+                {
+                    "page": 1,
+                    "bbox": None,
+                    "kind": "table",
+                    "text": "\n".join(md_lines),
+                    "font_size": 0.0,
+                    "max_font_size": 0.0,
+                    "bold_fraction": 0.0,
+                    "level": 1,
+                    "metadata": {"rows": padded, "docx_table": True},
+                }
+            )
+    return _evidence_blocks_from_layout(layout_items, source, sort_geometry=False)
 
 
 def _vlm_transcribe_page(
@@ -714,7 +802,9 @@ def _markdown_to_page_blocks(
     """Split one VLM-transcribed Markdown page into typed ``EvidenceBlock`` entries."""
 
     blocks: list[EvidenceBlock] = []
-    chunks = [chunk.strip() for chunk in re.split(r"\n\s*\n+", markdown) if chunk.strip()]
+    chunks = [
+        chunk.strip() for chunk in re.split(r"\n\s*\n+", markdown) if chunk.strip()
+    ]
     for chunk in chunks:
         heading_match = re.match(r"^(#{1,6})\s+(.+)$", chunk.splitlines()[0].strip())
         if heading_match and len(chunk.splitlines()) == 1:
@@ -929,6 +1019,8 @@ def parse_pdf(
         with heartbeat(f"{parser} parsing for {path.name}", heartbeat_seconds):
             if parser == "docling":
                 parsed_blocks = _parse_docling(path, source)
+            elif path.suffix.lower() == ".docx":
+                parsed_blocks = _parse_docx(path, source)
             elif parser == "vlm":
                 parsed_blocks = _parse_vlm(path, source, vlm_model=resolved_vlm_model)
             else:
